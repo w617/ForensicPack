@@ -103,6 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
     records = sub.add_parser("export-records", help="Export selected verification records, excluding evidence archives")
     records.add_argument("--run", action="append", required=True)
     records.add_argument("--output", type=Path, required=True)
+    benchmark = sub.add_parser("benchmark", help="Run a bounded synthetic scratch storage benchmark")
+    benchmark.add_argument("--folder", type=Path, required=True)
+    benchmark.add_argument("--mib", type=int, default=64)
+    replicate = sub.add_parser("replicate", help="Copy a retained archive set to verified delivery folders")
+    replicate.add_argument("--run", required=True)
+    replicate.add_argument("--archive-dir", type=Path)
+    replicate.add_argument("--destination", type=Path, action="append", required=True)
     check = sub.add_parser("verify-records", help="Verify record bundle hashes and optional relocated archive hashes")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--archive-dir", type=Path)
@@ -123,7 +130,7 @@ def run_cli(argv: list[str] | None = None) -> int:
         launch_gui()
         return 0
 
-    if args.command in {"history", "reverify", "export-records", "verify-records"}:
+    if args.command in {"history", "reverify", "export-records", "verify-records", "benchmark", "replicate"}:
         from history import HistoryStore
         from models import JobCancelled
         from verification_center import export_records, reverify_run, verify_record_bundle
@@ -131,7 +138,13 @@ def run_cli(argv: list[str] | None = None) -> int:
         previous = signal.signal(signal.SIGINT, lambda *_: token.request_cancel())
         try:
             store = HistoryStore()
-            if args.command == "history":
+            if args.command == "benchmark":
+                from lab_tools import benchmark_storage
+                result = benchmark_storage(args.folder, args.mib, token=token)
+            elif args.command == "replicate":
+                from lab_tools import replicate_run
+                result = replicate_run(args.run, args.destination, archive_dir=args.archive_dir, token=token, store=store)
+            elif args.command == "history":
                 if args.import_existing:
                     store.import_previous_runs(token)
                 rows, total = store.search(args.query, args.status, offset=args.offset)

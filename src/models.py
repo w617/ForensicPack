@@ -152,6 +152,7 @@ class JobResult:
     content_verify: str = "NOT RUN"
     archive_member_count: int = 0
     scan_issues: list[ScanIssue] = field(default_factory=list)
+    phase_seconds: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.status:
@@ -192,6 +193,17 @@ class JobResult:
                 f"{issue.operation}: {issue.path}: {issue.message}" for issue in self.scan_issues
             ),
             "Elapsed Seconds": f"{self.elapsed_seconds:.3f}",
+            "Inventory Seconds": self.phase_seconds.get("inventory", ""),
+            "Source Hash Seconds": self.phase_seconds.get("source_hash", ""),
+            "Archive Creation Seconds": self.phase_seconds.get("archive", ""),
+            "Verification Seconds": self.phase_seconds.get("verify", ""),
+            "Archive Hash Seconds": self.phase_seconds.get("archive_hash", ""),
+            "Finalization Seconds": self.phase_seconds.get("finalization", ""),
+            "Slowest Measured Phase": max(self.phase_seconds, key=lambda phase: self.phase_seconds[phase]) if self.phase_seconds else "",
+            "Archive Creation MiB/s": round(self.source_size / self.phase_seconds["archive"] / 1048576, 2)
+                if isinstance(self.source_size, int) and self.phase_seconds.get("archive", 0) > 0 else "",
+            "Archive Hash MiB/s": round(self.archive_size / self.phase_seconds["archive_hash"] / 1048576, 2)
+                if isinstance(self.archive_size, int) and self.phase_seconds.get("archive_hash", 0) > 0 else "",
             "Warnings": " | ".join(self.warnings),
         }
         for alg in HASH_NAMES:

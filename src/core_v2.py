@@ -178,7 +178,7 @@ def _process_single_item(
     session_key: str | None = None,
     state_store: StateStore | None = None,
 ) -> JobResult:
-    started_at = dt.datetime.now()
+    monotonic_start = time.monotonic()
     result = _default_result(item_path, config)
     result.start_time = _now_iso()
     terminal_state: str | None = None
@@ -233,7 +233,8 @@ def _process_single_item(
         result.scan_issues = scan_issues
         audit.record("inventory_completed", file_count=len(records), scan_issue_count=len(scan_issues))
 
-        callbacks.log_cb(f"  [PHASE] {item_path.name}: inventory {time.monotonic() - phase_started:.1f}s", "#8b949e")
+        result.phase_seconds["inventory"] = time.monotonic() - phase_started
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: inventory {result.phase_seconds['inventory']:.1f}s", "#8b949e")
         phase_started = time.monotonic()
         file_count, source_size, file_hashes = write_forensic_manifest(
             item_path,
@@ -262,6 +263,7 @@ def _process_single_item(
                 source_size=source_size,
             )
 
+        result.phase_seconds["source_hash"] = time.monotonic() - phase_started
         if config.dry_run:
             retained = metadata_dir / final_manifest_name
             if config.retain_manifests:
@@ -276,7 +278,7 @@ def _process_single_item(
             audit.record("dry_run_completed", status=result.status)
             return result
 
-        callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {time.monotonic() - phase_started:.1f}s", "#8b949e")
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {result.phase_seconds['source_hash']:.1f}s", "#8b949e")
         phase_started = time.monotonic()
         create_archive(
             job_id,
@@ -292,6 +294,7 @@ def _process_single_item(
         audit.record("archive_created", temporary_archive=str(temp_verify_path))
         callbacks.emit_progress(ProgressEvent(job_id, "verify", 0, 1, f"Verifying {item_path.name}"))
         elapsed = max(time.monotonic() - phase_started, 0.001)
+        result.phase_seconds["archive"] = elapsed
         callbacks.log_cb(f"  [PHASE] {item_path.name}: archive creation {elapsed:.1f}s ({source_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
         phase_started = time.monotonic()
         combined_zip = config.archive_fmt == "ZIP" and config.verify_member_hashes
@@ -328,7 +331,8 @@ def _process_single_item(
             result.content_verify = "SKIPPED BY POLICY"
             result.warnings.append("Archive member hash verification was disabled.")
 
-        callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {time.monotonic() - phase_started:.1f}s", "#8b949e")
+        result.phase_seconds["verify"] = time.monotonic() - phase_started
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
         rename_matching_outputs(temp_archive, expected_archive)
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
@@ -339,6 +343,8 @@ def _process_single_item(
         callbacks.log_cb(f"  Hashing finalized archive volumes: {item_path.name}", "#8b949e")
         archive_hashes, archive_snapshots = hash_archive_parts(expected_archive, config, job_id, token, callbacks)
         elapsed = max(time.monotonic() - phase_started, 0.001)
+        result.phase_seconds["archive_hash"] = elapsed
+        phase_started = time.monotonic()
         callbacks.log_cb(f"  [PHASE] {item_path.name}: archive hashing {elapsed:.1f}s ({result.archive_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
         if config.archive_hash_mode == "always" and config.hash_algorithms:
             result.hashes = {algorithm: archive_hashes[final_verify_path][algorithm] for algorithm in config.hash_algorithms}
@@ -411,6 +417,10 @@ def _process_single_item(
             else:
                 callbacks.emit_progress(ProgressEvent(job_id, "delete", 1, 1, f"Deleted source {item_path.name}"))
 
+        result.phase_seconds["finalization"] = time.monotonic() - phase_started
+        slowest = max(result.phase_seconds, key=lambda phase: result.phase_seconds[phase])
+        callbacks.log_cb(f"  [PERF] {item_path.name}: slowest measured phase {slowest} "
+                         f"({result.phase_seconds[slowest]:.1f}s; not a hardware diagnosis)", "#8b949e")
         for warning in result.warnings:
             callbacks.log_cb(f"  [WARN] {item_path.name}: {warning}", "#d29922")
         terminal_state = "warning" if result.status == "warning" else "done"
@@ -483,7 +493,7 @@ def _process_single_item(
             except OSError:
                 pass
         result.end_time = _now_iso()
-        result.elapsed_seconds = (dt.datetime.now() - started_at).total_seconds()
+        result.elapsed_seconds = time.monotonic() - monotonic_start
         try:
             history.finish(result)
         except (OSError, sqlite3.Error) as exc:

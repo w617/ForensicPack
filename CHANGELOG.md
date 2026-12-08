@@ -2,6 +2,11 @@
 
 ## Unreleased — Lab workflow improvements
 
+- Per-job completed-phase timings and throughput in TXT, CSV and JSON session reports, with slowest measured phase (not a hardware diagnosis).
+- Verification & Performance Details in Job History shows original result, independent check history, phase metrics and replication records.
+- Opt-in synthetic scratch storage benchmark with bounded temporary files and application-data JSON reports; cached read limitations are explicit.
+- Manifest-anchored archive replication to one or more destinations, including split volumes, independent destination SHA256 readback, unique delivery folders, cancellation and separate application-data reports. Copies are archive-only; original source evidence is not re-examined.
+
 - Select failed/cancelled packaging jobs from the completion dialog, leaving successful, warning and skipped jobs unselected. Retry preparation disables source deletion, skip-existing and resume; normal preflight remains required.
 - Report links receive the exact generated report path from the engine, avoiding stale archive-directory searches. Output writability probes use unique temporary files.
 

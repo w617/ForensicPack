@@ -91,6 +91,14 @@ def write_report_txt(path: Path, results: list[JobResult], config: JobConfig, sy
         for algorithm in HASH_NAMES:
             if result.hashes.get(algorithm):
                 lines.append(f"{algorithm:<10}: {result.hashes[algorithm]}")
+        if result.phase_seconds:
+            lines.append("Performance (completed phases):")
+            for phase, seconds in result.phase_seconds.items():
+                lines.append(f"  {phase}: {seconds:.3f}s")
+            metrics = result.to_report_row()
+            for key in ("Slowest Measured Phase", "Archive Creation MiB/s", "Archive Hash MiB/s"):
+                lines.append(f"  {key}: {metrics[key]}")
+            lines.append("  Phase timings include concurrent I/O; slowest phase is not a hardware diagnosis.")
         if result.scan_issues:
             lines.append(f"Scan Issues: {len(result.scan_issues)}")
             for issue in result.scan_issues:
@@ -129,6 +137,15 @@ def write_report_csv(path: Path, results: list[JobResult], config: JobConfig) ->
         "Scan Issue Count",
         "Scan Issues",
         "Elapsed Seconds",
+        "Inventory Seconds",
+        "Source Hash Seconds",
+        "Archive Creation Seconds",
+        "Verification Seconds",
+        "Archive Hash Seconds",
+        "Finalization Seconds",
+        "Slowest Measured Phase",
+        "Archive Creation MiB/s",
+        "Archive Hash MiB/s",
         "Warnings",
         "Scan Mode",
         "Scan Error Mode",
