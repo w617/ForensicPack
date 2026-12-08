@@ -1,31 +1,38 @@
-# ForensicPack v2.3.1
+# ForensicPack v2.3.2
 
-Performance and integrity update for large forensic evidence archives.
+Lab workflow, large-archive performance and verification improvements. Includes the v2.3.1 single-pass archive hashing and combined ZIP CRC/member verification improvements.
 
 ## What's new
 
-- One archive hashing pass per finalized volume, with SHA-256 reused in the JSON manifest and checksum sidecar.
-- ZIP CRC and archived-member SHA-256 verification combined into one streaming pass when member verification is enabled.
-- Cancellable standalone ZIP integrity checks and duplicate ZIP member detection during member verification.
-- Archive volume identity, size and timestamp checks during finalization.
-- Phase timing, archive creation and hashing throughput, archive hashing progress, and explicit warning messages.
-- Regression coverage for duplicate ZIP members, archive mutation and digest reuse.
+- **Smart ZIP (mixed):** stores likely already-compressed files and deflates other files using extension-based selection. Full member verification remains available.
+- **Large Evidence ZIP (Store):** a preset with SHA-256, source retention and conservative automatic concurrency.
+- **Automatic concurrency:** one worker on shared or unknown storage volumes; up to two on separate detected volumes, within the requested cap. Manual threading remains available.
+- **Live progress:** byte-based ZIP verification, average throughput and current-phase ETA.
+- **Preflight:** source-size estimate, destination free space, conservative required capacity and headroom; 7z scratch requirements.
+- **Retry selection:** select failed/cancelled jobs from the completion window without automatically selecting successful, warning or skipped items. Normal preflight remains required.
+- **Report access:** open the current session's exact report path in application data.
+- **Performance reporting:** completed-phase timing, throughput and slowest measured phase in TXT, CSV and JSON reports.
+- **Job History:** Verification & Performance Details, independent verification history and replication report locations.
+- **Scratch benchmark:** bounded 1–512 MiB synthetic write, read and SHA-256 read tests with separate JSON reports.
+- **Verified replication:** copy retained archive volumes into unique delivery folders at one or more destinations, read back and compare SHA-256 against the retained manifest. Replication reports remain in application data.
+- **CLI:** new benchmark and replicate commands.
 
-Under typical SHA-256 ZIP settings with member verification enabled, the packaging pipeline avoids up to three full data read passes. Actual speed depends on compression, file sizes and storage hardware.
+## Validation
 
-## Validation and limitations
+The functional update passed the Windows/Linux Python 3.10–3.13 matrix, quality/security checks, coverage, Windows packaged executable and CLI smoke tests. Release publication is performed by the separate Windows release workflow.
 
-The implementation passed the PR's Windows/Linux Python 3.10–3.13 test matrix, quality and security checks, coverage, Windows packaged executable job and CLI smoke tests. Large-volume hardware benchmarking remains outstanding. File metadata checks detect common concurrent changes but do not replace exclusive access to evidence. ZIP archives do not preserve every filesystem attribute and are not forensic disk images.
+## Operational limitations
+
+Compression selection is a performance heuristic, not forensic file-type identification. Volume identifiers do not establish physical disk topology. Synthetic reads may reflect OS caching. Phase timing alone does not diagnose hardware bottlenecks. Large-volume workstation and physical-media validation remain outstanding.
+
+Use scratch storage only for benchmarks. Replication compares archived bytes with retained hashes, not original evidence. ZIP is not a bit-for-bit filesystem image. Maintain exclusive access to evidence, keep independent verification records and avoid automatic source deletion until your lab validation is complete.
 
 ## Upgrade
 
-- Extract the entire Windows ZIP into a new folder, keeping the EXE and `_internal` together.
-- Retain previous evidence archives, original manifests and application data.
-- Keep source deletion disabled until independent verification is complete, particularly when upgrading from v2.2.1.
-- Install 7-Zip separately if using 7z. The v2.3.0 history and reverification features remain available.
+Extract the entire Windows ZIP into a new folder. Keep the executable and its runtime dependencies together. Preserve existing evidence, archives and application data.
 
-## Downloads
+## Release assets
 
-- `ForensicPack-v2.3.1-windows.zip` — application and runtime.
-- `ForensicPack-v2.3.1-windows.zip.sha256` — SHA-256 checksum.
-- `ForensicPack-v2.3.1-sbom.cdx.json` — CycloneDX software bill of materials.
+- ForensicPack-v2.3.2-windows.zip
+- ForensicPack-v2.3.2-windows.zip.sha256
+- ForensicPack-v2.3.2-sbom.cdx.json

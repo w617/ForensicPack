@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Lab workflow improvements
+## 2.3.2 — 08-Dec-2026 — Lab workflow improvements
 
 - Per-job completed-phase timings and throughput in TXT, CSV and JSON session reports, with slowest measured phase (not a hardware diagnosis).
 - Verification & Performance Details in Job History shows original result, independent check history, phase metrics and replication records.
