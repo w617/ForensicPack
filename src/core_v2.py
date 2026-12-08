@@ -2,6 +2,7 @@ import datetime as dt
 import shutil
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Literal
@@ -24,7 +25,8 @@ from models import (
     summarize_job_results,
 )
 from safety import classify_source_items, output_collisions, preflight_session
-from sidecars import create_run_metadata_dir, verify_checksum_file, write_package_sidecars
+from sidecars import (create_run_metadata_dir, hash_archive_parts, validate_archive_snapshot,
+                      verify_checksum_file, write_package_sidecars)
 from package_validation import resume_validation_error, source_snapshot_error
 from state_db import StateStore, open_state_store
 from utils import (
@@ -216,6 +218,7 @@ def _process_single_item(
     try:
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
         token.raise_if_requested(job_id)
+        phase_started = time.monotonic()
         records, _total_size, scan_issues = build_forensic_inventory(
             item_path,
             job_id,
@@ -227,6 +230,8 @@ def _process_single_item(
         result.scan_issues = scan_issues
         audit.record("inventory_completed", file_count=len(records), scan_issue_count=len(scan_issues))
 
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: inventory {time.monotonic() - phase_started:.1f}s", "#8b949e")
+        phase_started = time.monotonic()
         file_count, source_size, file_hashes = write_forensic_manifest(
             item_path,
             temp_manifest,
@@ -268,6 +273,8 @@ def _process_single_item(
             audit.record("dry_run_completed", status=result.status)
             return result
 
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {time.monotonic() - phase_started:.1f}s", "#8b949e")
+        phase_started = time.monotonic()
         create_archive(
             job_id,
             item_path,
@@ -281,10 +288,15 @@ def _process_single_item(
         )
         audit.record("archive_created", temporary_archive=str(temp_verify_path))
         callbacks.emit_progress(ProgressEvent(job_id, "verify", 0, 1, f"Verifying {item_path.name}"))
-        if not verify_archive(temp_verify_path, config.archive_fmt, callbacks, job_id=job_id, token=token,
-                              **({"password": config.password} if config.password else {})):
-            raise RuntimeError("Archive structural verification failed.")
-        audit.record("archive_structure_verified")
+        elapsed = max(time.monotonic() - phase_started, 0.001)
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: archive creation {elapsed:.1f}s ({source_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
+        phase_started = time.monotonic()
+        combined_zip = config.archive_fmt == "ZIP" and config.verify_member_hashes
+        if not combined_zip:
+            if not verify_archive(temp_verify_path, config.archive_fmt, callbacks, job_id=job_id, token=token,
+                                  **({"password": config.password} if config.password else {})):
+                raise RuntimeError("Archive structural verification failed.")
+            audit.record("archive_structure_verified")
 
         if config.verify_member_hashes:
             member_ok, member_detail, member_count = verify_archive_member_hashes(
@@ -306,18 +318,27 @@ def _process_single_item(
             audit.record("archive_member_hashes_verified", passed=member_ok, detail=member_detail)
             if not member_ok:
                 raise RuntimeError(f"Archive member hash verification failed: {member_detail}")
+            if combined_zip:
+                callbacks.log_cb("  ZIP integrity and member SHA256 checks: PASSED", "#3fb950")
+                audit.record("archive_structure_verified", method="combined_zip_crc_and_sha256")
         else:
             result.content_verify = "SKIPPED BY POLICY"
             result.warnings.append("Archive member hash verification was disabled.")
 
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {time.monotonic() - phase_started:.1f}s", "#8b949e")
         rename_matching_outputs(temp_archive, expected_archive)
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
         result.archive_path = str(final_verify_path)
         result.archive_size = output_size_bytes(expected_archive, config)
 
+        phase_started = time.monotonic()
+        callbacks.log_cb(f"  Hashing finalized archive volumes: {item_path.name}", "#8b949e")
+        archive_hashes, archive_snapshots = hash_archive_parts(expected_archive, config, job_id, token, callbacks)
+        elapsed = max(time.monotonic() - phase_started, 0.001)
+        callbacks.log_cb(f"  [PHASE] {item_path.name}: archive hashing {elapsed:.1f}s ({result.archive_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
         if config.archive_hash_mode == "always" and config.hash_algorithms:
-            result.hashes = hash_file(final_verify_path, config.hash_algorithms, job_id=job_id, token=token)
+            result.hashes = {algorithm: archive_hashes[final_verify_path][algorithm] for algorithm in config.hash_algorithms}
         elif config.archive_hash_mode == "always":
             result.warnings.append("Archive hash skipped: no hash algorithms selected.")
         else:
@@ -352,7 +373,10 @@ def _process_single_item(
             item_audit_path if config.audit_log else None,
             audit.final_hash,
             metadata_dir=metadata_dir,
+            archive_hashes=archive_hashes,
+            archive_snapshots=archive_snapshots,
         )
+        validate_archive_snapshot(expected_archive, config, archive_snapshots)
         result.manifest_path = sidecars["text_manifest"]
         result.external_manifest_json = sidecars["json_manifest"]
         result.checksum_path = sidecars["checksum"]
@@ -384,6 +408,8 @@ def _process_single_item(
             else:
                 callbacks.emit_progress(ProgressEvent(job_id, "delete", 1, 1, f"Deleted source {item_path.name}"))
 
+        for warning in result.warnings:
+            callbacks.log_cb(f"  [WARN] {item_path.name}: {warning}", "#d29922")
         terminal_state = "warning" if result.status == "warning" else "done"
         callbacks.emit_progress(ProgressEvent(job_id, "done", 1, 1, f"Completed {item_path.name}"))
         callbacks.log_cb(

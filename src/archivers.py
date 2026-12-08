@@ -233,11 +233,24 @@ def verify_archive(
                 else:
                     os.environ["FORENSICPACK_7ZIP"] = previous_7zip
     if archive_fmt == "ZIP":
-        with zipfile.ZipFile(archive_path, "r") as archive:
-            bad_member = archive.testzip()
-            if bad_member:
-                callbacks.log_cb(f"  [ERROR] First bad file in ZIP: {bad_member}", "#f85149")
-                return False
+        try:
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                total = max(1, sum(member.file_size for member in archive.infolist()))
+                done = 0
+                for member in archive.infolist():
+                    with archive.open(member, "r") as handle:
+                        while True:
+                            if token is not None and job_id is not None:
+                                token.raise_if_requested(job_id)
+                            chunk = handle.read(1 << 20)
+                            if not chunk:
+                                break
+                            done += len(chunk)
+                            if job_id is not None:
+                                callbacks.emit_progress(ProgressEvent(job_id, "verify", done, total, "Checking ZIP CRC"))
+        except (zipfile.BadZipFile, EOFError, OSError) as exc:
+            callbacks.log_cb(f"  [ERROR] ZIP integrity check failed: {exc}", "#f85149")
+            return False
         callbacks.log_cb("  ZIP integrity test: PASSED", "#3fb950")
         return True
     mode = "r:gz" if archive_fmt == "TAR.GZ" else "r:bz2"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.1 — Archive performance and integrity
+
+- Hash finalized archive volumes once per packaging attempt; reuse SHA256 in the manifest and checksum sidecar. Check volume identity, size and timestamps before and after finalization.
+- Combine ZIP CRC and member SHA256 checks in one streaming pass when member verification is enabled; reject duplicate member names, check embedded files and preserve cancellation.
+- Add cancellable standalone ZIP CRC verification, archive-hash progress, per-phase timing, average archive throughput and explicit job warning logs.
+- Preserve source deletion safeguards and independent reverification. File metadata snapshots detect common concurrent changes but are not a substitute for exclusive access to evidence.
+- Hardware performance and Windows release validation remain required.
+
+
 ## 2.3.0 — 30-Sep-2026
 
 ### Added
