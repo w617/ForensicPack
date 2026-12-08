@@ -1013,18 +1013,15 @@ class ForensicPackApp(tk.Tk):
             if text in {"Resume", "Dry Run", "Fast Scan", "Embed Manifest"}:
                 self._verify_disabled_widgets.append((cb, "normal"))
             
-            # Map help text for flags
-            help_data = {
-                "Resume": ("Session Resume", "Uses a local state database to track progress. Re-uses already verified/hashed items even if settings change."),
-                "Dry Run": ("Simulation Mode", "Executes the entire scan and manifest planning without writing any data. Use for vetting paths and disk requirements."),
-                "Fast Scan": ("Optimized Scanning", "Snapshot-based discovery optimized for extremely high-file-count disks where directory traversal is a bottleneck."),
-                "Skip Archive Hash": ("Phase Skipping", "Skips the final full-container hash to save time on multi-terabyte archives while maintaining file-level manifest hashes."),
-                "JSON Report": ("JSON Output", "Writes a machine-readable JSON report in addition to TXT and CSV reports."),
-                "Embed Manifest": ("Manifest In Archive", "Adds the generated manifest report into each output archive. Disable if you want archive contents to contain only source evidence files."),
+            help_topics = {
+                "Resume": "Session Resume",
+                "Dry Run": "Simulation Mode",
+                "Fast Scan": "Optimized Scanning",
+                "Skip Archive Hash": "Phase Skipping",
+                "JSON Report": "JSON Output",
+                "Embed Manifest": "Manifest In Archive",
             }
-            if text in help_data:
-                h_title, h_msg = help_data[text]
-                self._help_btn(flag_row, h_title, h_msg)
+            self._help_btn(flag_row, help_topics[text])
 
         adv_row = tk.Frame(inner, bg=theme.BG2)
         adv_row.pack(fill="x", pady=3)
@@ -1121,7 +1118,7 @@ class ForensicPackApp(tk.Tk):
         verification_row.pack(fill="x")
         tk.Label(verification_row, text="Member verification (SHA-256)", fg=theme.FG2, bg=theme.BG2).pack(side="left")
         self._help_btn(verification_row, "Member Verification")
-        tk.Label(inner, text="SHA-256 is required for packaging member verification; additional hashes are optional.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
+        tk.Label(inner, text="Keep SHA-256 selected for member verification. Clearing all hashes disables source/member checks; package checksums remain.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
         self._refresh_archive_hash_option_state()
 
     def _selected_hash_algorithms(self) -> list[str]:
@@ -1605,7 +1602,7 @@ class ForensicPackApp(tk.Tk):
             state_db = config.state_db_path or (config.output_dir / "forensicpack_state.db")
             lines.append(f"Resume DB        : {state_db} ({'existing' if state_db.exists() else 'new'})")
         if not config.hash_algorithms:
-            issues.append("No optional hashes selected. Packaging member verification requires SHA-256; retained archive SHA-256 checksums still apply.")
+            issues.append("No hashes selected: source hashing and archived-member hash verification are disabled for packaging. Retained package SHA-256 volume checksums still apply; automatic source deletion is blocked.")
         if config.delete_source:
             issues.append("Delete-source is enabled. Originals are only removed after archive verification passes.")
         return "\n".join(lines), issues, hard_block

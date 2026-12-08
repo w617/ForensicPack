@@ -30,3 +30,9 @@ def test_preview_does_not_change_settings_or_show_password():
     assert "private-source" not in text
     assert settings == before
     assert "No processing settings will change" in preset_preview(settings, "Custom")
+
+
+def test_no_hash_help_explains_reduced_verification():
+    text = topic_text("Member Verification")
+    assert "Clearing every hash checkbox disables" in text
+    assert "volume SHA-256 checksums are still produced" in text

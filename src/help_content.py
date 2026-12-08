@@ -19,7 +19,7 @@ TOPICS = {
     "SHA1": ("Integrity", "Legacy 160-bit digest. Collision resistance is broken; useful only for compatibility, not as the sole integrity digest. Prefer SHA-256."),
     "SHA256": ("Integrity", "256-bit SHA-2 digest used for source/member comparisons and retained archive-volume checksums. Recommended for forensic packaging. A hash match establishes consistency with the recorded bytes, not independent authenticity."),
     "SHA512": ("Integrity", "512-bit SHA-2 digest, optionally recorded in addition to SHA-256. Adds hashing work and can satisfy interoperability or policy requirements. SHA-256 remains the member-verification algorithm."),
-    "Member Verification": ("Integrity", "Packaging reads archived files and compares SHA-256 against the inventoried source hashes. ZIP also checks CRC during readback. Structural checks alone do not establish a match with original files. The engine requires SHA-256 for member verification."),
+    "Member Verification": ("Integrity", "Packaging reads archived files and compares SHA-256 against the inventoried source hashes. ZIP also checks CRC during readback. Structural checks alone do not establish a match with original files. The engine adds SHA-256 when another hash is selected for packaging. Clearing every hash checkbox disables source/member hash verification; retained archive-volume SHA-256 checksums are still produced. Keep SHA-256 selected for evidence work."),
     "Delete Source": ("Safety", "Destructive: removes originals only when required verification and source-snapshot safeguards pass, with no unresolved packaging warnings. A DELETE confirmation is required. Leave disabled for normal evidence retention and validate your workflow independently."),
     "Skip Existing Archives": ("Safety", "Checks an existing archive's structure and skips repackaging if that check passes. This does not prove it matches the current source. For retained-manifest comparisons use Resume or Job History > Reverify as appropriate."),
     "Scan & Select Items": ("Workflow", "Choose specific direct children of the source folder for this run. Use All clears the selection. Generated outputs are excluded by the engine."),
@@ -76,7 +76,7 @@ FIELD_LABELS = {
 
 
 def topic_text(title, selected=None):
-    category, content = TOPICS[title]
+    _, content = TOPICS[title]
     mapping = {"Preset": PRESET_DESCRIPTIONS, "Archive Format": FORMAT_DESCRIPTIONS,
                "Compression": COMPRESSION_DESCRIPTIONS}.get(title, {})
     if selected in mapping:
