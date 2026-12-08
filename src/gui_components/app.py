@@ -1040,6 +1040,15 @@ class ForensicPackApp(tk.Tk):
         self._split_entry.config(state="normal" if self._split_enabled.get() else "disabled")
 
     def _on_format_changed(self, _event=None):
+        from utils import SMART_ZIP_LABEL
+
+        is_zip = self._fmt_var.get() == "ZIP"
+        if hasattr(self, "_level_cb"):
+            self._level_cb.config(values=[
+                label for label in COMPRESSION_LEVELS if is_zip or label != SMART_ZIP_LABEL
+            ])
+        if not is_zip and self._level_var.get() == SMART_ZIP_LABEL:
+            self._level_var.set("Normal (5)")
         if self._fmt_var.get() != "7z":
             self._split_entry.config(state="disabled")
         else:

@@ -201,14 +201,24 @@ def _walk_size(path: Path) -> int:
     return total
 
 
-def preflight_session(items: list[Path], config: JobConfig) -> list[str]:
+def preflight_session(items: list[Path], config: JobConfig, log_cb=None) -> list[str]:
     warnings: list[str] = []
+    needs_scratch = config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run
+    sizes = [_walk_size(item) for item in items] if config.preflight_space_check or needs_scratch else []
     if config.preflight_space_check:
-        source_bytes = sum(_walk_size(item) for item in items)
+        source_bytes = sum(sizes)
         required_bytes = int(source_bytes * 1.10) + (64 * 1024 * 1024)
         try:
             probe = config.output_dir if config.output_dir.exists() else config.output_dir.parent
             free_bytes = shutil.disk_usage(probe).free
+            if log_cb:
+                log_cb(
+                    f"  [SPACE] Source estimate: {source_bytes:,} bytes | "
+                    f"Destination free: {free_bytes:,} bytes | "
+                    f"Conservative requirement: {required_bytes:,} bytes | "
+                    f"Estimated headroom: {free_bytes - required_bytes:,} bytes",
+                    "#8b949e",
+                )
             if free_bytes < required_bytes:
                 raise ValueError(
                     f"Insufficient free space. Estimated requirement: {required_bytes:,} bytes; "
@@ -222,12 +232,15 @@ def preflight_session(items: list[Path], config: JobConfig) -> list[str]:
         except FileNotFoundError:
             warnings.append("Free-space preflight could not resolve the output volume.")
 
-    if config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run:
+    if needs_scratch:
         from verification_space import scratch_root, check_scratch_space
         # This check covers the largest single job. Active workers reserve scratch
         # independently immediately before extraction to avoid overcommitting it.
         root = scratch_root(config)
-        check_scratch_space(root, max((_walk_size(item) for item in items), default=0))
+        largest = max(sizes, default=0)
+        if log_cb:
+            log_cb(f"  [SPACE] 7z verification scratch: {root} | largest source estimate: {largest:,} bytes", "#8b949e")
+        check_scratch_space(root, largest)
 
     threshold = max(1, config.long_path_warning_threshold)
     for item in items:

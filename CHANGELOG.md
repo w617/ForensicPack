@@ -2,6 +2,9 @@
 
 ## Unreleased — Lab workflow improvements
 
+- Smart ZIP (mixed) stores likely already-compressed formats and deflates other files, logs selection counts and bytes, and uses the same full evidence verification as other ZIP modes. Extension selection is heuristic, not file type identification.
+- Destination preflight logs source estimate, available bytes, conservative requirement and headroom; 7z scratch sizing reuses the same size scan.
+
 - Large Evidence ZIP (Store) preset for already-compressed containers, with SHA256, source retention, one source-hash worker and conservative automatic concurrency.
 - Automatic job concurrency respects the requested cap and uses one worker on shared or unknown volumes, at most two otherwise. Volume identity is not physical disk topology.
 - Current-phase ETA instead of extrapolating from the entire job duration, plus live average byte throughput on source hashing, ZIP readback, compression and final archive hashing where byte counts are available.

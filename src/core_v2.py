@@ -33,6 +33,7 @@ from utils import (
     ARCHIVE_FORMATS,
     ARCHIVE_HASH_MODES,
     SCAN_MODES,
+    SMART_ZIP_LABEL,
     THREAD_STRATEGIES,
     archive_suffix,
     cleanup_cancel_artifacts,
@@ -101,6 +102,8 @@ def validate_config(config: JobConfig) -> None:
         raise ValueError(f"Source directory not found: {config.source_dir}")
     if config.archive_fmt not in ARCHIVE_FORMATS:
         raise ValueError(f"Unsupported archive format: {config.archive_fmt}")
+    if config.compress_level_label == SMART_ZIP_LABEL and config.archive_fmt != "ZIP":
+        raise ValueError("Smart ZIP compression is only supported for ZIP archives.")
     config.hash_algorithms = normalize_hash_algorithms(config.hash_algorithms)
     if config.verify_member_hashes and "SHA256" not in config.hash_algorithms:
         config.hash_algorithms.append("SHA256")
@@ -515,7 +518,7 @@ def run_session(
     collisions = output_collisions(items, config, excluded)
     if collisions and config.fail_on_collision:
         raise ValueError("Output collision(s) detected:\n" + "\n".join(collisions))
-    config.preflight_warnings = preflight_session(items, config)
+    config.preflight_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
 
     if config.excluded_generated_items:
         callbacks.log_cb(

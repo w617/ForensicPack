@@ -8,7 +8,21 @@ from pathlib import Path
 from typing import Callable
 
 from models import CancellationToken, JobCallbacks, JobConfig, ProgressEvent, RuntimeState
-from utils import COMPRESSION_LEVELS, split_size_arg
+from utils import COMPRESSION_LEVELS, SMART_ZIP_LABEL, split_size_arg
+
+# Extension-based heuristic: these formats often already contain compressed data.
+# This is a performance hint, not identification or evidence classification.
+LIKELY_COMPRESSED_SUFFIXES = frozenset({
+    ".zip", ".7z", ".rar", ".gz", ".bz2", ".xz", ".zst", ".tgz",
+    ".jpg", ".jpeg", ".png", ".webp", ".heic", ".mp4", ".mkv", ".mov",
+    ".mp3", ".aac", ".flac", ".ufdr", ".ufd", ".e01", ".ex01", ".aff4",
+    ".docx", ".xlsx", ".pptx", ".apk", ".ipa", ".jar",
+})
+
+
+def smart_zip_method(path: Path) -> int:
+    return zipfile.ZIP_STORED if path.suffix.lower() in LIKELY_COMPRESSED_SUFFIXES else zipfile.ZIP_DEFLATED
+
 
 SEVENZIP_PATHS = [
     r"C:\Program Files\7-Zip\7z.exe",
@@ -129,6 +143,8 @@ def create_archive(
             compress_level = max(1, min(9, int(level))) if level != "0" else 0
             compression = zipfile.ZIP_STORED if level == "0" else zipfile.ZIP_DEFLATED
             bytes_done = 0
+            smart = config.compress_level_label == SMART_ZIP_LABEL
+            stored_count = compressed_count = stored_bytes = compressed_bytes = 0
             with zipfile.ZipFile(
                 temp_archive,
                 "w",
@@ -139,8 +155,20 @@ def create_archive(
             ) as archive:
                 for record in inventory:
                     token.raise_if_requested(job_id)
+                    member = record.archive_rel
+                    if smart:
+                        member = zipfile.ZipInfo.from_file(
+                            record.path, arcname=record.archive_rel, strict_timestamps=False
+                        )
+                        member.compress_type = smart_zip_method(record.path)
+                        if member.compress_type == zipfile.ZIP_STORED:
+                            stored_count += 1
+                            stored_bytes += record.size
+                        else:
+                            compressed_count += 1
+                            compressed_bytes += record.size
                     with record.path.open("rb") as source_handle:
-                        with archive.open(record.archive_rel, "w", force_zip64=True) as archive_handle:
+                        with archive.open(member, "w", force_zip64=True) as archive_handle:
                             while True:
                                 token.raise_if_requested(job_id)
                                 chunk = source_handle.read(1 << 20)
@@ -161,6 +189,13 @@ def create_archive(
                         callbacks.verbose_cb(f"[ZIP] {record.archive_rel} ({record.size:,} B)")
                 if config.embed_manifest_in_archive:
                     archive.write(manifest_path, manifest_path.name)
+            if smart:
+                callbacks.log_cb(
+                    f"  [SMART ZIP] {item_path.name}: stored {stored_count:,} file(s) "
+                    f"({stored_bytes:,} bytes); deflated {compressed_count:,} file(s) "
+                    f"({compressed_bytes:,} bytes). Extension-based selection.",
+                    "#8b949e",
+                )
             return temp_archive
 
         mode = "w:gz" if config.archive_fmt == "TAR.GZ" else "w:bz2"
