@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from hashing import hash_file
-from models import FileRecord, JobConfig, ScanIssue
+from models import CancellationToken, FileRecord, JobCallbacks, JobConfig, ProgressEvent, ScanIssue
 from utils import metadata_output_dir, split_output_parts
 from version import APP_NAME, APP_VERSION
 
@@ -67,6 +67,49 @@ def create_run_metadata_dir(output_dir: Path, item_name: str) -> Path:
     return run
 
 
+def archive_identity(path: Path) -> tuple[int, int, int, int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def hash_archive_parts(
+    base_archive: Path, config: JobConfig, job_id: int | None = None,
+    token: CancellationToken | None = None, callbacks: JobCallbacks | None = None,
+) -> tuple[dict[Path, dict[str, str]], dict[Path, tuple[int, int, int, int, int]]]:
+    """Read each volume once; always retain the package SHA256."""
+    parts = split_output_parts(base_archive, config)
+    if not parts:
+        raise RuntimeError("No finalized archive volumes found.")
+    snapshots = {part: archive_identity(part) for part in parts}
+    total = max(1, sum(identity[2] for identity in snapshots.values()))
+    done = 0
+    hashes = {}
+
+    def progress(count: int) -> None:
+        nonlocal done
+        done += count
+        if callbacks is not None and job_id is not None:
+            callbacks.emit_progress(ProgressEvent(job_id, "archive_hash", done, total, "Hashing archive volumes"))
+
+    for part in parts:
+        algorithms = ["SHA256"]
+        if part == parts[0] and config.archive_hash_mode == "always":
+            algorithms = list(dict.fromkeys([*config.hash_algorithms, "SHA256"]))
+        hashes[part] = hash_file(part, algorithms, job_id=job_id, token=token, progress_cb=progress)
+    validate_archive_snapshot(base_archive, config, snapshots)
+    return hashes, snapshots
+
+
+def validate_archive_snapshot(
+    base_archive: Path, config: JobConfig,
+    snapshots: dict[Path, tuple[int, int, int, int, int]],
+) -> None:
+    if set(split_output_parts(base_archive, config)) != set(snapshots):
+        raise RuntimeError("Archive volume set changed during finalization.")
+    if any(archive_identity(path) != identity for path, identity in snapshots.items()):
+        raise RuntimeError("Archive changed during finalization; source must be retained.")
+
+
 def write_package_sidecars(
     item_path: Path,
     base_archive: Path,
@@ -79,6 +122,8 @@ def write_package_sidecars(
     audit_log_path: Path | None,
     audit_final_hash: str,
     metadata_dir: Path | None = None,
+    archive_hashes: dict[Path, dict[str, str]] | None = None,
+    archive_snapshots: dict[Path, tuple[int, int, int, int, int]] | None = None,
 ) -> dict[str, str]:
     metadata_dir = metadata_dir or metadata_output_dir(config.output_dir)
     metadata_dir.mkdir(parents=True, exist_ok=True)
@@ -92,10 +137,13 @@ def write_package_sidecars(
     if config.retain_manifests:
         shutil.copy2(text_manifest_source, text_manifest_path)
 
-    archive_parts = split_output_parts(base_archive, config)
-    archive_part_hashes = {
-        part.name: hash_file(part, ["SHA256"])["SHA256"] for part in archive_parts if part.is_file()
-    }
+    if archive_hashes is None or archive_snapshots is None:
+        archive_hashes, archive_snapshots = hash_archive_parts(base_archive, config)
+    validate_archive_snapshot(base_archive, config, archive_snapshots)
+    if set(archive_hashes) != set(archive_snapshots):
+        raise RuntimeError("Archive hash coverage is incomplete.")
+    archive_parts = list(archive_hashes)
+    archive_part_hashes = {part.name: archive_hashes[part]["SHA256"] for part in archive_parts}
     files_payload = [
         record.to_manifest_dict(file_hashes.get(record.path, {})) for record in records
     ]
@@ -130,7 +178,11 @@ def write_package_sidecars(
     checksum_targets.append(json_manifest_path)
     if audit_log_path and audit_log_path.exists():
         checksum_targets.append(audit_log_path)
-    target_hashes = [(hash_file(target, ["SHA256"])["SHA256"], target) for target in checksum_targets]
+    target_hashes = [
+        (archive_hashes[target]["SHA256"] if target in archive_hashes else hash_file(target, ["SHA256"])["SHA256"], target)
+        for target in checksum_targets
+    ]
+    validate_archive_snapshot(base_archive, config, archive_snapshots)
     checksum_path.write_text(
         "\n".join(f"{digest} *{_checksum_name(target, checksum_path.parent)}" for digest, target in target_hashes) + "\n",
         encoding="utf-8",
