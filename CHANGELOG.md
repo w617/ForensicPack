@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Lab workflow improvements
+
+- Large Evidence ZIP (Store) preset for already-compressed containers, with SHA256, source retention, one source-hash worker and conservative automatic concurrency.
+- Automatic job concurrency respects the requested cap and uses one worker on shared or unknown volumes, at most two otherwise. Volume identity is not physical disk topology.
+- Current-phase ETA instead of extrapolating from the entire job duration, plus live average byte throughput on source hashing, ZIP readback, compression and final archive hashing where byte counts are available.
+- ZIP member verification reports bytes rather than file counts; queue warning details and corrected phase labels.
+
+
 ## 2.3.1 — Archive performance and integrity
 
 - Hash finalized archive volumes once per packaging attempt; reuse SHA256 in the manifest and checksum sidecar. Check volume identity, size and timestamps before and after finalization.

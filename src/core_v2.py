@@ -411,6 +411,8 @@ def _process_single_item(
         for warning in result.warnings:
             callbacks.log_cb(f"  [WARN] {item_path.name}: {warning}", "#d29922")
         terminal_state = "warning" if result.status == "warning" else "done"
+        if result.warnings and callbacks.item_failure_cb:
+            callbacks.item_failure_cb(job_id, " | ".join(result.warnings))
         callbacks.emit_progress(ProgressEvent(job_id, "done", 1, 1, f"Completed {item_path.name}"))
         callbacks.log_cb(
             f"  [DONE] {item_path.name} ({result.verify})",
@@ -496,6 +498,7 @@ def run_session(
     token = token or CancellationToken()
     runtime = RuntimeState()
     callbacks.progress_interval_ms = config.progress_interval_ms
+    callbacks.reset_progress()
     config.output_dir.mkdir(parents=True, exist_ok=True)
     metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
 
@@ -559,7 +562,9 @@ def run_session(
 
     callbacks.log_cb(f"\n{'=' * 60}", "#58a6ff")
     callbacks.log_cb(f"  {APP_NAME} v{APP_VERSION} - Session started", "#f0f6fc")
-    callbacks.log_cb(f"  Parallel Threads: {worker_count}", "#bc8cff")
+    callbacks.log_cb(f"  Parallel Threads: {worker_count} ({config.thread_strategy})", "#bc8cff")
+    if config.thread_strategy == "auto":
+        callbacks.log_cb("  Auto concurrency: conservative volume-based limit; physical disk sharing may differ.", "#8b949e")
     callbacks.log_cb(f"  Scan Error Mode: {config.scan_error_mode}", "#8b949e")
     callbacks.log_cb(f"  Member Hash Verification: {'Yes' if config.verify_member_hashes else 'No'}", "#8b949e")
     callbacks.log_cb(f"{'=' * 60}\n", "#58a6ff")

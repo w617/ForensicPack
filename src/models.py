@@ -319,6 +319,13 @@ class JobCallbacks:
     verbose_cb: Callable[[str], None] | None = None
     progress_interval_ms: int = 200
     _progress_last_emit: dict[tuple[int, str], float] = field(default_factory=dict, init=False, repr=False)
+    _rate_samples: dict[tuple[int, str], tuple[float, int]] = field(default_factory=dict, init=False, repr=False)
+    _progress_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    def reset_progress(self) -> None:
+        with self._progress_lock:
+            self._progress_last_emit.clear()
+            self._rate_samples.clear()
 
     def emit_progress(self, event: ProgressEvent) -> None:
         import time
@@ -326,14 +333,29 @@ class JobCallbacks:
         now = time.monotonic()
         key = (event.job_id, event.phase)
         interval_seconds = max(0, self.progress_interval_ms) / 1000.0
-        if interval_seconds > 0 and event.bytes_total > 0 and event.bytes_done < event.bytes_total:
-            last = self._progress_last_emit.get(key)
-            if last is not None and (now - last) < interval_seconds:
-                return
-        self._progress_last_emit[key] = now
+        message = event.message
+        with self._progress_lock:
+            if interval_seconds > 0 and event.bytes_total > 0 and event.bytes_done < event.bytes_total:
+                last = self._progress_last_emit.get(key)
+                if last is not None and (now - last) < interval_seconds:
+                    return
+            self._progress_last_emit[key] = now
+            if event.phase in {"manifest", "archive", "archive_hash", "verify_zip"} and event.bytes_total > 1:
+                sample = self._rate_samples.get(key)
+                if sample is None or event.bytes_done < sample[1]:
+                    sample = (now, event.bytes_done)
+                    self._rate_samples[key] = sample
+                elapsed = now - sample[0]
+                advance = event.bytes_done - sample[1]
+                if elapsed >= 1 and advance > 0:
+                    rate = advance / elapsed
+                    remaining = max(0, event.bytes_total - event.bytes_done)
+                    message = f"{message} | {rate / 1048576:.1f} MiB/s"
+                    if remaining:
+                        message += f" | ~{remaining / rate / 60:.1f} min (phase)"
         fraction = 0.0 if event.bytes_total <= 0 else min(1.0, event.bytes_done / event.bytes_total)
         self.progress_case_cb(fraction)
         if self.item_progress_cb:
             self.item_progress_cb(event.job_id, fraction, event.phase)
-        if event.message:
-            self.status_cb(event.message)
+        if message:
+            self.status_cb(message)

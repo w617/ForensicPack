@@ -63,6 +63,24 @@ GUI_PRESETS: dict[str, dict[str, object]] = {
         "report_json": True,
         "embed_manifest_in_archive": True,
     },
+    "Large Evidence ZIP (Store)": {
+        "run_mode": "pack",
+        "archive_fmt": "ZIP",
+        "compress_level_label": "Store (0)",
+        "hash_algorithms": ["SHA256"],
+        "archive_hash_mode": "always",
+        "split_enabled": False,
+        "delete_source": False,
+        "skip_existing": False,
+        "dry_run": False,
+        "resume_enabled": False,
+        "report_json": True,
+        "embed_manifest_in_archive": True,
+        "auto_threads": True,
+        "thread_strategy": "auto",
+        "threads": 2,
+        "hash_threads": 1,
+    },
     "Transfer 7z Split": {
         "run_mode": "pack",
         "archive_fmt": "7z",
@@ -114,6 +132,8 @@ PHASE_LABELS = {
     "verify_extract": "Extracting for verification",
     "verify_members": "Comparing member hashes",
     "hash_archive": "Hashing final archive",
+    "archive_hash": "Hashing final archive",
+    "verify_zip": "Checking ZIP CRC and SHA256",
     "delete": "Deleting original source",
     "done": "Completed",
     "resume": "Resume skip",
@@ -356,6 +376,14 @@ def estimate_eta_seconds(elapsed_seconds: float, completed: int, total: int) -> 
     remaining = total - completed
     rate = elapsed_seconds / completed
     return max(0.0, remaining * rate)
+
+
+def phase_eta_seconds(elapsed: float, initial_fraction: float, fraction: float) -> float | None:
+    """Estimate only the current phase using observed progress, not whole-job time."""
+    advance = fraction - initial_fraction
+    if elapsed < 2 or advance < 0.02 or not 0 <= initial_fraction < fraction < 0.99:
+        return None
+    return max(0.0, elapsed * (1.0 - fraction) / advance)
 
 
 def format_duration(seconds: float | None) -> str:

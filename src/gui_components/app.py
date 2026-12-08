@@ -34,6 +34,7 @@ from gui_state import (
     apply_gui_preset,
     apply_widget_bindings,
     available_preset_names,
+    phase_eta_seconds,
     build_run_summary,
     estimate_eta_seconds,
     format_duration,
@@ -1796,6 +1797,7 @@ class ForensicPackApp(tk.Tk):
             phase_lbl.config(text="running", fg=theme.ACCENT)
             row["failure_reason"] = ""
             row["start_time"] = time.monotonic()
+            row.pop("phase_sample", None)
         elif state == "done":
             self._running_jobs.discard(idx)
             status_lbl.config(text="DONE", fg=theme.GREEN)
@@ -1857,12 +1859,14 @@ class ForensicPackApp(tk.Tk):
         phase_lbl = row["phase_lbl"]
         pb = row["progress"]
         friendly_phase = friendly_phase_label(phase, self._current_run_mode())
-        start_t = row.get("start_time")
-        if start_t is not None and 0.02 < fraction < 0.99:
-            elapsed = time.monotonic() - start_t
-            eta_secs = elapsed / fraction * (1.0 - fraction)
-            if eta_secs >= 1.0:
-                friendly_phase = f"{friendly_phase} (~{format_duration(eta_secs)})"
+        now = time.monotonic()
+        sample = row.get("phase_sample")
+        if sample is None or sample[0] != phase or fraction < sample[2]:
+            sample = (phase, now, fraction)
+            row["phase_sample"] = sample
+        eta_secs = phase_eta_seconds(now - sample[1], sample[2], fraction)
+        if eta_secs is not None and eta_secs >= 1.0:
+            friendly_phase = f"{friendly_phase} (~{format_duration(eta_secs)} phase)"
         phase_lbl.config(text=friendly_phase, fg=theme.FG2 if phase not in {"done", "failed"} else theme.GREEN)
         pb.config(mode="determinate", value=fraction * 100)
         self._current_phase = friendly_phase_label(phase, self._current_run_mode())

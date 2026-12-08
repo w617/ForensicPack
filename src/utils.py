@@ -187,15 +187,20 @@ def select_worker_count(config: JobConfig, items: list[Path]) -> int:
     requested = max(1, config.threads)
     if config.thread_strategy == "fixed":
         return min(requested, max(1, len(items)))
-    cpu = os.cpu_count() or 1
-    max_workers = min(max(1, len(items)), max(1, cpu))
-    file_sizes = [path.stat().st_size for path in items if path.is_file()]
-    avg_size = (sum(file_sizes) / len(file_sizes)) if file_sizes else 0
-    if avg_size >= 512 * 1024 * 1024:
-        return min(max_workers, 2)
-    if len(items) >= max_workers * 2:
-        return min(max_workers, 8)
-    return min(max_workers, max(1, requested))
+    # Volume identity is only a conservative proxy for physical storage.
+    # All jobs write to one destination, and separate volumes may share a disk.
+    limit = min(requested, max(1, len(items)), os.cpu_count() or 1, 2)
+    try:
+        destination = config.output_dir
+        while not destination.exists() and destination.parent != destination:
+            destination = destination.parent
+        device = destination.stat().st_dev
+        source_devices = {path.stat().st_dev for path in items}
+    except OSError:
+        return 1
+    if not source_devices or device in source_devices or device == 0 or 0 in source_devices:
+        return 1
+    return max(1, limit)
 
 
 def system_info() -> dict[str, str]:
