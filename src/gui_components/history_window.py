@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from history import HistoryStore
 from models import CancellationToken
 from verification_center import export_records, reverify_run
+from gui_components.help_window import open_help, attach_tooltip
 
 
 def open_file(path: str):
@@ -75,6 +76,10 @@ class HistoryWindow(tk.Toplevel):
             button = ttk.Button(actions, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
+            if label in {"Reverify", "Export Records"}:
+                info = ttk.Button(actions, text="ⓘ", width=3, command=lambda topic=label: open_help(self, topic))
+                info.pack(side="left", padx=(0, 6))
+                attach_tooltip(info, label)
         tools = ttk.Frame(self, padding=(10, 4))
         tools.pack(fill="x")
         for label, action in [("Verification Details", self.verification_details),
@@ -82,6 +87,9 @@ class HistoryWindow(tk.Toplevel):
             button = ttk.Button(tools, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
+            info = ttk.Button(tools, text="ⓘ", width=3, command=lambda topic=label: open_help(self, topic))
+            info.pack(side="left", padx=(0, 8))
+            attach_tooltip(info, label)
         self.cancel_button = ttk.Button(actions, text="Cancel Task", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
         footer = ttk.Frame(self, padding=10)
@@ -89,6 +97,10 @@ class HistoryWindow(tk.Toplevel):
         ttk.Label(footer, textvariable=self.status).pack(side="left")
         ttk.Button(footer, text="Next", command=lambda: self.page(200)).pack(side="right")
         ttk.Button(footer, text="Previous", command=lambda: self.page(-200)).pack(side="right", padx=6)
+        self.bind("<F1>", lambda _event: open_help(self, "Job History"))
+        help_button = ttk.Button(footer, text="Help (F1)", command=lambda: open_help(self, "Job History"))
+        help_button.pack(side="right", padx=6)
+        attach_tooltip(help_button, "Job History")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         self._poll_id = self.after(100, self.poll)

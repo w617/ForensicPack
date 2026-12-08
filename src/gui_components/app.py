@@ -90,6 +90,7 @@ class ForensicPackApp(tk.Tk):
         self._apply_window_icon()
         self._build_ui()
         self._apply_style()
+        self.bind("<F1>", lambda _event: self._open_help())
         self.after(50, self._drain_ui_queue)
 
     def _init_optional_tkdnd(self) -> bool:
@@ -378,13 +379,29 @@ class ForensicPackApp(tk.Tk):
             self._verify_disabled_widgets.append((btn, "normal"))
         return btn
 
-    def _help_btn(self, parent, title, message):
+    def _open_help(self, title=None, selected=None):
+        from gui_components.help_window import open_help
+
+        return open_help(self, title, selected)
+
+    def _help_btn(self, parent, title, message=None, *, get_selected=None):
+        from gui_components.help_window import attach_tooltip
+        from help_content import TOPICS
+
+        def show():
+            if title in TOPICS:
+                self._open_help(title, get_selected() if get_selected else None)
+            else:
+                messagebox.showinfo(title, message or "", parent=self)
+
         btn = tk.Button(
-            parent, text="ⓘ", font=("Segoe UI", 10), fg=theme.FG2, bg=theme.BG2,
+            parent, text="ⓘ", font=("Segoe UI", 10), fg=theme.ACCENT, bg=theme.BG2,
             relief="flat", bd=0, activebackground=theme.BG2, activeforeground=theme.ACCENT,
-            cursor="hand2", command=lambda: messagebox.showinfo(title, message)
+            cursor="hand2", takefocus=True, command=show,
         )
         btn.pack(side="left", padx=(4, 0))
+        if title in TOPICS:
+            attach_tooltip(btn, title, get_selected)
         return btn
 
     def _labeled_entry(self, parent, label, var, show=None):
@@ -418,6 +435,7 @@ class ForensicPackApp(tk.Tk):
             self._register_mutable(paste_btn)
             self._recent_btn(row, role, var)
             self._browse_btn(row, var, role)
+            self._help_btn(row, "Source Folder" if role == "source" else "Output Folder")
 
         self._delete_src_var = tk.BooleanVar(value=bool(self._settings.get("delete_source", False)))
         delete_row = tk.Frame(inner, bg=theme.BG2)
@@ -509,7 +527,13 @@ class ForensicPackApp(tk.Tk):
                 pass
 
     def _apply_selected_preset(self) -> None:
-        self._settings = apply_gui_preset(self._collect_settings_payload(), self._preset_var.get())
+        from help_content import preset_preview
+
+        settings = self._collect_settings_payload()
+        name = self._preset_var.get()
+        if not messagebox.askokcancel("Preview Preset", preset_preview(settings, name), parent=self):
+            return
+        self._settings = apply_gui_preset(settings, name)
         self._apply_settings_to_controls(self._settings)
         self._status_var.set(f"Preset applied: {self._preset_var.get()}")
 
@@ -832,6 +856,10 @@ class ForensicPackApp(tk.Tk):
         }
         for label, var in self._meta_vars.items():
             self._labeled_entry(self._meta_fields_frame, f"{label}:", var)
+        metadata_help = tk.Frame(inner, bg=theme.BG2)
+        metadata_help.pack(fill="x")
+        tk.Label(metadata_help, text="About case metadata", fg=theme.FG2, bg=theme.BG2).pack(side="left")
+        self._help_btn(metadata_help, "Case Metadata")
         tk.Label(inner, text="Advanced: optional metadata appears in manifest and session reports.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(6, 0))
         self._on_metadata_toggle()
 
@@ -867,6 +895,7 @@ class ForensicPackApp(tk.Tk):
         apply_preset_btn = tk.Button(preset_row, text="Apply", command=self._apply_selected_preset, bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2", padx=10)
         apply_preset_btn.pack(side="left", padx=(8, 0))
         self._register_mutable(apply_preset_btn)
+        self._help_btn(preset_row, "Preset", get_selected=self._preset_var.get)
 
         row1 = tk.Frame(inner, bg=theme.BG2)
         row1.pack(fill="x", pady=3)
@@ -876,6 +905,7 @@ class ForensicPackApp(tk.Tk):
         self._format_cb.pack(side="left")
         self._format_cb.bind("<<ComboboxSelected>>", self._on_format_changed)
         self._register_mutable(self._format_cb, enabled_state="readonly", disabled_state="disabled")
+        self._help_btn(row1, "Archive Format", get_selected=self._fmt_var.get)
 
         row2 = tk.Frame(inner, bg=theme.BG2)
         row2.pack(fill="x", pady=3)
@@ -884,6 +914,7 @@ class ForensicPackApp(tk.Tk):
         self._level_cb = ttk.Combobox(row2, textvariable=self._level_var, values=list(COMPRESSION_LEVELS.keys()), state="readonly", width=22)
         self._level_cb.pack(side="left")
         self._register_mutable(self._level_cb, enabled_state="readonly", disabled_state="disabled")
+        self._help_btn(row2, "Compression", get_selected=self._level_var.get)
 
         self._archive_hint_lbl = tk.Label(inner, text="Basic step 2: choose archive format and compression. Advanced behavior is below.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left")
         self._archive_hint_lbl.pack(anchor="w", pady=(4, 8))
@@ -954,6 +985,7 @@ class ForensicPackApp(tk.Tk):
         self._show_pw_cb.pack(side="left", padx=6)
         self._register_mutable(self._show_pw_cb)
         self._verify_disabled_widgets.append((self._show_pw_cb, "normal"))
+        self._help_btn(pw_row, "Password")
 
         flags_row = tk.Frame(inner, bg=theme.BG2)
         flags_row.pack(fill="x", pady=(6, 3))
@@ -971,7 +1003,9 @@ class ForensicPackApp(tk.Tk):
             ("JSON Report", self._report_json_var),
             ("Embed Manifest", self._embed_manifest_in_archive_var),
         ]:
-            cb = tk.Checkbutton(flags_row, text=text, variable=var, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
+            flag_row = tk.Frame(flags_row, bg=theme.BG2)
+            flag_row.pack(fill="x", anchor="w")
+            cb = tk.Checkbutton(flag_row, text=text, variable=var, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
             cb.pack(side="left", padx=(0, 8))
             if text == "Skip Archive Hash":
                 self._skip_archive_hash_cb = cb
@@ -990,7 +1024,7 @@ class ForensicPackApp(tk.Tk):
             }
             if text in help_data:
                 h_title, h_msg = help_data[text]
-                self._help_btn(flags_row, h_title, h_msg)
+                self._help_btn(flag_row, h_title, h_msg)
 
         adv_row = tk.Frame(inner, bg=theme.BG2)
         adv_row.pack(fill="x", pady=3)
@@ -1082,7 +1116,12 @@ class ForensicPackApp(tk.Tk):
             )
             cb.pack(side="left")
             self._register_mutable(cb)
-        tk.Label(inner, text="Basic step 3: hashing is optional; leave all unchecked to skip file/archive hashing.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
+            self._help_btn(row, alg)
+        verification_row = tk.Frame(inner, bg=theme.BG2)
+        verification_row.pack(fill="x")
+        tk.Label(verification_row, text="Member verification (SHA-256)", fg=theme.FG2, bg=theme.BG2).pack(side="left")
+        self._help_btn(verification_row, "Member Verification")
+        tk.Label(inner, text="SHA-256 is required for packaging member verification; additional hashes are optional.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
         self._refresh_archive_hash_option_state()
 
     def _selected_hash_algorithms(self) -> list[str]:
@@ -1111,6 +1150,7 @@ class ForensicPackApp(tk.Tk):
         tk.Label(header, text="Compression Queue", font=FONT_HEAD, fg=theme.ACCENT, bg=theme.BG2).pack(side="left")
         self._queue_count_lbl = tk.Label(header, text="0 item(s)", font=("Segoe UI", 9), fg=theme.FG2, bg=theme.BG2)
         self._queue_count_lbl.pack(side="right")
+        self._help_btn(header, "Performance")
         filters = tk.Frame(outer, bg=theme.BG2)
         filters.pack(fill="x", padx=14, pady=(4, 0))
         for name in ["All", "Running", "Done", "Failed", "Skipped"]:
@@ -1565,7 +1605,7 @@ class ForensicPackApp(tk.Tk):
             state_db = config.state_db_path or (config.output_dir / "forensicpack_state.db")
             lines.append(f"Resume DB        : {state_db} ({'existing' if state_db.exists() else 'new'})")
         if not config.hash_algorithms:
-            issues.append("No hash algorithms selected. File and archive hashing will be skipped.")
+            issues.append("No optional hashes selected. Packaging member verification requires SHA-256; retained archive SHA-256 checksums still apply.")
         if config.delete_source:
             issues.append("Delete-source is enabled. Originals are only removed after archive verification passes.")
         return "\n".join(lines), issues, hard_block

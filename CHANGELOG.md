@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Contextual help
+
+- Centralized offline help topics, hover/focus tooltips and keyboard-accessible information buttons.
+- Searchable Help Center accessible from the title bar or F1, with selected preset/format/compression descriptions.
+- Preset preview before applying settings; corrected explanations of resume, dry run, archive hash policy, metadata and source deletion.
+- Contextual help for Job History, verification, replication, performance, hashing and scratch benchmarking.
+
 ## 2.3.2 — 08-Dec-2026 — Lab workflow improvements
 
 - Per-job completed-phase timings and throughput in TXT, CSV and JSON session reports, with slowest measured phase (not a hardware diagnosis).

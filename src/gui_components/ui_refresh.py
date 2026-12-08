@@ -108,6 +108,7 @@ def apply_ui_refresh(app_class) -> None:
             cursor="hand2",
         )
         delete_cb.pack(anchor="w")
+        self._help_btn(danger, "Delete Source")
         self._delete_cb = delete_cb
         self._register_mutable(delete_cb)
         self._verify_disabled_widgets.append((delete_cb, "normal"))
@@ -219,6 +220,9 @@ def apply_ui_refresh(app_class) -> None:
             command=self._toggle_theme,
         )
         self._theme_btn.pack(side="right", padx=12, pady=10)
+        tk.Button(title_frame, text="Help (F1)", command=self._open_help,
+                  bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2",
+                  padx=10).pack(side="right", padx=(0, 8), pady=10)
         tk.Label(
             title_frame,
             text="Evidence Packaging & Verification",

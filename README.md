@@ -45,6 +45,10 @@ All five v2.2.2 integrity repairs remain included: guarded source deletion,
 repaired 7-Zip execution, validated resume, retained per-run records, and complete
 member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
+## Built-in help
+
+Click the information icon beside a setting for detailed offline guidance, or hover/focus for a short tooltip. Open Help (F1) to search all topics. Presets show the settings they change before they are applied. Job History also includes help for independent verification, replication and storage benchmarks.
+
 ## Core capabilities
 
 | Capability | Description |
