@@ -268,6 +268,14 @@ def friendly_phase_label(phase: str, run_mode: str = "pack") -> str:
     return PHASE_LABELS.get(normalized, normalized.replace("_", " ").title() if normalized else "Idle")
 
 
+def retry_item_names(rows: list[dict[str, object]]) -> list[str]:
+    """Select only failed or cancelled items, never successful, warning or skipped jobs."""
+    return list(dict.fromkeys(
+        str(row["name"]) for row in rows
+        if row.get("state") in {"error", "failed", "cancelled"} and row.get("name")
+    ))
+
+
 def summarize_completion(states: list[str]) -> dict[str, int]:
     lowered = [state.lower() for state in states]
     return {

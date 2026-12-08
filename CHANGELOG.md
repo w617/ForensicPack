@@ -2,6 +2,9 @@
 
 ## Unreleased — Lab workflow improvements
 
+- Select failed/cancelled packaging jobs from the completion dialog, leaving successful, warning and skipped jobs unselected. Retry preparation disables source deletion, skip-existing and resume; normal preflight remains required.
+- Report links receive the exact generated report path from the engine, avoiding stale archive-directory searches. Output writability probes use unique temporary files.
+
 - Smart ZIP (mixed) stores likely already-compressed formats and deflates other files, logs selection counts and bytes, and uses the same full evidence verification as other ZIP modes. Extension selection is heuristic, not file type identification.
 - Destination preflight logs source estimate, available bytes, conservative requirement and headroom; 7z scratch sizing reuses the same size scan.
 

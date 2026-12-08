@@ -318,6 +318,7 @@ class JobCallbacks:
     item_failure_cb: Callable[[int, str], None] | None = None
     verbose_cb: Callable[[str], None] | None = None
     progress_interval_ms: int = 200
+    report_path_cb: Callable[[Path], None] | None = None
     _progress_last_emit: dict[tuple[int, str], float] = field(default_factory=dict, init=False, repr=False)
     _rate_samples: dict[tuple[int, str], tuple[float, int]] = field(default_factory=dict, init=False, repr=False)
     _progress_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)

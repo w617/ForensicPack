@@ -601,6 +601,8 @@ def run_session(
         callbacks.status_cb("Writing session report ...")
         write_reports(paths, ordered, config)
         HistoryStore().attach_reports([result.run_id for result in ordered], paths)
+        if callbacks.report_path_cb:
+            callbacks.report_path_cb(paths[0])
         summary = summarize_job_results(ordered)
         callbacks.progress_overall_cb(1.0)
         callbacks.status_cb("Complete")
@@ -739,7 +741,10 @@ def run_verify_session(
         verify_member_hashes=False,
         preflight_space_check=False,
     )
-    write_reports(report_paths(output_dir), results, config)
+    paths = report_paths(output_dir)
+    write_reports(paths, results, config)
+    if callbacks.report_path_cb:
+        callbacks.report_path_cb(paths[0])
     return results
 
 
