@@ -164,6 +164,9 @@ def export_records(run_ids: list[str], destination: Path, *, store: HistoryStore
         for event in store.events(run_id):
             path = Path(event["report_path"])
             sources[f"records/{run_id}/reverification/{path.name}"] = path
+        for path in (folder / "Replication").glob("*.json"):
+            if path.is_file() and not path.is_symlink():
+                sources[f"records/{run_id}/replication/{path.name}"] = path
         selections.append({"run_id": run_id, "case_name": row["case_name"], "case_id": row["case_id"],
                            "evidence_id": row["evidence_id"], "status": row["status"],
                            "archive_parts": (payload or {}).get("archive_parts", {}),

@@ -25,7 +25,7 @@ def _new_hasher(algorithm: str):
     raise ValueError(f"Unsupported hash algorithm: {algorithm}")
 
 
-def _hash_stream(handle, algorithm: str, token: CancellationToken, job_id: int) -> str:
+def _hash_stream(handle, algorithm: str, token: CancellationToken, job_id: int, progress=None) -> str:
     hasher = _new_hasher(algorithm)
     while True:
         token.raise_if_requested(job_id)
@@ -33,6 +33,8 @@ def _hash_stream(handle, algorithm: str, token: CancellationToken, job_id: int) 
         if not chunk:
             break
         hasher.update(chunk)
+        if progress is not None:
+            progress(len(chunk))
     return hasher.hexdigest().upper()
 
 
@@ -101,6 +103,15 @@ def verify_archive_member_hashes(
             with zipfile.ZipFile(archive_path, "r") as archive:
                 member_names: set[str] = set()
                 seen: set[str] = set()
+                total = max(1, sum(member.file_size for member in archive.infolist()))
+                done = 0
+
+                def on_bytes(count: int) -> None:
+                    nonlocal done
+                    done += count
+                    callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", done, total, f"Verifying ZIP CRC and {algorithm}"))
+
+                callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", 0, total, "Verifying ZIP"))
                 for member in archive.infolist():
                     token.raise_if_requested(job_id)
                     name = member.filename.replace("\\", "/")
@@ -111,10 +122,10 @@ def verify_archive_member_hashes(
                         member_names.add(name)
                     # Reading to EOF checks ZIP CRC, including embedded metadata.
                     with archive.open(member, "r") as handle:
-                        digest = _hash_stream(handle, algorithm, token, job_id)
+                        digest = _hash_stream(handle, algorithm, token, job_id, progress=on_bytes)
                     if name in expected and not member.is_dir():
                         actual[name] = digest
-                    callbacks.emit_progress(ProgressEvent(job_id, "verify_members", len(actual), len(expected), "Verifying ZIP CRC and member hashes"))
+                callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", total, total, "ZIP readback complete"))
             ok, detail = _compare(actual, expected, member_names)
             return ok, detail, len(actual)
         except (zipfile.BadZipFile, EOFError, OSError) as exc:

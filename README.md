@@ -13,6 +13,19 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.3.2
+
+ForensicPack 2.3.2 adds Smart ZIP mixed compression, a large evidence preset, conservative automatic concurrency, live byte throughput and phase ETA, storage preflight diagnostics, failed-job retry selection, per-phase performance reports, a scratch storage benchmark and manifest-anchored verified replication to multiple destinations.
+
+Open **Job History** for Verification & Performance Details, Replicate Archive and Storage Benchmark. Reports and replication records remain in application data; delivery folders contain archives only.
+
+```powershell
+python forensicpack.py benchmark --folder D:\Scratch --mib 64
+python forensicpack.py replicate --run RUN_ID --destination E:\Evidence --destination F:\Backup
+```
+
+Use writable non-evidence scratch storage for benchmarks. Cached reads and volume identifiers are not definitive physical disk measurements. Replication verifies archive bytes against retained SHA-256 hashes rather than re-examining original evidence. See [release notes](RELEASE_NOTES.md) and [releases](https://github.com/w617/ForensicPack/releases).
+
 ## Significant changes — v2.3.0
 
 Version 2.3.0 adds the Job History & Verification window, portable verification

@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 from pathlib import Path
 import tkinter as tk
@@ -34,6 +35,8 @@ from gui_state import (
     apply_gui_preset,
     apply_widget_bindings,
     available_preset_names,
+    phase_eta_seconds,
+    retry_item_names,
     build_run_summary,
     estimate_eta_seconds,
     format_duration,
@@ -77,6 +80,7 @@ class ForensicPackApp(tk.Tk):
         self._last_elapsed_seconds = 0.0
         self._current_phase = "idle"
         self._last_report_path = ""
+        self._last_pack_paths: tuple[Path, Path] | None = None
         self._last_output_dir = ""
         self._last_completion_summary = ""
         self._last_issue_lines: list[str] = []
@@ -1039,6 +1043,15 @@ class ForensicPackApp(tk.Tk):
         self._split_entry.config(state="normal" if self._split_enabled.get() else "disabled")
 
     def _on_format_changed(self, _event=None):
+        from utils import SMART_ZIP_LABEL
+
+        is_zip = self._fmt_var.get() == "ZIP"
+        if hasattr(self, "_level_cb"):
+            self._level_cb.config(values=[
+                label for label in COMPRESSION_LEVELS if is_zip or label != SMART_ZIP_LABEL
+            ])
+        if not is_zip and self._level_var.get() == SMART_ZIP_LABEL:
+            self._level_var.set("Normal (5)")
         if self._fmt_var.get() != "7z":
             self._split_entry.config(state="disabled")
         else:
@@ -1460,9 +1473,10 @@ class ForensicPackApp(tk.Tk):
     def _write_probe_status(self, path: Path) -> str:
         try:
             path.mkdir(parents=True, exist_ok=True)
-            probe = path / ".forensicpack_write_probe.tmp"
-            probe.write_text("ok", encoding="utf-8")
-            probe.unlink(missing_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path,
+                                             prefix=".forensicpack_probe_", suffix=".tmp") as probe:
+                probe.write("ok")
+                probe.flush()
             return "OK"
         except Exception as exc:
             return f"FAIL ({exc})"
@@ -1600,6 +1614,46 @@ class ForensicPackApp(tk.Tk):
         self.wait_window(dialog)
         return bool(result["approved"])
 
+    def _stage_retry(self, dialog: tk.Toplevel) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            messagebox.showwarning("Session Running", "Finish the active session first.")
+            return
+        if self._last_pack_paths is None or self._current_run_mode() != "pack":
+            messagebox.showwarning("Retry Unavailable", "Retry is only available for the last packaging session.")
+            return
+        source, output = self._last_pack_paths
+        if (not self._src_var.get().strip() or not self._dst_var.get().strip()
+                or Path(self._src_var.get()).resolve() != source
+                or Path(self._dst_var.get()).resolve() != output):
+            messagebox.showwarning("Paths Changed", "Restore the last session source and destination before selecting retries.")
+            return
+        names = retry_item_names(self._queue_rows)
+        if not names:
+            messagebox.showinfo("Nothing to Retry", "No failed or cancelled packaging jobs.")
+            return
+        try:
+            available = {item.name for item in source.iterdir()}
+        except OSError as exc:
+            messagebox.showerror("Source Unavailable", str(exc))
+            return
+        selected = [name for name in names if name in available]
+        if not selected:
+            messagebox.showwarning("Missing Sources", "None of the failed or cancelled source items remain available.")
+            return
+        self._selected_item_names = selected
+        self._update_selected_items_label()
+        self._delete_src_var.set(False)
+        self._skip_existing_var.set(False)
+        self._resume_var.set(False)
+        self._preset_var.set("Custom")
+        dialog.destroy()
+        messagebox.showinfo(
+            "Retry Selection Ready",
+            f"Selected {len(selected)} failed or cancelled item(s); {len(names) - len(selected)} missing. "
+            "Source deletion and skip-existing are disabled. Review your settings and click Start Processing. "
+            "Existing archives may trigger collision checks; use a new destination to preserve prior archive bytes.",
+        )
+
     def _show_completion_summary_dialog(self) -> None:
         if self._completion_win is not None and self._completion_win.winfo_exists():
             self._completion_win.lift()
@@ -1627,6 +1681,9 @@ class ForensicPackApp(tk.Tk):
         tk.Button(actions, text="Open Output", command=self._open_output_folder, bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2", padx=12).pack(side="left")
         tk.Button(actions, text="Open Report", command=self._open_last_report, bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2", padx=12).pack(side="left", padx=(8, 0))
         tk.Button(actions, text="Copy Snapshot", command=self._copy_diagnostic_snapshot, bg=theme.BG3, fg=theme.YELLOW, relief="flat", cursor="hand2", padx=12).pack(side="left", padx=(8, 0))
+        if self._last_pack_paths is not None and retry_item_names(self._queue_rows):
+            tk.Button(actions, text="Select Retries", command=lambda: self._stage_retry(dialog),
+                      bg=theme.BG3, fg=theme.YELLOW, relief="flat", cursor="hand2", padx=10).pack(side="left", padx=(8, 0))
         tk.Button(actions, text="Close", command=dialog.destroy, bg=theme.ACCENT, fg=theme.BG, relief="flat", cursor="hand2", padx=14).pack(side="right")
 
     def _run_diagnostics(self):
@@ -1725,6 +1782,8 @@ class ForensicPackApp(tk.Tk):
                 self._verbose_text.insert("end", payload + "\n")
                 self._verbose_text.configure(state="disabled")
                 self._verbose_text.see("end")
+            elif kind == "report_path":
+                self._last_report_path = str(payload)
             elif kind == "permission_error":
                 self._prompt_uac_relaunch(payload)
             elif kind == "done":
@@ -1796,6 +1855,7 @@ class ForensicPackApp(tk.Tk):
             phase_lbl.config(text="running", fg=theme.ACCENT)
             row["failure_reason"] = ""
             row["start_time"] = time.monotonic()
+            row.pop("phase_sample", None)
         elif state == "done":
             self._running_jobs.discard(idx)
             status_lbl.config(text="DONE", fg=theme.GREEN)
@@ -1857,12 +1917,14 @@ class ForensicPackApp(tk.Tk):
         phase_lbl = row["phase_lbl"]
         pb = row["progress"]
         friendly_phase = friendly_phase_label(phase, self._current_run_mode())
-        start_t = row.get("start_time")
-        if start_t is not None and 0.02 < fraction < 0.99:
-            elapsed = time.monotonic() - start_t
-            eta_secs = elapsed / fraction * (1.0 - fraction)
-            if eta_secs >= 1.0:
-                friendly_phase = f"{friendly_phase} (~{format_duration(eta_secs)})"
+        now = time.monotonic()
+        sample = row.get("phase_sample")
+        if sample is None or sample[0] != phase or fraction < sample[2]:
+            sample = (phase, now, fraction)
+            row["phase_sample"] = sample
+        eta_secs = phase_eta_seconds(now - sample[1], sample[2], fraction)
+        if eta_secs is not None and eta_secs >= 1.0:
+            friendly_phase = f"{friendly_phase} (~{format_duration(eta_secs)} phase)"
         phase_lbl.config(text=friendly_phase, fg=theme.FG2 if phase not in {"done", "failed"} else theme.GREEN)
         pb.config(mode="determinate", value=fraction * 100)
         self._current_phase = friendly_phase_label(phase, self._current_run_mode())
@@ -1885,6 +1947,7 @@ class ForensicPackApp(tk.Tk):
             item_progress_cb=lambda idx, fraction, phase: self._ui_queue.put(("item_progress", (idx, fraction, phase))),
             item_failure_cb=lambda idx, reason: self._ui_queue.put(("item_failure", (idx, reason))),
             verbose_cb=lambda text: self._ui_queue.put(("verbose", text)),
+            report_path_cb=lambda path: self._ui_queue.put(("report_path", path)),
         )
 
     def _time(self):
@@ -2042,6 +2105,9 @@ class ForensicPackApp(tk.Tk):
         if not self._confirm_preflight(config):
             return
         self._save_current_settings()
+        self._last_pack_paths = (config.source_dir.resolve(), config.output_dir.resolve()) if mode == "pack" else None
+        self._last_report_path = ""
+        self._build_queue_rows([])
 
         self._token = CancellationToken()
         self._running_jobs.clear()
@@ -2090,7 +2156,8 @@ class ForensicPackApp(tk.Tk):
         self._disable_all_skip_buttons()
         self._current_phase = "complete"
         self._run_started_at = None
-        self._update_last_report_path()
+        if self._last_report_path:
+            self._last_output_dir = self._dst_var.get().strip()
         self._on_format_changed()
         self._refresh_archive_hash_option_state()
         self._on_metadata_toggle()

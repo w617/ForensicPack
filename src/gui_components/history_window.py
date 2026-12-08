@@ -75,6 +75,13 @@ class HistoryWindow(tk.Toplevel):
             button = ttk.Button(actions, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
+        tools = ttk.Frame(self, padding=(10, 4))
+        tools.pack(fill="x")
+        for label, action in [("Verification Details", self.verification_details),
+                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark)]:
+            button = ttk.Button(tools, text=label, command=action)
+            button.pack(side="left", padx=(0, 6))
+            self.buttons.append(button)
         self.cancel_button = ttk.Button(actions, text="Cancel Task", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
         footer = ttk.Frame(self, padding=10)
@@ -147,6 +154,71 @@ class HistoryWindow(tk.Toplevel):
             open_file(path)
         except Exception as exc:
             messagebox.showerror("Open Report", str(exc), parent=self)
+
+    def verification_details(self):
+        try:
+            row = self.selected()
+            events = self.store.events(row["run_id"])
+            report = json.loads(row["result_json"] or "{}")
+            lines = [f"Run: {row['run_id']}", f"Original result: {row['verification']}",
+                     f"Member verification: {row['content_verification']}",
+                     f"Latest independent check: {events[-1]['status'] if events else 'Not checked'}", "",
+                     "Completed-phase performance:"]
+            lines.extend(f"{key}: {value}" for key, value in report.items()
+                         if key.endswith(("Seconds", "MiB/s")) or key == "Slowest Measured Phase")
+            lines.append("\nIndependent verification history:")
+            for event in events:
+                lines.append(f"{event['checked_utc']} | {event['status']} | {event['report_path']}")
+            lines.append("\nReplication reports:")
+            lines.extend(str(path) for path in sorted((Path(row["run_dir"]) / "Replication").glob("*.json")))
+            window = tk.Toplevel(self)
+            window.title("Verification & Performance Details")
+            window.geometry("840x520")
+            text = tk.Text(window, wrap="word")
+            text.pack(fill="both", expand=True)
+            text.insert("1.0", "\n".join(lines))
+            text.configure(state="disabled")
+            ttk.Button(window, text="Close", command=window.destroy).pack(pady=6)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Verification Details", str(exc), parent=self)
+
+    def replicate(self):
+        from lab_tools import replicate_run
+        try:
+            row = self.selected()
+        except ValueError as exc:
+            messagebox.showinfo("Replication", str(exc), parent=self)
+            return
+        folder = filedialog.askdirectory(parent=self, title="Current archive folder",
+                                          initialdir=str(Path(row["archive_path"]).parent), mustexist=True)
+        if not folder:
+            return
+        destinations = []
+        while True:
+            target = filedialog.askdirectory(parent=self, title="Select separate delivery destination", mustexist=True)
+            if not target:
+                break
+            if Path(target) not in destinations:
+                destinations.append(Path(target))
+            if not messagebox.askyesno("Replication", "Add another destination?", parent=self):
+                break
+        if destinations and messagebox.askyesno("Replication",
+                f"Copy and read-back verify all recorded archive volumes to {len(destinations)} destination(s)? "
+                "New folders will be created; original evidence and archive will not be changed.", parent=self):
+            self.start_task("Replicating and verifying archive volumes…", lambda token: replicate_run(
+                row["run_id"], destinations, archive_dir=Path(folder), token=token, store=self.store))
+
+    def benchmark(self):
+        from lab_tools import benchmark_storage
+        folder = filedialog.askdirectory(parent=self, title="Select writable NON-EVIDENCE scratch storage", mustexist=True)
+        if not folder:
+            return
+        mib = simpledialog.askinteger("Storage Benchmark", "Synthetic file size in MiB (1–512):",
+                                      initialvalue=64, minvalue=1, maxvalue=512, parent=self)
+        if mib and messagebox.askyesno("Storage Benchmark",
+                "Create and remove a synthetic temporary file on this scratch volume? Do not use original evidence media.",
+                parent=self):
+            self.start_task("Benchmarking scratch storage…", lambda token: benchmark_storage(Path(folder), mib, token=token))
 
     def start_task(self, description, action):
         if self.worker and self.worker.is_alive():
