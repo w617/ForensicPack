@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Native Windows launch modes
+
+- Native requireAdministrator manifest on the primary executable; optional asInvoker standard launcher in the same portable folder.
+- Validate both embedded privilege manifests at build time; smoke launch the standard executable to avoid interactive UAC prompts in CI. Both executables participate in optional signing.
+
 ## Unreleased — File-lock diagnostics
 
 - Read-only Windows Restart Manager process inspection in Job History and Source Recovery. No forced handle closing, process termination or permission changes.

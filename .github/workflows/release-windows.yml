@@ -53,7 +53,7 @@ jobs:
       - name: Smoke launch packaged executable
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath "src/dist/ForensicPack/ForensicPack.exe" -PassThru
+          $process = Start-Process -FilePath "src/dist/ForensicPack/ForensicPack-Standard.exe" -PassThru
           Start-Sleep -Seconds 4
           if ($process.HasExited -and $process.ExitCode -ne 0) { throw "Executable exited with code $($process.ExitCode)" }
           if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }

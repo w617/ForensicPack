@@ -45,6 +45,13 @@ All five v2.2.2 integrity repairs remain included: guarded source deletion,
 repaired 7-Zip execution, validated resume, retained per-run records, and complete
 member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
+## Windows launch modes
+
+- **ForensicPack.exe:** requests administrator privileges through normal Windows UAC.
+- **ForensicPack-Standard.exe:** does not request elevation, useful for ordinary Explorer drag-and-drop.
+
+Both launchers share the packaged runtime. Use Browse in administrator mode if Explorer drops are blocked. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
+
 ## Built-in help
 
 Click the information icon beside a setting for detailed offline guidance, or hover/focus for a short tooltip. Open Help (F1) to search all topics. Presets show the settings they change before they are applied. Job History also includes help for independent verification, replication and storage benchmarks.

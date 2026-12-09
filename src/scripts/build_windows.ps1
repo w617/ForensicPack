@@ -44,24 +44,18 @@ if (Test-Path "dist") {
 }
 
 Write-Host "[INFO] Building ForensicPack.exe with PyInstaller..."
-& $venvPython -m PyInstaller `
-    --noconfirm `
-    --clean `
-    --windowed `
-    --onedir `
-    --name "ForensicPack" `
-    --icon "assets/forensicpack_icon.ico" `
-    --add-data "assets;assets" `
-    --add-data "release_version.txt;." `
-    --collect-all reportlab `
-    --collect-all cryptography `
-    forensicpack.py
+& $venvPython -m PyInstaller --noconfirm --clean ForensicPack.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $exePath = Join-Path $repoRoot "dist/ForensicPack/ForensicPack.exe"
 if (-not (Test-Path $exePath)) {
     throw "Build completed but executable was not found at $exePath"
 }
+
+$standardExePath = Join-Path $repoRoot "dist/ForensicPack/ForensicPack-Standard.exe"
+if (-not (Test-Path $standardExePath)) { throw "Standard launcher missing" }
+& $venvPython scripts/check_launcher_manifests.py $exePath $standardExePath
+if ($LASTEXITCODE -ne 0) { throw "Launcher privilege manifest validation failed" }
 
 $bundledVersionPath = Join-Path $repoRoot "dist/ForensicPack/_internal/release_version.txt"
 if (-not (Test-Path $bundledVersionPath)) { throw "Packaged release version is missing" }
@@ -73,9 +67,9 @@ if ((Get-Content $bundledVersionPath -Raw).Trim() -ne $expectedVersion) {
 if ($SigningScript) {
     $resolvedSigningScript = Resolve-Path $SigningScript -ErrorAction Stop
     Write-Host "[INFO] Running approved external code-signing hook..."
-    & $resolvedSigningScript $exePath
-    if ($LASTEXITCODE -ne 0) {
-        throw "Code-signing hook failed with exit code $LASTEXITCODE"
+    foreach ($launcher in @($exePath, $standardExePath)) {
+        & $resolvedSigningScript $launcher
+        if ($LASTEXITCODE -ne 0) { throw "Code-signing hook failed with exit code $LASTEXITCODE" }
     }
 }
 
