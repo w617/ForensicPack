@@ -65,3 +65,25 @@ def test_retired_folder_is_not_packaged(tmp_path):
     results = engine.run_session(config_for(source, tmp_path / "output"), callbacks())
     assert [result.case_name for result in results] == ["evidence"]
     assert retained.exists()
+
+
+def test_new_file_during_retirement_is_preserved(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    case = source / "case"
+    case.mkdir(parents=True)
+    first = case / "evidence"
+    first.write_bytes(b"original")
+    late = case / "new_evidence"
+    original = Path.unlink
+
+    def insert_new_file(path, *args, **kwargs):
+        value = original(path, *args, **kwargs)
+        if path == first:
+            late.write_bytes(b"new")
+        return value
+
+    monkeypatch.setattr(Path, "unlink", insert_new_file)
+    result = engine.run_session(config_for(source, tmp_path / "output", delete_source=True), callbacks())[0]
+    assert result.content_verify == "PASS"
+    assert result.retirement["status"] == "partial"
+    assert late.read_bytes() == b"new"

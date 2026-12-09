@@ -7,6 +7,7 @@ against concurrent filesystem mutation.
 import json
 import os
 import stat
+from datetime import datetime, timezone
 from pathlib import Path
 
 from models import JobCancelled, JobSkipped
@@ -56,18 +57,18 @@ def _plan(root, records, token, job_id):
         if stat.S_ISDIR(info.st_mode):
             directories[path] = _dir_identity(info)
             if not os.access(path, os.W_OK | os.X_OK):
-                raise PermissionError(f"Directory access hint failed: {path}")
-            for child in path.iterdir():
+                raise PermissionError(13, "Directory access hint failed", str(path))
+            for child in sorted(path.iterdir(), key=lambda child: child.name.casefold()):
                 inspect(child)
         elif stat.S_ISREG(info.st_mode):
             if path not in expected:
                 raise ValueError(f"Unexpected source file: {path}")
             if getattr(info, "st_file_attributes", 0) & 1:
-                raise PermissionError(f"Windows read-only attribute: {path}")
+                raise PermissionError(13, "Windows read-only attribute", str(path))
             if info.st_nlink > 1:
                 raise ValueError(f"Multiple hard links: {path}")
             if not os.access(path.parent, os.W_OK | os.X_OK):
-                raise PermissionError(f"Parent access hint failed: {path.parent}")
+                raise PermissionError(13, "Parent access hint failed", str(path.parent))
             files[path] = _identity(info)
         else:
             raise ValueError(f"Non-regular source entry: {path}")
@@ -89,7 +90,7 @@ def retire_verified_source(root, records, journal, token, job_id, validate):
     try:
         with journal.open("x", encoding="utf-8") as handle:
             def event(kind, **details):
-                handle.write(json.dumps({"event": kind, **details}, ensure_ascii=True) + "\n")
+                handle.write(json.dumps({"event": kind, "timestamp_utc": datetime.now(timezone.utc).isoformat(), **details}, ensure_ascii=True) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
 
@@ -128,7 +129,7 @@ def retire_verified_source(root, records, journal, token, job_id, validate):
                     result["removed_directories"] += 1
                     event("directory_removed", path=str(path))
                 result["status"] = "complete"
-            except (OSError, ValueError, JobCancelled, JobSkipped) as exc:
+            except (OSError, ValueError, RuntimeError, JobCancelled, JobSkipped) as exc:
                 result.update(status="partial" if result["removed_files"] or result["removed_directories"] else "blocked",
                               error=str(exc) or type(exc).__name__,
                               failed_path=str(getattr(exc, "filename", None) or current),
@@ -168,6 +169,16 @@ def recovery_details(row):
         result.update(outcomes[-1] if outcomes else {"status": "interrupted"})
         result["recorded_removals"] = len(removed)
         result["unconfirmed_intents"] = sorted(intents - removed)
+    else:
+        try:
+            previous = json.loads(row.get("result_json") or "{}")
+            if previous.get("Source Retirement Status"):
+                result["status"] = previous["Source Retirement Status"]
+                result["error"] = previous.get("Source Retirement Error", "")
+                result["failed_path"] = previous.get("Source Retirement Failed Path", "")
+                result["removed_files"] = previous.get("Source Files Removed", 0)
+        except (ValueError, TypeError):
+            result["journal_warning"] = "Previous retirement state unavailable."
     result["source_diagnostic"] = permission_diagnostic(result["source"])
     if result.get("failed_path"):
         result["failure_diagnostic"] = permission_diagnostic(result["failed_path"])
