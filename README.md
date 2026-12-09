@@ -13,6 +13,16 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.3.5
+
+Quiet, Balanced and Turbo can be selected during packaging. All live modes respect the configured maximum and conservative storage-volume cap (one job for shared or unknown devices, at most two otherwise). 7z sessions requiring extraction-based member verification are sequential. These are volume identity heuristics, not physical-disk topology detection.
+
+The global file hashing budget is limited to eight logical CPU workers and the configured per-job maximum. Balanced uses a reduced aggregate budget, Turbo uses the permitted budget and above-normal Windows priority, Quiet uses one worker and below-normal priority. Existing workers finish normally. 7z creation thread counts are bounded when launched; existing child thread counts cannot be altered. Low destination/scratch headroom, low available memory, or stale/unavailable telemetry reduces new job and hash concurrency to one. This is advisory resource protection, not guaranteed capacity or thermal control; existing preflight and scratch reservations remain mandatory.
+
+The dashboard displays system-wide CPU, memory and disk read/write rates, destination free space, scratch headroom where applicable, and active packaging/hash workers. Optional Auto Turbo switches after 1–120 minutes of Windows session inactivity and returns to Balanced on activity; choosing a manual mode disables automation. Keep PC awake is independent and cleared at completion. Monitoring samples no input contents and makes no power-plan changes.
+
+Cancellation is cooperative: workers release owned subprocesses and clean their own partial archives. Broad destination glob-deletion during or after cancellation is removed. Other source-retirement and archive verification policies are unchanged. Multi-source intake and extraction-based verification remain sequential; standalone Verify mode is unchanged. Turbo cannot guarantee higher throughput on every workstation.
+
 ## Significant changes — v2.3.4
 
 Open **Evidence Browser & Drag-Drop Queue** from Source & Destination. Select a visible drive or enter a folder/UNC share in the address bar. Double-click to navigate, Ctrl/Shift-select multiple items, and drag them into the queue. Drag one folder onto Destination to set the output path. Add selected, Add current folder, Set destination and normal Browse controls provide keyboard-accessible alternatives.

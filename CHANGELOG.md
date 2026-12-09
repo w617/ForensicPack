@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.5 — 09-Dec-2026 — Intelligent live performance
+
+- Preserve configured job/hash maxima and conservative volume-based job limits; serialize 7z extraction-verification packaging. Bound aggregate file hashing across jobs and 7z creation threads at launch.
+- Monitor system CPU, memory and disk rates, free destination/scratch capacity and active workers. Low memory, low headroom or stale telemetry throttles new jobs and hashes.
+- Optional Windows idle-triggered Turbo with configurable inactivity threshold and automatic Balanced return. Manual mode disables auto-switching.
+- Cooperative cancellation waits for owned workers and subprocesses; remove broad destination glob-deletion and retain unrelated partial files.
+- Add Quiet / Balanced / Turbo controls during normal packaging and multi-source intake runs, dynamically limiting new jobs and concurrent source hashes without interrupting active work.
+- Apply below-normal / normal / above-normal priority to the application and owned 7-Zip child processes; restore original application priority when the run completes.
+- Optional Windows system wake request scoped to packaging, cleared at completion; display may sleep.
+- Keep archive settings, integrity checks and retirement policies unchanged. Multi-source intake remains sequential.
+
 ## 2.3.4 — 09-Dec-2026 — Integrated evidence browser
 
 - Single administrator executable retained; built-in read-only file browser supports internal multi-item drag-and-drop into the evidence queue and single-folder drop onto Destination.

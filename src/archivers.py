@@ -123,7 +123,8 @@ def create_archive(
                 if (parent / name).resolve() != record.path.resolve():
                     raise ValueError(f"Inventory path mismatch: {name}")
                 names.append(name)
-            args = ["a", "-t7z", f"-mx={level}", "-mmt=on", "-r-", "-spd", "-scsUTF-8"]
+            threads = token.performance.child_threads() if token.performance else "on"
+            args = ["a", "-t7z", f"-mx={level}", f"-mmt={threads}", "-r-", "-spd", "-scsUTF-8"]
             if config.password:
                 args += [f"-p{config.password}", "-mhe=on"]
             if split_arg:

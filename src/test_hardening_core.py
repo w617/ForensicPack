@@ -85,3 +85,38 @@ def test_pdf_report_is_created_when_enabled(
     assert results[0].verify == "PASS"
     assert not list(output.glob("ForensicPack_Report_*.pdf"))
     assert list(metadata_output_dir(output).glob("ForensicPack_Report_*.pdf"))
+
+
+def test_cancel_preserves_unrelated_partials(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    source = tmp_path / "source"
+    source.mkdir()
+    evidence = source / "sample.bin"
+    evidence.write_bytes(b"evidence")
+    output = tmp_path / "output"
+    output.mkdir()
+    unrelated = output / "unrelated.partial"
+    unrelated.write_bytes(b"do not remove")
+    token = CancellationToken()
+    token.request_cancel()
+    results = engine.run_session(config_for(source, output), callbacks(), token)
+    assert [result.status for result in results] == ["cancelled"]
+    assert unrelated.read_bytes() == b"do not remove"
+    assert evidence.read_bytes() == b"evidence"
+
+
+def test_preexisting_job_partial_is_preserved(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    source = tmp_path / "source"
+    source.mkdir()
+    evidence = source / "sample.bin"
+    evidence.write_bytes(b"evidence")
+    output = tmp_path / "output"
+    output.mkdir()
+    partial = output / "sample.bin.zip.partial"
+    partial.write_bytes(b"previous partial")
+    result = engine.run_session(config_for(source, output), callbacks(), CancellationToken())[0]
+    assert result.status == "failed"
+    assert "Existing partial archive retained" in " ".join(result.warnings)
+    assert partial.read_bytes() == b"previous partial"
+    assert evidence.read_bytes() == b"evidence"

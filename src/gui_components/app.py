@@ -2181,7 +2181,8 @@ class ForensicPackApp(tk.Tk):
         self._last_report_path = ""
         self._build_queue_rows([])
 
-        self._token = CancellationToken()
+        performance = self._performance_panel.begin() if mode == "pack" else None
+        self._token = CancellationToken(performance=performance)
         self._running_jobs.clear()
         self._run_started_at = time.monotonic()
         self._current_phase = "startup"
@@ -2222,6 +2223,7 @@ class ForensicPackApp(tk.Tk):
         self._thread.start()
 
     def _done(self):
+        self._performance_panel.finish()
         self._set_mutable_controls_enabled(True)
         self._start_btn.config(state="normal")
         self._cancel_btn.config(state="disabled", bg=theme.BG3, fg=theme.RED)
@@ -2319,33 +2321,16 @@ class ForensicPackApp(tk.Tk):
             self._token.request_cancel()
         self._cancel_btn.config(state="disabled")
         self._disable_all_skip_buttons()
-        removed = self._cleanup_temp_outputs()
-        if removed:
-            self._ui_queue.put(("log", (f"[{self._time()}] [CANCEL] Removed {removed} temporary file(s).", theme.YELLOW)))
+        self._ui_queue.put(("log", (f"[{self._time()}] [CANCEL] Waiting for active workers to release their own temporary outputs.", theme.YELLOW)))
         self._status_var.set("Cancelling")
-
-    def _cleanup_temp_outputs(self) -> int:
-        output_text = self._dst_var.get().strip()
-        if not output_text:
-            return 0
-        output_dir = Path(output_text)
-        if not output_dir.exists() or not output_dir.is_dir():
-            return 0
-        removed = 0
-        for pattern in ("*.partial", "*.partial.*", "tmp_*_manifest.txt"):
-            for path in output_dir.glob(pattern):
-                if not path.is_file():
-                    continue
-                try:
-                    path.unlink()
-                    removed += 1
-                except OSError:
-                    pass
-        return removed
 
     def on_close(self):
         history = getattr(self, "_history_window", None)
         history_busy = history and history.winfo_exists() and history.worker and history.worker.is_alive()
+        intake = getattr(self, "_intake_window", None)
+        if intake and intake.winfo_exists() and intake.busy():
+            messagebox.showinfo("Session Running", "Cancel or finish the active Evidence Intake task before closing.")
+            return
         if (self._thread and self._thread.is_alive()) or history_busy:
             if not messagebox.askyesno("Exit", "Cancel active tasks and exit after cleanup?"):
                 return

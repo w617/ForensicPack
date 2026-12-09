@@ -101,6 +101,9 @@ class IntakeWindow(tk.Toplevel):
         self.cancel_button = ttk.Button(footer, text="Cancel Task", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="left", padx=6)
         ttk.Button(footer, text="Close", command=self.close).pack(side="right")
+        from gui_components.performance_panel import PerformancePanel
+        self.performance_panel = PerformancePanel(self, lambda msg: self.status.set(msg))
+        self.performance_panel.pack(fill="x", padx=10)
         ttk.Label(self, textvariable=self.status, wraplength=900, padding=(10, 4)).pack(fill="x")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self.poll)
@@ -216,7 +219,8 @@ class IntakeWindow(tk.Toplevel):
 
     def launch(self, phase, action):
         self.set_busy(phase)
-        self.token = CancellationToken()
+        performance = self.performance_panel.begin() if phase == "run" else None
+        self.token = CancellationToken(performance=performance)
         token = self.token
         def work():
             try:
@@ -242,6 +246,7 @@ class IntakeWindow(tk.Toplevel):
             while True:
                 kind, index, data = self.messages.get_nowait()
                 if kind == "complete":
+                    self.performance_panel.finish()
                     self.set_busy("")
                     if index == "review":
                         base, items, plan = data
@@ -261,6 +266,7 @@ class IntakeWindow(tk.Toplevel):
                         self.status.set(f"Queue finished. Report: {data}")
                         messagebox.showinfo("Queue finished", f"See per-item outcomes and report:\n{data}", parent=self)
                 elif kind == "error":
+                    self.performance_panel.finish()
                     self.set_busy("")
                     self.status.set(data)
                     messagebox.showerror("Intake", data, parent=self)

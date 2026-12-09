@@ -37,7 +37,6 @@ from utils import (
     SMART_ZIP_LABEL,
     THREAD_STRATEGIES,
     archive_suffix,
-    cleanup_cancel_artifacts,
     cleanup_partial_outputs,
     expected_archive_path,
     is_relative_to,
@@ -213,6 +212,7 @@ def _process_single_item(
     final_manifest_name = f"{item_path.name}.manifest.txt"
     temp_manifest = metadata_dir / f"tmp_{job_id}_{item_path.name}_manifest.txt"
     temp_archive = config.output_dir / f"{item_path.name}{archive_suffix(config.archive_fmt)}.partial"
+    owns_partial = False
     temp_verify_path = split_entry_path(temp_archive, config)
     final_verify_path = split_entry_path(expected_archive, config)
     item_audit_path = metadata_dir / f"{item_path.name}.audit.jsonl"
@@ -281,6 +281,12 @@ def _process_single_item(
 
         callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {result.phase_seconds['source_hash']:.1f}s", "#8b949e")
         phase_started = time.monotonic()
+        token.raise_if_requested(job_id)
+        # A retained partial from a previous attempt must not be overwritten
+        # or removed by this job. Exclusive destination access remains required.
+        if temp_archive.exists() or temp_archive.is_symlink() or any(temp_archive.parent.glob(temp_archive.name + ".*")):
+            raise ValueError(f"Existing partial archive retained for review: {temp_archive}")
+        owns_partial = True
         create_archive(
             job_id,
             item_path,
@@ -335,6 +341,7 @@ def _process_single_item(
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
         rename_matching_outputs(temp_archive, expected_archive)
+        owns_partial = False
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
         result.archive_path = str(final_verify_path)
@@ -471,7 +478,8 @@ def _process_single_item(
         return result
     except JobSkipped:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "skipped"
         result.verify = "SKIPPED"
         result.status = "skipped"
@@ -480,7 +488,8 @@ def _process_single_item(
         return result
     except JobCancelled:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "cancelled"
         result.verify = "CANCELLED"
         result.status = "cancelled"
@@ -489,7 +498,8 @@ def _process_single_item(
         return result
     except (OSError, RuntimeError, ValueError, EOFError) as exc:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "error"
         result.verify = "FAILED"
         result.status = "failed"
@@ -537,11 +547,8 @@ def run_session(
     config.output_dir.mkdir(parents=True, exist_ok=True)
     metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
 
-    def force_cleanup() -> None:
-        runtime.kill_all()
-        cleanup_cancel_artifacts(config.output_dir)
-
-    token.on_cancel(force_cleanup)
+    # Workers own their partial outputs. Cancellation is cooperative and child
+    # runners kill/reap their own processes before job-scoped cleanup.
     items, excluded = classify_source_items(config.source_dir, config)
     config.excluded_generated_items = [path.name for path in excluded]
     if config.selected_item_names is not None:
@@ -597,6 +604,19 @@ def run_session(
 
     callbacks.log_cb(f"\n{'=' * 60}", "#58a6ff")
     callbacks.log_cb(f"  {APP_NAME} v{APP_VERSION} - Session started", "#f0f6fc")
+    performance = token.performance
+    if performance is not None:
+        from dataclasses import replace
+        from verification_space import scratch_root
+
+        # Treat both configured workers and conservative volume detection as
+        # ceilings. 7z sessions that need extraction scratch run one at a time.
+        storage_cap = select_worker_count(replace(config, thread_strategy="auto"),
+                                          [item for _, item in pending])
+        scratch = scratch_root(config) if config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run else None
+        worker_count = min(worker_count, storage_cap, 1 if scratch is not None else worker_count)
+        performance.configure_session(worker_count, config.hash_threads, config.output_dir, scratch)
+        callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; hard job cap {worker_count}; global hash budget; storage-aware live limits.", "#bc8cff")
     callbacks.log_cb(f"  Parallel Threads: {worker_count} ({config.thread_strategy})", "#bc8cff")
     if config.thread_strategy == "auto":
         callbacks.log_cb("  Auto concurrency: conservative volume-based limit; physical disk sharing may differ.", "#8b949e")
@@ -607,26 +627,52 @@ def run_session(
     completed = len(results)
     callbacks.progress_overall_cb(completed / len(items))
     try:
-        with ThreadPoolExecutor(max_workers=max(1, worker_count)) as executor:
-            future_map = {
-                executor.submit(
-                    _process_single_item,
-                    index,
-                    item,
-                    config,
-                    token,
-                    runtime,
-                    callbacks,
-                    session_key,
-                    state_store,
-                ): index
-                for index, item in pending
-            }
-            for future in as_completed(future_map):
-                index = future_map[future]
-                results[index] = future.result()
-                completed += 1
-                callbacks.progress_overall_cb(completed / len(items))
+        from performance import limited_results
+
+        def run_pending(entry):
+            from contextlib import nullcontext
+
+            index, item = entry
+            state = token.state_for(index)
+            if state in {"cancel", "skip"}:
+                result = _default_result(item, config)
+                result.start_time = result.end_time = _now_iso()
+                result.status = "cancelled" if state == "cancel" else "skipped"
+                result.verify = result.status.upper()
+                result.warnings.append("Not started: operator " + state + " request.")
+                if callbacks.item_status_cb:
+                    callbacks.item_status_cb(index, result.status)
+                token.clear_skip(index)
+                return index, result
+            try:
+                with performance.job_slot() if performance else nullcontext():
+                    result = _process_single_item(index, item, config, token, runtime, callbacks,
+                                                  session_key, state_store)
+            except (JobCancelled, JobSkipped) as exc:
+                # Early skip-existing verification can be cancelled before the
+                # job's normal audit/partial cleanup scope has been created.
+                result = _default_result(item, config)
+                result.start_time = result.end_time = _now_iso()
+                result.status = "cancelled" if isinstance(exc, JobCancelled) else "skipped"
+                result.verify = result.status.upper()
+                result.warnings.append("Operator interrupted early verification.")
+                if callbacks.item_status_cb:
+                    callbacks.item_status_cb(index, result.status)
+                token.clear_skip(index)
+            return index, result
+
+        capacity = performance.capacity("jobs", worker_count, len(pending)) if performance else worker_count
+
+        def current_limit():
+            # Drain cancellation quickly without starting extra archive work.
+            if token.state_for(-1) == "cancel":
+                return capacity
+            return performance.limit("jobs", worker_count, len(pending)) if performance else worker_count
+
+        for index, result in limited_results(pending, run_pending, current_limit, capacity):
+            results[index] = result
+            completed += 1
+            callbacks.progress_overall_cb(completed / len(items))
 
         ordered = [results[index] for index in sorted(results)]
         paths = report_paths(config.output_dir)
@@ -645,7 +691,8 @@ def run_session(
         )
         return ordered
     finally:
-        cleanup_cancel_artifacts(config.output_dir)
+        # Executor context has joined running jobs. Do not glob-delete partials
+        # belonging to previous runs, other sessions or unrelated user files.
         state_store.close()
 
 

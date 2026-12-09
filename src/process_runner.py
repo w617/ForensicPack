@@ -19,8 +19,16 @@ def run_process(command: list[str], token: CancellationToken, job_id: int,
         if runtime:
             runtime.set_process(job_id, process)
         try:
+            previous_mode = None
             while process.poll() is None:
                 token.raise_if_requested(job_id)
+                if token.performance is not None:
+                    mode = token.performance.mode
+                    if mode != previous_mode:
+                        from performance import set_windows_priority
+                        applied = set_windows_priority(mode, process)
+                        callbacks.log_cb(f"  [PERFORMANCE] Child process {mode} priority {'applied' if applied else 'unavailable'}", "#8b949e")
+                        previous_mode = mode
                 try:
                     process.wait(timeout=0.1)
                 except subprocess.TimeoutExpired:

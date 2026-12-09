@@ -177,11 +177,18 @@ def hash_inventory(
             progress_cb=progress,
         )
 
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
-        futures = [executor.submit(hash_one, record) for record in records]
-        for future in as_completed(futures):
-            path, hashes = future.result()
-            results[path] = hashes
+    from performance import limited_results
+
+    performance = token.performance
+    capacity = performance.capacity("hashes", worker_count, len(records)) if performance else worker_count
+
+    def current_limit():
+        token.raise_if_requested(job_id)
+        return performance.limit("hashes", worker_count, len(records)) if performance else worker_count
+
+    for path, hashes in limited_results(records, hash_one, current_limit, capacity):
+        results[path] = hashes
+
     return results
 
 

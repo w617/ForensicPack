@@ -282,7 +282,8 @@ class RuntimeState:
 
 
 class CancellationToken:
-    def __init__(self) -> None:
+    def __init__(self, performance=None) -> None:
+        self.performance = performance
         self._cancel = threading.Event()
         self._skips: set[int] = set()
         self._lock = threading.Lock()

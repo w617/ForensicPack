@@ -25,6 +25,14 @@ def required_scratch_bytes(source_bytes: int) -> int:
     return max(0, source_bytes) + max(source_bytes // 10, 64 * 1024 * 1024)
 
 
+def available_scratch_bytes(root: Path) -> int:
+    """Current free bytes minus active in-process reservations."""
+    device = root.stat().st_dev
+    with _lock:
+        reserved = _reserved.get(device, 0)
+    return max(0, shutil.disk_usage(root).free - reserved)
+
+
 def check_scratch_space(root: Path, source_bytes: int) -> int:
     required = required_scratch_bytes(source_bytes)
     available = shutil.disk_usage(root).free - _reserved.get(root.stat().st_dev, 0)
