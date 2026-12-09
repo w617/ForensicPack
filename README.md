@@ -13,6 +13,16 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.3.3
+
+ForensicPack 2.3.3 adds a searchable offline Help Center and contextual information buttons, preset previews, a multi-source evidence queue, read-only Windows file-lock inspection, journaled source retirement, and faster Smart ZIP compression.
+
+The Windows package contains a single application launcher, **ForensicPack.exe**, with a native administrator UAC manifest. Extract the entire ZIP; retain the runtime folder. Use Browse Files and Add Folder in the elevated application (ordinary Explorer drag-and-drop is disabled).
+
+Keep source deletion disabled during lab evaluation. Source retirement requires exclusive source access; partial failures are journaled and stop subsequent retirement in that session. The recovery tools do not automatically release handles, alter permissions, or retry deletion.
+
+See [release notes](RELEASE_NOTES.md) for validation and operational limitations.
+
 ## Significant changes — v2.3.2
 
 ForensicPack 2.3.2 adds Smart ZIP mixed compression, a large evidence preset, conservative automatic concurrency, live byte throughput and phase ETA, storage preflight diagnostics, failed-job retry selection, per-phase performance reports, a scratch storage benchmark and manifest-anchored verified replication to multiple destinations.
@@ -44,6 +54,20 @@ Windows package, checksum, and SBOM from the
 All five v2.2.2 integrity repairs remain included: guarded source deletion,
 repaired 7-Zip execution, validated resume, retained per-run records, and complete
 member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
+
+## Multi-source evidence queue
+
+Open Multi-Source Evidence Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
+
+## Windows launcher
+
+**ForensicPack.exe** is the sole application launcher and requests administrator privileges through normal Windows UAC. Extract the entire Windows ZIP package; its runtime files must remain alongside the executable.
+
+Ordinary Explorer drag-and-drop is disabled in administrator mode. Use Browse Files, Add Folder or paste paths instead. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
+
+## Built-in help
+
+Click the information icon beside a setting for detailed offline guidance, or hover/focus for a short tooltip. Open Help (F1) to search all topics. Presets show the settings they change before they are applied. Job History also includes help for independent verification, replication and storage benchmarks.
 
 ## Core capabilities
 

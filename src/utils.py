@@ -19,7 +19,7 @@ COMPRESSION_LEVELS = {
     "Normal (5)": "5",
     "Maximum (7)": "7",
     "Ultra (9)": "9",
-    SMART_ZIP_LABEL: "5",
+    SMART_ZIP_LABEL: "1",
 }
 
 ARCHIVE_HASH_MODES = ["always", "skip"]

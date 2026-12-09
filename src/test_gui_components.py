@@ -167,3 +167,23 @@ def test_history_window_can_open_and_close(app):
     assert window.winfo_exists()
     assert window.tree is not None
     window.close()
+
+
+def test_help_center_search_and_context(app):
+    window = app._open_help("Compression", "Smart ZIP (mixed)")
+    assert "Smart ZIP (mixed)" in window.text.get("1.0", "end")
+    window.query.set("synthetic scratch")
+    assert "Storage Benchmark" in window.titles
+    window.destroy()
+
+
+def test_cancelled_preset_preview_does_not_apply(app, monkeypatch):
+    app._fmt_var.set("ZIP")
+    app._level_var.set("Normal (5)")
+    app._preset_var.set("Large Evidence ZIP (Store)")
+    monkeypatch.setattr("tkinter.messagebox.askokcancel", lambda *_a, **_kw: False)
+    app._apply_selected_preset()
+    assert app._level_var.get() == "Normal (5)"
+    monkeypatch.setattr("tkinter.messagebox.askokcancel", lambda *_a, **_kw: True)
+    app._apply_selected_preset()
+    assert app._level_var.get() == "Store (0)"

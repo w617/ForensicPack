@@ -153,6 +153,7 @@ class JobResult:
     archive_member_count: int = 0
     scan_issues: list[ScanIssue] = field(default_factory=list)
     phase_seconds: dict[str, float] = field(default_factory=dict)
+    retirement: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.status:
@@ -199,6 +200,17 @@ class JobResult:
             "Verification Seconds": self.phase_seconds.get("verify", ""),
             "Archive Hash Seconds": self.phase_seconds.get("archive_hash", ""),
             "Finalization Seconds": self.phase_seconds.get("finalization", ""),
+            "Source Retirement Seconds": self.phase_seconds.get("retirement", ""),
+            "Source Retirement Status": self.retirement.get("status", "not requested"),
+            "Source Files Removed": self.retirement.get("removed_files", 0),
+            "Source Retirement Failed Path": self.retirement.get("failed_path", ""),
+            "Source Retirement Error": self.retirement.get("error", ""),
+            "Source Retirement Journal": self.retirement.get("journal", ""),
+            "Storage Saved Percent": round(100 * (1 - self.archive_size / self.source_size), 2)
+                if isinstance(self.source_size, int) and self.source_size > 0 and isinstance(self.archive_size, int)
+                and self.archive_size > 0 else "",
+            "Archive Creation Percent of Job": round(100 * self.phase_seconds["archive"] / self.elapsed_seconds, 2)
+                if self.elapsed_seconds > 0 and "archive" in self.phase_seconds else "",
             "Slowest Measured Phase": max(self.phase_seconds, key=lambda phase: self.phase_seconds[phase]) if self.phase_seconds else "",
             "Archive Creation MiB/s": round(self.source_size / self.phase_seconds["archive"] / 1048576, 2)
                 if isinstance(self.source_size, int) and self.phase_seconds.get("archive", 0) > 0 else "",
@@ -243,6 +255,8 @@ def summarize_job_results(results: list[JobResult]) -> dict[ResultStatus, int]:
 class RuntimeState:
     active_processes: dict[int, subprocess.Popen] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    retirement_lock: threading.Lock = field(default_factory=threading.Lock)
+    retirement_halted: bool = False
 
     def set_process(self, job_id: int, proc: subprocess.Popen | None) -> None:
         with self.lock:

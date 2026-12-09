@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from history import HistoryStore
 from models import CancellationToken
 from verification_center import export_records, reverify_run
+from gui_components.help_window import open_help, attach_tooltip
 
 
 def open_file(path: str):
@@ -75,13 +76,29 @@ class HistoryWindow(tk.Toplevel):
             button = ttk.Button(actions, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
+            if label in {"Reverify", "Export Records"}:
+                info = ttk.Button(actions, text="ⓘ", width=3, command=lambda topic=label: open_help(self, topic))
+                info.pack(side="left", padx=(0, 6))
+                attach_tooltip(info, label)
         tools = ttk.Frame(self, padding=(10, 4))
         tools.pack(fill="x")
         for label, action in [("Verification Details", self.verification_details),
-                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark)]:
+                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark),
+                              ("Source Recovery", self.source_recovery)]:
             button = ttk.Button(tools, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
+            info = ttk.Button(tools, text="ⓘ", width=3, command=lambda topic=label: open_help(self, topic))
+            info.pack(side="left", padx=(0, 8))
+            attach_tooltip(info, label)
+        lock_row = ttk.Frame(self, padding=(10, 2))
+        lock_row.pack(fill="x")
+        lock_button = ttk.Button(lock_row, text="Inspect File Lock", command=self.inspect_lock)
+        lock_button.pack(side="left")
+        self.buttons.append(lock_button)
+        lock_help = ttk.Button(lock_row, text="ⓘ", width=3, command=lambda: open_help(self, "File Locks"))
+        lock_help.pack(side="left", padx=6)
+        attach_tooltip(lock_help, "File Locks")
         self.cancel_button = ttk.Button(actions, text="Cancel Task", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
         footer = ttk.Frame(self, padding=10)
@@ -89,6 +106,10 @@ class HistoryWindow(tk.Toplevel):
         ttk.Label(footer, textvariable=self.status).pack(side="left")
         ttk.Button(footer, text="Next", command=lambda: self.page(200)).pack(side="right")
         ttk.Button(footer, text="Previous", command=lambda: self.page(-200)).pack(side="right", padx=6)
+        self.bind("<F1>", lambda _event: open_help(self, "Job History"))
+        help_button = ttk.Button(footer, text="Help (F1)", command=lambda: open_help(self, "Job History"))
+        help_button.pack(side="right", padx=6)
+        attach_tooltip(help_button, "Job History")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         self._poll_id = self.after(100, self.poll)
@@ -154,6 +175,23 @@ class HistoryWindow(tk.Toplevel):
             open_file(path)
         except Exception as exc:
             messagebox.showerror("Open Report", str(exc), parent=self)
+
+    def inspect_lock(self):
+        from windows_locks import inspect_file_locks
+
+        path = filedialog.askopenfilename(parent=self, title="Choose the file that cannot be released")
+        if path:
+            self.start_task("Inspecting file locks (read-only)…", lambda _token: inspect_file_locks(path))
+
+    def source_recovery(self):
+        from source_retirement import recovery_details
+
+        try:
+            row = self.selected()
+        except ValueError as exc:
+            messagebox.showinfo("Source Recovery", str(exc), parent=self)
+            return
+        self.start_task("Inspecting retirement journal (read-only)…", lambda _token: recovery_details(row))
 
     def verification_details(self):
         try:

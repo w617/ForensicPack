@@ -1,38 +1,31 @@
-# ForensicPack v2.3.2
+# ForensicPack v2.3.3
 
-Lab workflow, large-archive performance and verification improvements. Includes the v2.3.1 single-pass archive hashing and combined ZIP CRC/member verification improvements.
+A usability, evidence-retirement safety and Windows administration update.
 
-## What's new
+## New features
 
-- **Smart ZIP (mixed):** stores likely already-compressed files and deflates other files using extension-based selection. Full member verification remains available.
-- **Large Evidence ZIP (Store):** a preset with SHA-256, source retention and conservative automatic concurrency.
-- **Automatic concurrency:** one worker on shared or unknown storage volumes; up to two on separate detected volumes, within the requested cap. Manual threading remains available.
-- **Live progress:** byte-based ZIP verification, average throughput and current-phase ETA.
-- **Preflight:** source-size estimate, destination free space, conservative required capacity and headroom; 7z scratch requirements.
-- **Retry selection:** select failed/cancelled jobs from the completion window without automatically selecting successful, warning or skipped items. Normal preflight remains required.
-- **Report access:** open the current session's exact report path in application data.
-- **Performance reporting:** completed-phase timing, throughput and slowest measured phase in TXT, CSV and JSON reports.
-- **Job History:** Verification & Performance Details, independent verification history and replication report locations.
-- **Scratch benchmark:** bounded 1–512 MiB synthetic write, read and SHA-256 read tests with separate JSON reports.
-- **Verified replication:** copy retained archive volumes into unique delivery folders at one or more destinations, read back and compare SHA-256 against the retained manifest. Replication reports remain in application data.
-- **CLI:** new benchmark and replicate commands.
+- **One Windows launcher:** ForensicPack.exe requests administrator privileges via native Windows UAC. The portable runtime folder remains required. The alternate standard executable is not shipped.
+- **Multi-source evidence queue:** browse for files and folders from different locations, reorder items, choose per-item archive presets, save/load queue definitions, review estimated size and storage capacity, and run sequential packaging. Queue mode requires SHA-256 member verification, strict scanning, source retention and a fresh archive destination. Saved queues contain source paths; they do not store passwords.
+- **Source retirement:** serialize cleanup, revalidate verified source content and archive identity, record per-file removal intents and outcomes in a separate journal, report partial removal accurately, and halt later retirement in the same session after a cleanup failure. Unexpected files are not recursively deleted.
+- **Source Recovery and Inspect File Lock:** review retirement records, exact failed paths and read-only permission hints; Windows Restart Manager reports available file-use information. No automatic process termination, ACL modification, foreign handle closure or deletion retries.
+- **Offline Help Center:** F1, contextual information buttons, hover/focus explanations and preset previews.
+- **Faster Smart ZIP:** store likely compressed files and use level-1 deflate for other files. Compression ratios may be lower; no workstation speedup is asserted.
+- **Reporting:** source-retirement status, counts, journal and failed path; storage saved percentage and archive creation share of job time; rough session ETA and finish date.
 
-## Validation
+## Validation and limitations
 
-The functional update passed the Windows/Linux Python 3.10–3.13 matrix, quality/security checks, coverage, Windows packaged executable and CLI smoke tests. Release publication is performed by the separate Windows release workflow.
+The functional commit passed Windows/Linux Python 3.10–3.13 regression jobs, CLI smoke tests, coverage, static security scan, dependency audit and Windows packaged executable build/administrator startup smoke test. The Windows build recorded 176 passed tests, 2 skipped and 7 expected failures. Advisory MyPy analysis still reported 14 errors and is not a clean type check. The release workflow performs a separate build.
 
-## Operational limitations
+Ordinary Explorer drag-and-drop is disabled in elevated mode; use Browse Files, Add Folder or path paste. Elevation does not bypass exclusive file-sharing locks, and Restart Manager may not identify every holder. Close the relevant application normally and recheck. Do not alter security settings or forcibly release evidence handles.
 
-Compression selection is a performance heuristic, not forensic file-type identification. Volume identifiers do not establish physical disk topology. Synthetic reads may reflect OS caching. Phase timing alone does not diagnose hardware bottlenecks. Large-volume workstation and physical-media validation remain outstanding.
-
-Use scratch storage only for benchmarks. Replication compares archived bytes with retained hashes, not original evidence. ZIP is not a bit-for-bit filesystem image. Maintain exclusive access to evidence, keep independent verification records and avoid automatic source deletion until your lab validation is complete.
+Source retirement is destructive and requires exclusive access to the source. Metadata checks cannot eliminate concurrent filesystem races. A retirement halt applies to the current session, not a persistent global hold. Read-only recovery is not automatic rollback. ForensicPack archives are not bit-for-bit disk images. Keep source deletion disabled until your lab validates the workflow on disposable test data. Physical-media, long-duration and real-world lock/recovery testing remain outstanding.
 
 ## Upgrade
 
-Extract the entire Windows ZIP into a new folder. Keep the executable and its runtime dependencies together. Preserve existing evidence, archives and application data.
+Extract the full Windows ZIP into a new directory and launch ForensicPack.exe. Preserve the accompanying runtime files, existing archives, evidence and application-data records. Confirm any UAC request through the normal Windows prompt. Verify the release ZIP against the supplied SHA-256 checksum.
 
 ## Release assets
 
-- ForensicPack-v2.3.2-windows.zip
-- ForensicPack-v2.3.2-windows.zip.sha256
-- ForensicPack-v2.3.2-sbom.cdx.json
+- ForensicPack-v2.3.3-windows.zip
+- ForensicPack-v2.3.3-windows.zip.sha256
+- ForensicPack-v2.3.3-sbom.cdx.json

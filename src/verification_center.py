@@ -164,6 +164,9 @@ def export_records(run_ids: list[str], destination: Path, *, store: HistoryStore
         for event in store.events(run_id):
             path = Path(event["report_path"])
             sources[f"records/{run_id}/reverification/{path.name}"] = path
+        retirement = folder / "source-retirement.jsonl"
+        if retirement.is_file() and not retirement.is_symlink():
+            sources[f"records/{run_id}/retirement/{retirement.name}"] = retirement
         for path in (folder / "Replication").glob("*.json"):
             if path.is_file() and not path.is_symlink():
                 sources[f"records/{run_id}/replication/{path.name}"] = path

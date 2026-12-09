@@ -10,6 +10,7 @@ from utils import METADATA_DIR_NAME, archive_suffix, is_relative_to, metadata_ou
 
 _GENERATED_PATTERNS = (
     METADATA_DIR_NAME,
+    ".forensicpack-retired-*",
     "ForensicPack_Report_*.txt",
     "ForensicPack_Report_*.csv",
     "ForensicPack_Report_*.json",

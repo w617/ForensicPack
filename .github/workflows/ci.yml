@@ -125,7 +125,16 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "src/dist/ForensicPack/ForensicPack.exe")) { throw "Executable missing" }
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw "Elevated Windows runner required for non-interactive administrator-launch smoke test"
+          }
           $process = Start-Process -FilePath "src/dist/ForensicPack/ForensicPack.exe" -PassThru
-          Start-Sleep -Seconds 4
-          if ($process.HasExited -and $process.ExitCode -ne 0) { throw "Executable exited with code $($process.ExitCode)" }
-          if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          try {
+            Start-Sleep -Seconds 4
+            $process.Refresh()
+            if ($process.HasExited) { throw "GUI exited during smoke test with code $($process.ExitCode)" }
+            Write-Host "Administrator launcher remained running during startup smoke test."
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
