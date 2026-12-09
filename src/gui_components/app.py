@@ -270,15 +270,6 @@ class ForensicPackApp(tk.Tk):
         self._register_mutable(btn)
         return btn
 
-    def _paste_path_into(self, var: tk.StringVar) -> None:
-        try:
-            text = self.clipboard_get().strip()
-        except tk.TclError:
-            messagebox.showinfo("Clipboard Empty", "Clipboard does not contain a usable path.")
-            return
-        if text:
-            var.set(text.strip('"'))
-
     def _refresh_recent_path_menu(self, role: str) -> None:
         entry = self._path_recent_menus.get(role)
         if entry is None:
@@ -333,6 +324,9 @@ class ForensicPackApp(tk.Tk):
     def _open_intake(self):
         from gui_components.intake_window import IntakeWindow
 
+        if self._current_run_mode() != "pack" or self._dry_run_var.get():
+            messagebox.showinfo("Evidence Intake", "Select Pack mode and disable Dry Run to use the packaging queue.")
+            return
         if self._thread is not None and self._thread.is_alive():
             messagebox.showwarning("Session Running", "Finish the active session first.")
             return
@@ -457,9 +451,6 @@ class ForensicPackApp(tk.Tk):
             self._path_entries[role] = entry
             self._register_mutable(entry)
             self._register_drop_target(entry, var.set)
-            paste_btn = tk.Button(row, text="Paste", command=lambda current=var: self._paste_path_into(current), bg=theme.BG3, fg=theme.FG2, font=("Segoe UI", 9), relief="flat", activebackground=theme.BORDER, activeforeground=theme.WHITE, cursor="hand2", padx=10)
-            paste_btn.pack(side="right", padx=(6, 0))
-            self._register_mutable(paste_btn)
             self._recent_btn(row, role, var)
             self._browse_btn(row, var, role)
             self._help_btn(row, "Source Folder" if role == "source" else "Output Folder")
@@ -528,11 +519,13 @@ class ForensicPackApp(tk.Tk):
         self._register_mutable(reset_settings_btn)
         intake_row = tk.Frame(inner, bg=theme.BG2)
         intake_row.pack(fill="x", pady=(6, 0))
-        intake_btn = tk.Button(intake_row, text="Multi-Source Evidence Queue", command=self._open_intake,
+        intake_btn = tk.Button(intake_row, text="Evidence Browser & Drag-Drop Queue ...", command=self._open_intake,
                                bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2", padx=10)
         intake_btn.pack(side="left")
         self._register_mutable(intake_btn)
         self._help_btn(intake_row, "Evidence Intake")
+        tk.Label(intake_row, text="Drag files/folders inside ForensicPack", bg=theme.BG2, fg=theme.FG2,
+                 font=("Segoe UI", 9)).pack(side="left", padx=6)
         self._selected_items_var = tk.StringVar()
         self._update_selected_items_label()
         tk.Label(inner, textvariable=self._selected_items_var, fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))

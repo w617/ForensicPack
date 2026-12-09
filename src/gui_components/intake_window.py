@@ -10,14 +10,15 @@ from intake import IntakeItem, PRESETS, validate_items, prepare_queue, run_queue
 from models import CancellationToken, JobCancelled, JobSkipped
 from utils import application_data_dir
 from gui_components.help_window import open_help
+from gui_components.evidence_browser import EvidenceBrowser
 
 
 class IntakeWindow(tk.Toplevel):
     def __init__(self, parent, base):
         super().__init__(parent)
         self.title("ForensicPack — Evidence Intake Queue")
-        self.geometry("960x600")
-        self.minsize(720, 480)
+        self.geometry("1250x720")
+        self.minsize(980, 560)
         self.transient(parent)
         self.grab_set()
         self.parent = parent
@@ -34,15 +35,8 @@ class IntakeWindow(tk.Toplevel):
         self.sizes = []
         top = ttk.Frame(self, padding=10)
         top.pack(fill="x")
-        self.drop = ttk.Label(top, text="Drop files and folders here — or use Browse", relief="groove",
-                              padding=16, anchor="center")
-        self.drop.pack(fill="x")
-        if parent._is_elevated:
-            self.drop.configure(text="Administrator mode: use Browse Files or Add Folder (Explorer drops unavailable)")
-        elif not parent._has_tkdnd:
-            self.drop.configure(text="Drag-and-drop unavailable — use Browse Files or Add Folder")
-        else:
-            parent._register_file_drop(self.drop, self.add_paths)
+        ttk.Label(top, text="Drag evidence from the built-in browser to the queue or destination. Originals are retained.",
+                  font=("Segoe UI", 10, "bold"), wraplength=1100).pack(anchor="w")
         actions = ttk.Frame(top)
         actions.pack(fill="x", pady=6)
         for label, action in [("Browse Files", self.browse_files), ("Add Folder", self.browse_folder),
@@ -51,7 +45,16 @@ class IntakeWindow(tk.Toplevel):
             button = ttk.Button(actions, text=label, command=action)
             button.pack(side="left", padx=2)
             self.buttons.append(button)
-        view = ttk.Frame(self, padding=(10, 0))
+        body = ttk.Panedwindow(self, orient="horizontal")
+        body.pack(fill="both", expand=True, padx=10)
+        browser_panel = ttk.Frame(body)
+        body.add(browser_panel, weight=2)
+        self.queue_drop_zone = ttk.Frame(body, padding=(8, 0, 0, 0))
+        body.add(self.queue_drop_zone, weight=3)
+        self.drop = ttk.Label(self.queue_drop_zone, text="Evidence queue — drag files or folders here",
+                              relief="groove", padding=12, anchor="center")
+        self.drop.pack(fill="x", pady=(0, 5))
+        view = ttk.Frame(self.queue_drop_zone)
         view.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(view, columns=("path", "preset", "size", "state"), show="headings", selectmode="browse")
         for key, label, width in [("path", "Source path", 460), ("preset", "Preset", 170),
@@ -76,7 +79,9 @@ class IntakeWindow(tk.Toplevel):
         self.bind("<F1>", lambda _e: open_help(self, "Evidence Intake"))
         pathrow = ttk.Frame(self, padding=(10, 0))
         pathrow.pack(fill="x")
-        ttk.Label(pathrow, text="Destination:").pack(side="left")
+        self.destination_drop_zone = pathrow
+        self.destination_label = ttk.Label(pathrow, text="Destination (drop folder):")
+        self.destination_label.pack(side="left")
         self.entry = ttk.Entry(pathrow, textvariable=self.destination)
         self.entry.pack(side="left", fill="x", expand=True, padx=6)
         if parent._has_tkdnd and not parent._is_elevated:
@@ -84,6 +89,10 @@ class IntakeWindow(tk.Toplevel):
         button = ttk.Button(pathrow, text="Browse", command=self.browse_destination)
         button.pack(side="right")
         self.buttons.append(button)
+        self.browser = EvidenceBrowser(browser_panel, self, parent._src_var.get().strip())
+        self.browser.pack(fill="both", expand=True)
+        if parent._has_tkdnd and not parent._is_elevated:
+            parent._register_file_drop(self.drop, self.add_paths)
         footer = ttk.Frame(self, padding=10)
         footer.pack(fill="x")
         button = ttk.Button(footer, text="Review & Start", command=self.review)
@@ -96,6 +105,12 @@ class IntakeWindow(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self.poll)
 
+    def drag_feedback(self, target, count):
+        self.drop.configure(text=f"Release to add {count} item(s)" if target == "queue"
+                            else "Evidence queue — drag files or folders here")
+        self.destination_label.configure(text="Release to set destination" if target == "destination"
+                                         else "Destination (drop folder):")
+
     def busy(self):
         return bool(self.phase)
 
@@ -107,7 +122,7 @@ class IntakeWindow(tk.Toplevel):
         self.status.set(f"{len(self.items)} item(s). No source data is moved or deleted by intake.")
 
     def add_paths(self, paths):
-        if self.busy():
+        if self.busy() or not paths:
             return
         try:
             self.items = validate_items([*self.items, *(IntakeItem(Path(p)) for p in paths)])
@@ -151,8 +166,17 @@ class IntakeWindow(tk.Toplevel):
             self.refresh()
 
     def drop_destination(self, paths):
-        if not self.busy() and len(paths) == 1 and Path(paths[0]).is_dir():
-            self.destination.set(paths[0])
+        if self.busy():
+            return
+        from intake import checked_stat
+        import stat
+        try:
+            if len(paths) != 1 or not stat.S_ISDIR(checked_stat(Path(paths[0])).st_mode):
+                raise ValueError("Select exactly one accessible folder for the destination.")
+            self.destination.set(str(paths[0]))
+            self.status.set("Destination selected. Review & Start to validate the queue.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Destination", str(exc), parent=self)
 
     def browse_destination(self):
         path = filedialog.askdirectory(parent=self, mustexist=True)
@@ -183,6 +207,7 @@ class IntakeWindow(tk.Toplevel):
 
     def set_busy(self, phase):
         self.phase = phase
+        self.browser.set_enabled(not phase)
         for button in self.buttons:
             button.configure(state="disabled" if phase else "normal")
         self.entry.configure(state="disabled" if phase else "normal")
