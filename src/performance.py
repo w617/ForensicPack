@@ -329,3 +329,10 @@ def windows_idle_seconds():
         return ((kernel.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
     except (OSError, AttributeError, ValueError):
         return None
+
+
+def idle_mode(idle_seconds, minutes):
+    """Unavailable idle telemetry fails back to Balanced, not Turbo."""
+    if idle_seconds is None or minutes < 1 or minutes > 120:
+        return "Balanced"
+    return "Turbo" if idle_seconds >= minutes * 60 else "Balanced"

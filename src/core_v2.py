@@ -37,7 +37,6 @@ from utils import (
     SMART_ZIP_LABEL,
     THREAD_STRATEGIES,
     archive_suffix,
-    cleanup_cancel_artifacts,
     cleanup_partial_outputs,
     expected_archive_path,
     is_relative_to,

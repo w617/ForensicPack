@@ -2324,25 +2324,6 @@ class ForensicPackApp(tk.Tk):
         self._ui_queue.put(("log", (f"[{self._time()}] [CANCEL] Waiting for active workers to release their own temporary outputs.", theme.YELLOW)))
         self._status_var.set("Cancelling")
 
-    def _cleanup_temp_outputs(self) -> int:
-        output_text = self._dst_var.get().strip()
-        if not output_text:
-            return 0
-        output_dir = Path(output_text)
-        if not output_dir.exists() or not output_dir.is_dir():
-            return 0
-        removed = 0
-        for pattern in ("*.partial", "*.partial.*", "tmp_*_manifest.txt"):
-            for path in output_dir.glob(pattern):
-                if not path.is_file():
-                    continue
-                try:
-                    path.unlink()
-                    removed += 1
-                except OSError:
-                    pass
-        return removed
-
     def on_close(self):
         history = getattr(self, "_history_window", None)
         history_busy = history and history.winfo_exists() and history.worker and history.worker.is_alive()

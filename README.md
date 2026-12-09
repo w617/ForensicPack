@@ -15,9 +15,13 @@ ForensicPack turns folders and files into documented, verifiable evidence packag
 
 ## Unreleased — Live performance
 
-Switch Quiet / Balanced / Turbo while packaging is in progress, without restarting. Quiet limits new jobs and file hashing to one worker; Balanced uses configured limits; Turbo raises the normal job/hash limits to four/eight respectively where CPU and item counts permit (higher configured baselines are retained). Active jobs drain normally when lowering the limit. On Windows the app and owned archive subprocesses use below-normal, normal or above-normal scheduling priority. A separate Keep PC awake option requests system wakefulness while packaging and releases the request at completion.
+Quiet, Balanced and Turbo can be selected during packaging. All live modes respect the configured maximum and conservative storage-volume cap (one job for shared or unknown devices, at most two otherwise). 7z sessions requiring extraction-based member verification are sequential. These are volume identity heuristics, not physical-disk topology detection.
 
-These controls never change compression settings, verification or source-retirement policy. The multi-source queue remains sequential, and standalone Verify mode is unchanged. More parallelism can reduce throughput on a shared HDD/network volume. Turbo does not guarantee faster single-file compression; existing 7-Zip thread counts cannot be changed mid-process. No real-time priority, overclocking or Windows power-plan changes.
+The global file hashing budget is limited to eight logical CPU workers and the configured per-job maximum. Balanced uses a reduced aggregate budget, Turbo uses the permitted budget and above-normal Windows priority, Quiet uses one worker and below-normal priority. Existing workers finish normally. 7z creation thread counts are bounded when launched; existing child thread counts cannot be altered. Low destination/scratch headroom, low available memory, or stale/unavailable telemetry reduces new job and hash concurrency to one. This is advisory resource protection, not guaranteed capacity or thermal control; existing preflight and scratch reservations remain mandatory.
+
+The dashboard displays system-wide CPU, memory and disk read/write rates, destination free space, scratch headroom where applicable, and active packaging/hash workers. Optional Auto Turbo switches after 1–120 minutes of Windows session inactivity and returns to Balanced on activity; choosing a manual mode disables automation. Keep PC awake is independent and cleared at completion. Monitoring samples no input contents and makes no power-plan changes.
+
+Cancellation is cooperative: workers release owned subprocesses and clean their own partial archives. Broad destination glob-deletion during or after cancellation is removed. Other source-retirement and archive verification policies are unchanged. Multi-source intake and extraction-based verification remain sequential; standalone Verify mode is unchanged. Turbo cannot guarantee higher throughput on every workstation.
 
 ## Significant changes — v2.3.4
 
