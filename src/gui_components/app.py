@@ -2181,7 +2181,8 @@ class ForensicPackApp(tk.Tk):
         self._last_report_path = ""
         self._build_queue_rows([])
 
-        self._token = CancellationToken()
+        performance = self._performance_panel.begin() if mode == "pack" else None
+        self._token = CancellationToken(performance=performance)
         self._running_jobs.clear()
         self._run_started_at = time.monotonic()
         self._current_phase = "startup"
@@ -2222,6 +2223,7 @@ class ForensicPackApp(tk.Tk):
         self._thread.start()
 
     def _done(self):
+        self._performance_panel.finish()
         self._set_mutable_controls_enabled(True)
         self._start_btn.config(state="normal")
         self._cancel_btn.config(state="disabled", bg=theme.BG3, fg=theme.RED)

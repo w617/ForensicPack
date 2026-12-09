@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Live performance
+
+- Add Quiet / Balanced / Turbo controls during normal packaging and multi-source intake runs, dynamically limiting new jobs and concurrent source hashes without interrupting active work.
+- Apply below-normal / normal / above-normal priority to the application and owned 7-Zip child processes; restore original application priority when the run completes.
+- Optional Windows system wake request scoped to packaging, cleared at completion; display may sleep.
+- Keep archive settings, integrity checks and retirement policies unchanged. Multi-source intake remains sequential.
+
 ## 2.3.4 — 09-Dec-2026 — Integrated evidence browser
 
 - Single administrator executable retained; built-in read-only file browser supports internal multi-item drag-and-drop into the evidence queue and single-folder drop onto Destination.

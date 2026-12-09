@@ -13,6 +13,12 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Unreleased — Live performance
+
+Switch Quiet / Balanced / Turbo while packaging is in progress, without restarting. Quiet limits new jobs and file hashing to one worker; Balanced uses configured limits; Turbo raises the normal job/hash limits to four/eight respectively where CPU and item counts permit (higher configured baselines are retained). Active jobs drain normally when lowering the limit. On Windows the app and owned archive subprocesses use below-normal, normal or above-normal scheduling priority. A separate Keep PC awake option requests system wakefulness while packaging and releases the request at completion.
+
+These controls never change compression settings, verification or source-retirement policy. The multi-source queue remains sequential, and standalone Verify mode is unchanged. More parallelism can reduce throughput on a shared HDD/network volume. Turbo does not guarantee faster single-file compression; existing 7-Zip thread counts cannot be changed mid-process. No real-time priority, overclocking or Windows power-plan changes.
+
 ## Significant changes — v2.3.4
 
 Open **Evidence Browser & Drag-Drop Queue** from Source & Destination. Select a visible drive or enter a folder/UNC share in the address bar. Double-click to navigate, Ctrl/Shift-select multiple items, and drag them into the queue. Drag one folder onto Destination to set the output path. Add selected, Add current folder, Set destination and normal Browse controls provide keyboard-accessible alternatives.

@@ -263,6 +263,10 @@ def apply_ui_refresh(app_class) -> None:
         footer = tk.Frame(self, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)
         footer.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
         self._build_controls(footer)
+        from gui_components.performance_panel import PerformancePanel
+        self._performance_panel = PerformancePanel(
+            footer, lambda msg: self._ui_queue.put(("log", (f"[{self._time()}] {msg}", theme.FG2))))
+        self._performance_panel.pack(fill="x")
 
         self._paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         self._paned.pack(fill="both", expand=True, padx=16, pady=(10, 4))

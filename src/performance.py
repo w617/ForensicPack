@@ -65,7 +65,27 @@ def limited_results(items, work, limit, capacity):
                 yield future.result()
 
 
+def get_current_priority():
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        kernel.GetPriorityClass.restype = wintypes.DWORD
+        return kernel.GetPriorityClass(kernel.GetCurrentProcess()) or None
+    except (OSError, AttributeError):
+        return None
+
+
 def set_windows_priority(mode, process=None):
+    return set_priority_class(PRIORITIES[mode], process)
+
+
+def set_priority_class(priority, process=None):
     """Use the current process or an owned Popen handle, never a PID lookup."""
     if os.name != "nt":
         return False
@@ -80,7 +100,7 @@ def set_windows_priority(mode, process=None):
         setter.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         setter.restype = wintypes.BOOL
         handle = get_current() if process is None else int(process._handle)
-        return bool(setter(handle, PRIORITIES[mode]))
+        return bool(setter(handle, priority))
     except (OSError, AttributeError, ValueError):
         return False
 
