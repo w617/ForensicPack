@@ -1760,15 +1760,18 @@ class ForensicPackApp(tk.Tk):
         if self._run_started_at is not None:
             elapsed = max(0.0, time.monotonic() - self._run_started_at)
             self._last_elapsed_seconds = elapsed
-        eta = estimate_eta_seconds(elapsed, completed, total)
+        # Item-count extrapolation is unreliable for heterogeneous evidence sizes.
+        # Show an explicit rough estimate only after at least three successful items.
+        successful = sum(1 for row in self._queue_rows if str(row["state"]) in {"done", "warning"})
+        eta = estimate_eta_seconds(elapsed, completed, total) if successful >= 3 and successful == completed else None
         eta_finish_label = "--:--"
         if eta is not None:
             import datetime as dt
 
             finish_time = dt.datetime.now() + dt.timedelta(seconds=eta)
-            eta_finish_label = finish_time.strftime("%H:%M:%S")
+            eta_finish_label = finish_time.strftime("%b %d %H:%M")
         self._stats_var.set(
-            f"Processed {completed}/{total} | Phase: {self._current_phase} | Elapsed: {format_duration(elapsed)} | ETA: {format_duration(eta)} | Finish: {eta_finish_label}"
+            f"Processed {completed}/{total} | Phase: {self._current_phase} | Elapsed: {format_duration(elapsed)} | Rough session ETA: {format_duration(eta)} | Finish: {eta_finish_label}"
         )
 
     def _open_job_history(self):

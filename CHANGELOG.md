@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Source retirement and lab performance safety
+
+- Serialize destructive source cleanup, record exact per-file removal intents/outcomes in an independent durable journal, and halt further retirement after a failure while packaging continues. Delete only inventoried regular files; remove directories only when empty. Preserve unexpected entries, links, recorded alternate streams and multiple hard links. Exclusive source access remains required.
+- Distinguish partial removal from retained-source warnings; record failed path, counts, error and journal in job history and reports. Read-only Source Recovery in Job History; no automatic deletion retry or ACL changes.
+- Exclude previous .forensicpack-retired-* folders from normal generated-output-filtered intake.
+- Smart ZIP uses fast deflate level 1 for other files; trade-off is potentially larger archives. Report storage savings and archive creation share of runtime.
+- Label item-count session ETA as rough, suppress early or failed-job-biased estimates, and show finish date for multi-day jobs.
+
 ## Unreleased — Contextual help
 
 - Centralized offline help topics, hover/focus tooltips and keyboard-accessible information buttons.

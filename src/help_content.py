@@ -38,6 +38,7 @@ TOPICS = {
     "Export Records": ("History", "Exports selected retained manifests, audit records, session reports and independent verification/replication records in a checksum-inventoried ZIP, without evidence archive bytes. Review reports for other case items before sharing."),
     "Replicate Archive": ("History", "Copies a completed member-verified archive set to unique folders at one or more destinations. Each copy is read back against retained volume SHA-256 values. Original archives are not modified; the original source is not re-examined. Replication records stay in application data."),
     "Verification Details": ("History", "Shows original packaging outcome, retained independent verification events, completed-phase timings and replication report locations. A later check does not change the original result."),
+    "Source Recovery": ("Safety", "Read-only inspection of retirement journals, recorded removals, interrupted operations, and permission hints. Independently reverify the archive and preserve remaining evidence. No automatic retry, permission changes or deletion are performed."),
     "Select Retries": ("Workflow", "Selects failed and cancelled jobs from the previous packaging session, if sources remain available. Successful, warning and skipped jobs are excluded. Source deletion, skip-existing and resume are disabled; review preflight before starting."),
     "Preflight": ("Safety", "Review mode, settings, paths and findings before starting. Engine preflight also estimates storage requirements; estimates are conservative, not guarantees. Destructive processing requires explicit confirmation."),
 }
@@ -63,7 +64,7 @@ COMPRESSION_DESCRIPTIONS = {
     "Normal (5)": "Middle compression setting.",
     "Maximum (7)": "Higher compression effort; can be slower.",
     "Ultra (9)": "Highest listed compression effort; may offer little gain for already-compressed data.",
-    "Smart ZIP (mixed)": "ZIP only: store likely compressed extensions and deflate others.",
+    "Smart ZIP (mixed)": "ZIP only: store likely compressed extensions and deflate others at level 1 for speed; archives may be larger.",
 }
 FIELD_LABELS = {
     "run_mode": "Mode", "archive_fmt": "Archive format", "compress_level_label": "Compression",

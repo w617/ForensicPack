@@ -161,6 +161,13 @@ def create_archive(
                             record.path, arcname=record.archive_rel, strict_timestamps=False
                         )
                         member.compress_type = smart_zip_method(record.path)
+                        # Explicit fast deflate for mixed evidence. ZipInfo's default
+                        # otherwise uses zlib's normal compression level.
+                        if member.compress_type == zipfile.ZIP_DEFLATED:
+                            if hasattr(member, "compress_level"):
+                                member.compress_level = 1
+                            else:
+                                member._compresslevel = 1
                         if member.compress_type == zipfile.ZIP_STORED:
                             stored_count += 1
                             stored_bytes += record.size
@@ -193,7 +200,7 @@ def create_archive(
                 callbacks.log_cb(
                     f"  [SMART ZIP] {item_path.name}: stored {stored_count:,} file(s) "
                     f"({stored_bytes:,} bytes); deflated {compressed_count:,} file(s) "
-                    f"({compressed_bytes:,} bytes). Extension-based selection.",
+                    f"({compressed_bytes:,} bytes). Extension-based selection; deflate level 1.",
                     "#8b949e",
                 )
             return temp_archive

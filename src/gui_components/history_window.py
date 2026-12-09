@@ -83,7 +83,8 @@ class HistoryWindow(tk.Toplevel):
         tools = ttk.Frame(self, padding=(10, 4))
         tools.pack(fill="x")
         for label, action in [("Verification Details", self.verification_details),
-                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark)]:
+                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark),
+                              ("Source Recovery", self.source_recovery)]:
             button = ttk.Button(tools, text=label, command=action)
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
@@ -166,6 +167,16 @@ class HistoryWindow(tk.Toplevel):
             open_file(path)
         except Exception as exc:
             messagebox.showerror("Open Report", str(exc), parent=self)
+
+    def source_recovery(self):
+        from source_retirement import recovery_details
+
+        try:
+            row = self.selected()
+        except ValueError as exc:
+            messagebox.showinfo("Source Recovery", str(exc), parent=self)
+            return
+        self.start_task("Inspecting retirement journal (read-only)…", lambda _token: recovery_details(row))
 
     def verification_details(self):
         try:

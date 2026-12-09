@@ -82,6 +82,11 @@ def write_report_txt(path: Path, results: list[JobResult], config: JobConfig, sy
                 f"Audit Log  : {result.audit_log_path}",
                 f"Verify     : {result.verify}",
                 f"Content Ver: {result.content_verify}",
+                f"Retirement : {result.retirement.get('status', 'not requested')}",
+                f"Removed    : {result.retirement.get('removed_files', 0)} file(s)",
+                f"Failed Path: {result.retirement.get('failed_path', '')}",
+                f"Cleanup Err: {result.retirement.get('error', '')}",
+                f"Cleanup Log: {result.retirement.get('journal', '')}",
                 f"Members    : {result.archive_member_count}",
                 f"Start      : {result.start_time}",
                 f"End        : {result.end_time}",
@@ -96,7 +101,7 @@ def write_report_txt(path: Path, results: list[JobResult], config: JobConfig, sy
             for phase, seconds in result.phase_seconds.items():
                 lines.append(f"  {phase}: {seconds:.3f}s")
             metrics = result.to_report_row()
-            for key in ("Slowest Measured Phase", "Archive Creation MiB/s", "Archive Hash MiB/s"):
+            for key in ("Slowest Measured Phase", "Archive Creation MiB/s", "Archive Hash MiB/s", "Storage Saved Percent", "Archive Creation Percent of Job"):
                 lines.append(f"  {key}: {metrics[key]}")
             lines.append("  Phase timings include concurrent I/O; slowest phase is not a hardware diagnosis.")
         if result.scan_issues:
@@ -143,6 +148,14 @@ def write_report_csv(path: Path, results: list[JobResult], config: JobConfig) ->
         "Verification Seconds",
         "Archive Hash Seconds",
         "Finalization Seconds",
+        "Source Retirement Seconds",
+        "Source Retirement Status",
+        "Source Files Removed",
+        "Source Retirement Failed Path",
+        "Source Retirement Error",
+        "Source Retirement Journal",
+        "Storage Saved Percent",
+        "Archive Creation Percent of Job",
         "Slowest Measured Phase",
         "Archive Creation MiB/s",
         "Archive Hash MiB/s",

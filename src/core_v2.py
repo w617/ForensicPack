@@ -28,6 +28,7 @@ from safety import classify_source_items, output_collisions, preflight_session
 from sidecars import (create_run_metadata_dir, hash_archive_parts, validate_archive_snapshot,
                       verify_checksum_file, write_package_sidecars)
 from package_validation import resume_validation_error, source_snapshot_error
+from source_retirement import retire_verified_source
 from state_db import StateStore, open_state_store
 from utils import (
     ARCHIVE_FORMATS,
@@ -360,12 +361,10 @@ def _process_single_item(
                 deletion_block = "Packaging has unresolved scan issues or warnings."
             elif result.content_verify != "PASS" or result.archive_member_count != len(records) or not records:
                 deletion_block = "Complete archived-member SHA256 verification is required."
-            else:
-                deletion_block = source_snapshot_error(
-                    item_path, [record.to_manifest_dict(file_hashes.get(record.path, {})) for record in records],
-                    token, callbacks, job_id,
-                )
-            audit.record("source_deletion_check", allowed=deletion_block is None, reason=deletion_block or "")
+            elif runtime.retirement_halted:
+                deletion_block = "Source retirement halted after an earlier failure in this session."
+            audit.record("source_deletion_check", allowed=deletion_block is None, reason=deletion_block or "",
+                         scope="Initial prerequisites; final source revalidation recorded separately.")
             if deletion_block:
                 result.warnings.append(f"Source retained: {deletion_block}")
 
@@ -399,25 +398,48 @@ def _process_single_item(
         if scan_issues:
             result.warnings.append(f"{len(scan_issues)} path(s) could not be fully inventoried; see manifest.")
 
+        result.phase_seconds["finalization"] = time.monotonic() - phase_started
         if config.delete_source and deletion_block:
             result.verify = "PASS WITH WARNINGS (SOURCE RETAINED)"
             result.status = "warning"
+            result.retirement = {"status": "blocked", "error": deletion_block}
         if config.delete_source and not deletion_block:
-            token.raise_if_requested(job_id)
-            callbacks.emit_progress(ProgressEvent(job_id, "delete", 0, 1, f"Deleting source {item_path.name}"))
-            try:
-                if item_path.is_file():
-                    item_path.unlink()
+            retirement_started = time.monotonic()
+            with runtime.retirement_lock:
+                if runtime.retirement_halted:
+                    result.retirement = {"status": "blocked", "error": "Source retirement halted after an earlier failure in this session."}
                 else:
-                    shutil.rmtree(item_path)
-            except OSError as exc:
-                result.verify = "PASS WITH WARNINGS (SOURCE RETAINED)"
-                result.status = "warning"
-                result.warnings.append(f"Archive verified, but source cleanup failed; source retained. {exc}")
-            else:
-                callbacks.emit_progress(ProgressEvent(job_id, "delete", 1, 1, f"Deleted source {item_path.name}"))
+                    callbacks.emit_progress(ProgressEvent(job_id, "delete", 0, 1, f"Checking source retirement: {item_path.name}"))
 
-        result.phase_seconds["finalization"] = time.monotonic() - phase_started
+                    def validate_retirement():
+                        reason = source_snapshot_error(
+                            item_path, [record.to_manifest_dict(file_hashes.get(record.path, {})) for record in records],
+                            token, callbacks, job_id,
+                        )
+                        if reason:
+                            return reason
+                        validate_archive_snapshot(expected_archive, config, archive_snapshots)
+                        return None
+
+                    result.retirement = retire_verified_source(
+                        item_path, records, metadata_dir / "source-retirement.jsonl", token, job_id, validate_retirement,
+                    )
+                    if result.retirement["status"] != "complete":
+                        runtime.retirement_halted = True
+                        callbacks.log_cb("  [SAFETY] Further source retirement halted for this session; packaging may continue.", "#d29922")
+                if result.retirement["status"] == "complete":
+                    callbacks.emit_progress(ProgressEvent(job_id, "delete", 1, 1, f"Source retirement complete: {item_path.name}"))
+                else:
+                    partial = result.retirement["status"] == "partial"
+                    result.verify = "PASS WITH WARNINGS (SOURCE PARTLY REMOVED)" if partial else "PASS WITH WARNINGS (SOURCE RETAINED)"
+                    result.status = "warning"
+                    result.warnings.append(
+                        f"Archive verified; source retirement {result.retirement['status']}; "
+                        f"{result.retirement.get('removed_files', 0)} file(s) removed. "
+                        f"Path: {result.retirement.get('failed_path', str(item_path))}. {result.retirement.get('error', '')}"
+                    )
+            result.phase_seconds["retirement"] = time.monotonic() - retirement_started
+
         slowest = max(result.phase_seconds, key=lambda phase: result.phase_seconds[phase])
         callbacks.log_cb(f"  [PERF] {item_path.name}: slowest measured phase {slowest} "
                          f"({result.phase_seconds[slowest]:.1f}s; not a hardware diagnosis)", "#8b949e")
