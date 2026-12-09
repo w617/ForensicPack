@@ -13,7 +13,7 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
-## Unreleased — Live performance
+## Significant changes — v2.3.5
 
 Quiet, Balanced and Turbo can be selected during packaging. All live modes respect the configured maximum and conservative storage-volume cap (one job for shared or unknown devices, at most two otherwise). 7z sessions requiring extraction-based member verification are sequential. These are volume identity heuristics, not physical-disk topology detection.
 

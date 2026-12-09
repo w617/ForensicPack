@@ -1,31 +1,34 @@
-# ForensicPack v2.3.4
+# ForensicPack v2.3.5
 
-Integrated evidence browser and internal drag-and-drop for the single administrator Windows executable.
+Intelligent live performance controls, overnight processing, and safer cancellation.
 
 ## What's new
 
-- Open **Evidence Browser & Drag-Drop Queue** in Source & Destination. The integrated browser lists visible drives and immediate folder contents, including accessible UNC paths.
-- Ctrl/Shift-select multiple files or folders and drag them into the evidence queue. Drag one folder onto Destination to set the output location. Internal pointer events work within the elevated application without weakening Windows cross-privilege protections.
-- Navigate with the address bar, drive selector, Up, Refresh and double-click. Add selected, Add current folder, Set destination and normal Browse controls provide alternatives to dragging.
-- Directory listing runs off the GUI thread, is bounded to 5,000 entries, and reports inaccessible paths and truncated listings. Links and reparse points are not eligible for intake.
-- Removed dedicated filepath Paste buttons; normal entry-field clipboard shortcuts remain available.
-- Prevent opening the packaging queue in Verify or Dry Run mode.
-- Preserve v2.3.3 source-retirement journals, read-only lock diagnostics, Smart ZIP, contextual help, and single administrator launcher. Intake retains sources and requires strict scanning, SHA-256 member verification, overlap/collision checks and operator confirmation before processing.
+- **Live performance:** Quiet, Balanced and Turbo can be selected while packaging is running. Worker limits change for new work without interrupting existing jobs. Windows process priority changes for the application and its owned archive subprocesses; the application restores its original priority at completion.
+- **Storage-aware limits:** All modes respect configured maxima and conservative volume-based concurrency (one job on shared or unknown devices, at most two otherwise). 7z packaging with extraction-based member verification is sequential.
+- **Global hashing budget:** Bound concurrent file hashing across jobs to available logical CPUs, configured per-job maxima and an aggregate cap of eight. Turbo uses the permitted budget; Balanced reduces the aggregate budget; Quiet uses one worker. 7z creation and member-extraction thread counts are bounded at launch.
+- **Resource dashboard:** System-wide CPU and memory utilization, disk read/write rates, active job and hash worker counts, destination free space and scratch headroom where applicable. Low memory, low free space, unavailable or stale telemetry limits new concurrency to one.
+- **Automatic overnight mode:** Optional Auto Turbo after 1–120 minutes of Windows session inactivity; return to Balanced upon activity. Manual mode selection disables automatic switching.
+- **Keep PC awake:** Optional system wake request during packaging, cleared on completion; display sleep is not prevented.
+- **Safer cancellation:** Cooperative cancellation allows workers and owned subprocesses to release files before job-scoped cleanup. Broad deletion of partial files is removed. Existing same-name partial archives are preserved for operator review.
+- Retains the v2.3.4 internal evidence browser, single administrator executable, strict intake verification and source retention. Existing compression, hash algorithms, verification and retirement policies are not relaxed for performance.
 
 ## Validation
 
-The functional PR passed Windows/Linux Python 3.10–3.13 regression jobs, coverage, CLI smoke tests, static security scan, dependency audit and packaged administrator executable startup. The Windows packaged build reported 186 passed, 2 skipped and 7 expected failures. The advisory MyPy analysis continues to report 14 errors; this is not a clean type check. The separate release workflow rebuilds the executable.
+The functional PR passed Windows/Linux Python 3.10–3.13 regression jobs, coverage, CLI smoke tests, static security scan, dependency audit, and Windows packaged administrator executable startup. The Windows build recorded 195 passed tests, 2 skipped and 7 expected failures. Advisory MyPy analysis still reports 14 errors; this is not a clean type check. The release workflow independently rebuilds the Windows package.
 
-Internal drag dispatch and read-only directory listing are covered by regression tests; actual mouse interaction in an elevated Windows desktop session remains to be validated. Ordinary Windows Explorer drag-and-drop into the elevated application remains disabled. Mapped drives may differ in administrator mode; enter an accessible UNC share directly if needed. No physical-media or long-duration lab performance claim is made.
+## Operational limitations
 
-Keep automatic source deletion disabled until local validation on disposable test evidence is complete. Exclusive source access is required for retirement; do not force-close handles or alter security settings.
+Volume identity is a conservative heuristic, not physical disk topology. System disk rates are not exclusive ForensicPack throughput. Resource throttling affects new work and cannot guarantee capacity or thermal safety; existing preflight and scratch reservations remain necessary. Existing 7z child thread counts cannot be changed mid-process. Turbo cannot guarantee faster single-file compression. Standalone Verify mode is unchanged and the multi-source intake queue remains sequential. System sleep policies or manual sleep can override wake requests. No real-time priority, overclocking or power-plan changes.
 
-## Install / upgrade
+Actual workstation overnight performance, resource monitoring, idle transitions, and elevated desktop interaction require local validation. Keep automatic source deletion disabled until validated with disposable test evidence. Maintain exclusive access to evidence and destination; retained partials require operator review.
 
-Extract the entire Windows ZIP into a new directory and launch **ForensicPack.exe**. Keep the accompanying runtime files together and preserve existing archives, original evidence and application-data records. Verify the ZIP against its SHA-256 checksum.
+## Upgrade
+
+Extract the entire Windows ZIP into a new directory and launch **ForensicPack.exe**. Keep the runtime files together and preserve existing archives, evidence and application-data records. Verify the ZIP against the supplied SHA-256 checksum.
 
 ## Release assets
 
-- ForensicPack-v2.3.4-windows.zip
-- ForensicPack-v2.3.4-windows.zip.sha256
-- ForensicPack-v2.3.4-sbom.cdx.json
+- ForensicPack-v2.3.5-windows.zip
+- ForensicPack-v2.3.5-windows.zip.sha256
+- ForensicPack-v2.3.5-sbom.cdx.json
