@@ -47,14 +47,13 @@ member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Multi-source evidence queue
 
-Open Multi-Source Evidence Queue from the source panel. Drop files/folders (standard mode) or browse, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
+Open Multi-Source Evidence Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
 
-## Windows launch modes
+## Windows launcher
 
-- **ForensicPack.exe:** requests administrator privileges through normal Windows UAC.
-- **ForensicPack-Standard.exe:** does not request elevation, useful for ordinary Explorer drag-and-drop.
+**ForensicPack.exe** is the sole application launcher and requests administrator privileges through normal Windows UAC. Extract the entire Windows ZIP package; its runtime files must remain alongside the executable.
 
-Both launchers share the packaged runtime. Use Browse in administrator mode if Explorer drops are blocked. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
+Ordinary Explorer drag-and-drop is disabled in administrator mode. Use Browse Files, Add Folder or paste paths instead. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
 
 ## Built-in help
 

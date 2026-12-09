@@ -611,9 +611,9 @@ class ForensicPackApp(tk.Tk):
         self._path_labels["output"].config(text="Report Folder:" if is_verify else "Output Folder:")
         self._path_hint_lbl.config(
             text=(
-                "Choose an archive file or folder of archives to verify. You can browse, paste, reuse recent paths, and drag-drop when tkdnd is available."
+                "Choose an archive file or folder of archives to verify. You can browse, paste or reuse recent paths. Explorer drops are disabled in administrator mode."
                 if is_verify
-                else "Basic step 1: choose source/output, then optionally scan and pick specific direct children to process. You can browse, paste, reuse recent paths, and drag-drop when tkdnd is available."
+                else "Basic step 1: choose source/output, then optionally scan and pick specific direct children to process. You can browse, paste or reuse recent paths. Explorer drops are disabled in administrator mode."
             )
         )
         self._archive_hint_lbl.config(

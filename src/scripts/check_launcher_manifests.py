@@ -1,6 +1,6 @@
 """Validate the PE manifest without opening a UAC prompt."""
 import sys
-from xml.etree import ElementTree as ET
+from defusedxml import ElementTree as ET
 import pefile
 
 
@@ -23,10 +23,11 @@ def requested_levels(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("Expected both launcher paths")
-    for path, expected in zip(sys.argv[1:], ("requireAdministrator", "asInvoker")):
-        actual = set(requested_levels(path))
-        if actual != {expected}:
-            raise SystemExit(f"Unexpected launcher manifest: {path}: {actual}, expected {expected}")
-        print(f"Validated {expected}: {path}")
+    if len(sys.argv) != 2:
+        raise SystemExit("Expected the ForensicPack.exe path")
+    path = sys.argv[1]
+    expected = "requireAdministrator"
+    actual = set(requested_levels(path))
+    if actual != {expected}:
+        raise SystemExit(f"Unexpected launcher manifest: {path}: {actual}, expected {expected}")
+    print(f"Validated {expected}: {path}")

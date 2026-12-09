@@ -23,6 +23,5 @@ def executable(name, elevated):
                icon=['assets/forensicpack_icon.ico'], uac_admin=elevated)
 
 admin = executable('ForensicPack', True)
-standard = executable('ForensicPack-Standard', False)
-coll = COLLECT(admin, standard, a.binaries, a.datas, strip=False, upx=True,
+coll = COLLECT(admin, a.binaries, a.datas, strip=False, upx=True,
                upx_exclude=[], name='ForensicPack')

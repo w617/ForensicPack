@@ -52,9 +52,11 @@ if (-not (Test-Path $exePath)) {
     throw "Build completed but executable was not found at $exePath"
 }
 
-$standardExePath = Join-Path $repoRoot "dist/ForensicPack/ForensicPack-Standard.exe"
-if (-not (Test-Path $standardExePath)) { throw "Standard launcher missing" }
-& $venvPython scripts/check_launcher_manifests.py $exePath $standardExePath
+$launchers = @(Get-ChildItem -LiteralPath (Split-Path -Parent $exePath) -File -Filter "*.exe")
+if ($launchers.Count -ne 1 -or $launchers[0].Name -ne "ForensicPack.exe") {
+    throw "Expected exactly one top-level launcher: ForensicPack.exe"
+}
+& $venvPython scripts/check_launcher_manifests.py $exePath
 if ($LASTEXITCODE -ne 0) { throw "Launcher privilege manifest validation failed" }
 
 $bundledVersionPath = Join-Path $repoRoot "dist/ForensicPack/_internal/release_version.txt"
@@ -67,10 +69,8 @@ if ((Get-Content $bundledVersionPath -Raw).Trim() -ne $expectedVersion) {
 if ($SigningScript) {
     $resolvedSigningScript = Resolve-Path $SigningScript -ErrorAction Stop
     Write-Host "[INFO] Running approved external code-signing hook..."
-    foreach ($launcher in @($exePath, $standardExePath)) {
-        & $resolvedSigningScript $launcher
-        if ($LASTEXITCODE -ne 0) { throw "Code-signing hook failed with exit code $LASTEXITCODE" }
-    }
+    & $resolvedSigningScript $exePath
+    if ($LASTEXITCODE -ne 0) { throw "Code-signing hook failed with exit code $LASTEXITCODE" }
 }
 
 $hash = (Get-FileHash $exePath -Algorithm SHA256).Hash

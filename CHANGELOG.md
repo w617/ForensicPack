@@ -2,13 +2,14 @@
 
 ## Unreleased — Multi-source evidence intake
 
-- Dedicated multi-location queue with native TkDnD file/folder drops in standard mode, browse fallback, destination drops, duplicate/overlap checks, per-item archive presets, reordering, saved queue files and background size/preflight checks.
+- Dedicated multi-location queue with native TkDnD file/folder drops when running from non-elevated source, browse controls, duplicate/overlap checks, per-item archive presets, reordering, saved queue files and background size/preflight checks.
 - Sequential explicit-item packaging using the existing engine with strict scan and SHA-256 verification, source retention, no overwrite/resume and private per-item reports plus aggregate queue report. Windows package bundles TkDnD runtime.
 
-## Unreleased — Native Windows launch modes
+## Unreleased — Native Windows administrator launcher
 
-- Native requireAdministrator manifest on the primary executable; optional asInvoker standard launcher in the same portable folder.
-- Validate both embedded privilege manifests at build time; smoke launch the standard executable to avoid interactive UAC prompts in CI. Both executables participate in optional signing.
+- Ship one application executable, ForensicPack.exe, with a native requireAdministrator manifest. Retain the accompanying portable runtime folder.
+- Verify the sole launcher and its privilege manifest at build time using hardened XML parsing. Smoke-test the administrator executable on an elevated CI runner; fail rather than silently bypass UAC or skip launch validation.
+- Explorer drag-and-drop is disabled in the elevated application. Browse and paste remain available.
 
 ## Unreleased — File-lock diagnostics
 

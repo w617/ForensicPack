@@ -38,7 +38,7 @@ class IntakeWindow(tk.Toplevel):
                               padding=16, anchor="center")
         self.drop.pack(fill="x")
         if parent._is_elevated:
-            self.drop.configure(text="Administrator mode: use Browse if Windows blocks Explorer drops")
+            self.drop.configure(text="Administrator mode: use Browse Files or Add Folder (Explorer drops unavailable)")
         elif not parent._has_tkdnd:
             self.drop.configure(text="Drag-and-drop unavailable — use Browse Files or Add Folder")
         else:
