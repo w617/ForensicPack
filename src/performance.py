@@ -33,11 +33,14 @@ class PerformanceControl:
         requested = 1 if mode == "Quiet" else baseline
         if mode == "Turbo":
             requested = max(baseline, min(ceiling, cpu))
-        return max(1, min(requested, max(1, count), cpu))
+        # Balanced preserves the engine's configured baseline (including I/O
+        # concurrency higher than the number of logical CPUs).
+        cap = max(baseline, cpu)
+        return max(1, min(requested, max(1, count), cap))
 
     def capacity(self, kind, baseline, count):
         ceiling = 4 if kind == "jobs" else 8
-        return max(1, min(max(baseline, ceiling), max(1, count), os.cpu_count() or 1))
+        return max(1, min(max(baseline, min(ceiling, os.cpu_count() or 1)), max(1, count)))
 
 
 def limited_results(items, work, limit, capacity):

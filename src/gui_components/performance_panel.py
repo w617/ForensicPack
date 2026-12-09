@@ -70,8 +70,9 @@ class PerformancePanel(ttk.Frame):
         if not self.active:
             return
         if self.keep_awake.get():
-            self.awake_applied = set_keep_awake(True)
-            self.log("[PERFORMANCE] System wake request " + ("enabled (display may sleep)." if self.awake_applied else "unavailable."))
+            if not self.awake_applied:
+                self.awake_applied = set_keep_awake(True)
+                self.log("[PERFORMANCE] System wake request " + ("enabled (display may sleep)." if self.awake_applied else "unavailable."))
         elif self.awake_applied:
             if set_keep_awake(False):
                 self.awake_applied = False

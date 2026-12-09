@@ -2348,6 +2348,10 @@ class ForensicPackApp(tk.Tk):
     def on_close(self):
         history = getattr(self, "_history_window", None)
         history_busy = history and history.winfo_exists() and history.worker and history.worker.is_alive()
+        intake = getattr(self, "_intake_window", None)
+        if intake and intake.winfo_exists() and intake.busy():
+            messagebox.showinfo("Session Running", "Cancel or finish the active Evidence Intake task before closing.")
+            return
         if (self._thread and self._thread.is_alive()) or history_busy:
             if not messagebox.askyesno("Exit", "Cancel active tasks and exit after cleanup?"):
                 return
