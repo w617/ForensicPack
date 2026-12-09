@@ -212,6 +212,7 @@ def _process_single_item(
     final_manifest_name = f"{item_path.name}.manifest.txt"
     temp_manifest = metadata_dir / f"tmp_{job_id}_{item_path.name}_manifest.txt"
     temp_archive = config.output_dir / f"{item_path.name}{archive_suffix(config.archive_fmt)}.partial"
+    owns_partial = False
     temp_verify_path = split_entry_path(temp_archive, config)
     final_verify_path = split_entry_path(expected_archive, config)
     item_audit_path = metadata_dir / f"{item_path.name}.audit.jsonl"
@@ -280,6 +281,12 @@ def _process_single_item(
 
         callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {result.phase_seconds['source_hash']:.1f}s", "#8b949e")
         phase_started = time.monotonic()
+        token.raise_if_requested(job_id)
+        # A retained partial from a previous attempt must not be overwritten
+        # or removed by this job. Exclusive destination access remains required.
+        if temp_archive.exists() or temp_archive.is_symlink() or any(temp_archive.parent.glob(temp_archive.name + ".*")):
+            raise ValueError(f"Existing partial archive retained for review: {temp_archive}")
+        owns_partial = True
         create_archive(
             job_id,
             item_path,
@@ -334,6 +341,7 @@ def _process_single_item(
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
         rename_matching_outputs(temp_archive, expected_archive)
+        owns_partial = False
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
         result.archive_path = str(final_verify_path)
@@ -470,7 +478,8 @@ def _process_single_item(
         return result
     except JobSkipped:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "skipped"
         result.verify = "SKIPPED"
         result.status = "skipped"
@@ -479,7 +488,8 @@ def _process_single_item(
         return result
     except JobCancelled:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "cancelled"
         result.verify = "CANCELLED"
         result.status = "cancelled"
@@ -488,7 +498,8 @@ def _process_single_item(
         return result
     except (OSError, RuntimeError, ValueError, EOFError) as exc:
         runtime.kill_process(job_id)
-        cleanup_partial_outputs(temp_archive)
+        if owns_partial:
+            cleanup_partial_outputs(temp_archive)
         terminal_state = "error"
         result.verify = "FAILED"
         result.status = "failed"
@@ -633,9 +644,21 @@ def run_session(
                     callbacks.item_status_cb(index, result.status)
                 token.clear_skip(index)
                 return index, result
-            with performance.job_slot() if performance else nullcontext():
-                result = _process_single_item(index, item, config, token, runtime, callbacks,
-                                              session_key, state_store)
+            try:
+                with performance.job_slot() if performance else nullcontext():
+                    result = _process_single_item(index, item, config, token, runtime, callbacks,
+                                                  session_key, state_store)
+            except (JobCancelled, JobSkipped) as exc:
+                # Early skip-existing verification can be cancelled before the
+                # job's normal audit/partial cleanup scope has been created.
+                result = _default_result(item, config)
+                result.start_time = result.end_time = _now_iso()
+                result.status = "cancelled" if isinstance(exc, JobCancelled) else "skipped"
+                result.verify = result.status.upper()
+                result.warnings.append("Operator interrupted early verification.")
+                if callbacks.item_status_cb:
+                    callbacks.item_status_cb(index, result.status)
+                token.clear_skip(index)
             return index, result
 
         capacity = performance.capacity("jobs", worker_count, len(pending)) if performance else worker_count

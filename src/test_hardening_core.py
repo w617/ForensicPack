@@ -103,3 +103,20 @@ def test_cancel_preserves_unrelated_partials(tmp_path, monkeypatch):
     assert [result.status for result in results] == ["cancelled"]
     assert unrelated.read_bytes() == b"do not remove"
     assert evidence.read_bytes() == b"evidence"
+
+
+def test_preexisting_job_partial_is_preserved(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    source = tmp_path / "source"
+    source.mkdir()
+    evidence = source / "sample.bin"
+    evidence.write_bytes(b"evidence")
+    output = tmp_path / "output"
+    output.mkdir()
+    partial = output / "sample.bin.zip.partial"
+    partial.write_bytes(b"previous partial")
+    result = engine.run_session(config_for(source, output), callbacks(), CancellationToken())[0]
+    assert result.status == "failed"
+    assert "Existing partial archive retained" in " ".join(result.warnings)
+    assert partial.read_bytes() == b"previous partial"
+    assert evidence.read_bytes() == b"evidence"

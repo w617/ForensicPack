@@ -168,6 +168,8 @@ def verify_archive_member_hashes(
     ) as temporary:
         extraction_root = Path(temporary)
         command = [executable, "x", str(archive_path.resolve()), f"-o{extraction_root}", "-y"]
+        if token.performance:
+            command.append(f"-mmt={token.performance.child_threads()}")
         if config.password:
             command.append(f"-p{config.password}")
         callbacks.emit_progress(ProgressEvent(job_id, "verify_extract", 0, 1, "Extracting archive for verification"))
