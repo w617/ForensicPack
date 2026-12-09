@@ -13,6 +13,12 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.3.4
+
+Open **Evidence Browser & Drag-Drop Queue** from Source & Destination. Select a visible drive or enter a folder/UNC share in the address bar. Double-click to navigate, Ctrl/Shift-select multiple items, and drag them into the queue. Drag one folder onto Destination to set the output path. Add selected, Add current folder, Set destination and normal Browse controls provide keyboard-accessible alternatives.
+
+The single administrator launcher is unchanged. Internal drag-and-drop uses Tk pointer events and does not bypass Windows cross-privilege restrictions. The browser lists only immediate entries, never moves or deletes evidence, and reports inaccessible paths or truncated listings. Network shares must be accessible to the elevated account; mapped drives may differ.
+
 ## Significant changes — v2.3.3
 
 ForensicPack 2.3.3 adds a searchable offline Help Center and contextual information buttons, preset previews, a multi-source evidence queue, read-only Windows file-lock inspection, journaled source retirement, and faster Smart ZIP compression.
@@ -57,13 +63,13 @@ member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Multi-source evidence queue
 
-Open Multi-Source Evidence Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
+Open Evidence Browser & Drag-Drop Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
 
 ## Windows launcher
 
 **ForensicPack.exe** is the sole application launcher and requests administrator privileges through normal Windows UAC. Extract the entire Windows ZIP package; its runtime files must remain alongside the executable.
 
-Ordinary Explorer drag-and-drop is disabled in administrator mode. Use Browse Files, Add Folder or paste paths instead. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
+Ordinary Explorer drag-and-drop is disabled in administrator mode. Use the integrated Evidence Browser's internal drag-and-drop, Browse Files or Add Folder instead. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
 
 ## Built-in help
 

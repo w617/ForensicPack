@@ -1,31 +1,31 @@
-# ForensicPack v2.3.3
+# ForensicPack v2.3.4
 
-A usability, evidence-retirement safety and Windows administration update.
+Integrated evidence browser and internal drag-and-drop for the single administrator Windows executable.
 
-## New features
+## What's new
 
-- **One Windows launcher:** ForensicPack.exe requests administrator privileges via native Windows UAC. The portable runtime folder remains required. The alternate standard executable is not shipped.
-- **Multi-source evidence queue:** browse for files and folders from different locations, reorder items, choose per-item archive presets, save/load queue definitions, review estimated size and storage capacity, and run sequential packaging. Queue mode requires SHA-256 member verification, strict scanning, source retention and a fresh archive destination. Saved queues contain source paths; they do not store passwords.
-- **Source retirement:** serialize cleanup, revalidate verified source content and archive identity, record per-file removal intents and outcomes in a separate journal, report partial removal accurately, and halt later retirement in the same session after a cleanup failure. Unexpected files are not recursively deleted.
-- **Source Recovery and Inspect File Lock:** review retirement records, exact failed paths and read-only permission hints; Windows Restart Manager reports available file-use information. No automatic process termination, ACL modification, foreign handle closure or deletion retries.
-- **Offline Help Center:** F1, contextual information buttons, hover/focus explanations and preset previews.
-- **Faster Smart ZIP:** store likely compressed files and use level-1 deflate for other files. Compression ratios may be lower; no workstation speedup is asserted.
-- **Reporting:** source-retirement status, counts, journal and failed path; storage saved percentage and archive creation share of job time; rough session ETA and finish date.
+- Open **Evidence Browser & Drag-Drop Queue** in Source & Destination. The integrated browser lists visible drives and immediate folder contents, including accessible UNC paths.
+- Ctrl/Shift-select multiple files or folders and drag them into the evidence queue. Drag one folder onto Destination to set the output location. Internal pointer events work within the elevated application without weakening Windows cross-privilege protections.
+- Navigate with the address bar, drive selector, Up, Refresh and double-click. Add selected, Add current folder, Set destination and normal Browse controls provide alternatives to dragging.
+- Directory listing runs off the GUI thread, is bounded to 5,000 entries, and reports inaccessible paths and truncated listings. Links and reparse points are not eligible for intake.
+- Removed dedicated filepath Paste buttons; normal entry-field clipboard shortcuts remain available.
+- Prevent opening the packaging queue in Verify or Dry Run mode.
+- Preserve v2.3.3 source-retirement journals, read-only lock diagnostics, Smart ZIP, contextual help, and single administrator launcher. Intake retains sources and requires strict scanning, SHA-256 member verification, overlap/collision checks and operator confirmation before processing.
 
-## Validation and limitations
+## Validation
 
-The functional commit passed Windows/Linux Python 3.10–3.13 regression jobs, CLI smoke tests, coverage, static security scan, dependency audit and Windows packaged executable build/administrator startup smoke test. The Windows build recorded 176 passed tests, 2 skipped and 7 expected failures. Advisory MyPy analysis still reported 14 errors and is not a clean type check. The release workflow performs a separate build.
+The functional PR passed Windows/Linux Python 3.10–3.13 regression jobs, coverage, CLI smoke tests, static security scan, dependency audit and packaged administrator executable startup. The Windows packaged build reported 186 passed, 2 skipped and 7 expected failures. The advisory MyPy analysis continues to report 14 errors; this is not a clean type check. The separate release workflow rebuilds the executable.
 
-Ordinary Explorer drag-and-drop is disabled in elevated mode; use Browse Files, Add Folder or path paste. Elevation does not bypass exclusive file-sharing locks, and Restart Manager may not identify every holder. Close the relevant application normally and recheck. Do not alter security settings or forcibly release evidence handles.
+Internal drag dispatch and read-only directory listing are covered by regression tests; actual mouse interaction in an elevated Windows desktop session remains to be validated. Ordinary Windows Explorer drag-and-drop into the elevated application remains disabled. Mapped drives may differ in administrator mode; enter an accessible UNC share directly if needed. No physical-media or long-duration lab performance claim is made.
 
-Source retirement is destructive and requires exclusive access to the source. Metadata checks cannot eliminate concurrent filesystem races. A retirement halt applies to the current session, not a persistent global hold. Read-only recovery is not automatic rollback. ForensicPack archives are not bit-for-bit disk images. Keep source deletion disabled until your lab validates the workflow on disposable test data. Physical-media, long-duration and real-world lock/recovery testing remain outstanding.
+Keep automatic source deletion disabled until local validation on disposable test evidence is complete. Exclusive source access is required for retirement; do not force-close handles or alter security settings.
 
-## Upgrade
+## Install / upgrade
 
-Extract the full Windows ZIP into a new directory and launch ForensicPack.exe. Preserve the accompanying runtime files, existing archives, evidence and application-data records. Confirm any UAC request through the normal Windows prompt. Verify the release ZIP against the supplied SHA-256 checksum.
+Extract the entire Windows ZIP into a new directory and launch **ForensicPack.exe**. Keep the accompanying runtime files together and preserve existing archives, original evidence and application-data records. Verify the ZIP against its SHA-256 checksum.
 
 ## Release assets
 
-- ForensicPack-v2.3.3-windows.zip
-- ForensicPack-v2.3.3-windows.zip.sha256
-- ForensicPack-v2.3.3-sbom.cdx.json
+- ForensicPack-v2.3.4-windows.zip
+- ForensicPack-v2.3.4-windows.zip.sha256
+- ForensicPack-v2.3.4-sbom.cdx.json
