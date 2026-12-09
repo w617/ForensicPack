@@ -316,6 +316,8 @@ class ForensicPackApp(tk.Tk):
                     return REFUSE_DROP
                 try:
                     values = tuple(self.tk.splitlist(event.data))
+                    if not values:
+                        return REFUSE_DROP
                     receiver(values)
                     return COPY
                 except (tk.TclError, ValueError):

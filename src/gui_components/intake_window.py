@@ -27,7 +27,7 @@ class IntakeWindow(tk.Toplevel):
         self.worker = None
         self.token = None
         self.phase = ""
-        self.destination = tk.StringVar(value=str(base.output_dir))
+        self.destination = tk.StringVar(value=parent._dst_var.get().strip())
         self.preset = tk.StringVar(value=PRESETS[0])
         self.status = tk.StringVar(value="Add files or folders. Sources will be retained.")
         self.buttons = []
@@ -222,11 +222,14 @@ class IntakeWindow(tk.Toplevel):
                         base, items, plan = data
                         self.sizes = plan["sizes"]
                         self.refresh()
-                        summary = f"{len(items)} items, {sum(self.sizes)/1048576:,.1f} MiB source.\nEstimated destination requirement: {plan['required']/1048576:,.1f} MiB.\nAvailable: {plan['free']/1048576:,.1f} MiB.\n"
+                        summary = f"Destination: {base.output_dir}\n{len(items)} items, {sum(self.sizes)/1048576:,.1f} MiB source.\nEstimated destination requirement: {plan['required']/1048576:,.1f} MiB.\nAvailable: {plan['free']/1048576:,.1f} MiB.\n"
                         summary += "\n".join(f"{item.path.name}: {cfg.archive_fmt}, {cfg.compress_level_label}" for item, cfg in zip(plan["items"][:15], plan["configs"][:15]))
                         if len(items) > 15:
                             summary += "\nAdditional items: see queue."
                         summary += "\n\nOne job at a time. SHA-256 member checks required. Source deletion, skip-existing and resume disabled. Start?"
+                        if self.token.state_for(0):
+                            self.status.set("Review cancelled.")
+                            continue
                         if messagebox.askokcancel("Review intake", summary, parent=self):
                             self.launch("run", lambda token: run_queue(items, base, token, lambda *msg: self.messages.put(msg)))
                     else:

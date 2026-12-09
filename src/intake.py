@@ -69,6 +69,8 @@ def item_config(base, item):
                    "split_size_str", "embed_manifest_in_archive", "hash_threads"}
         overrides = {key: value for key, value in preset.items() if key in allowed}
     cfg = replace(base, **overrides)
+    if cfg.password and cfg.archive_fmt != "7z":
+        raise ValueError(f"Password protection is not available for the selected preset: {item.path.name}. Clear the password or choose 7z.")
     cfg = replace(cfg, source_dir=item.path.parent, selected_item_names=[item.path.name],
                   hash_algorithms=list(cfg.hash_algorithms), delete_source=False, skip_existing=False,
                   resume_enabled=False, dry_run=False, fail_on_collision=True, threads=1,

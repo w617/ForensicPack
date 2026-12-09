@@ -45,3 +45,17 @@ def test_queue_roundtrip_and_package(tmp_path, monkeypatch):
     assert sorted(p.name for p in dest.iterdir()) == ["first.txt.zip", "second.txt.zip"]
     with pytest.raises(ValueError, match="Existing archive"):
         prepare_queue(items, base)
+
+
+def test_queue_does_not_silently_disable_encryption(tmp_path):
+    from intake import item_config
+
+    source = tmp_path / "source"
+    source.mkdir()
+    evidence = source / "file"
+    evidence.write_bytes(b"data")
+    output = tmp_path / "output"
+    output.mkdir()
+    base = config_for(source, output, password="test")
+    with pytest.raises(ValueError, match="Password protection"):
+        item_config(base, IntakeItem(evidence, "Smart Evidence ZIP"))
