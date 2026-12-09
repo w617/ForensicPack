@@ -1,22 +1,24 @@
 # Changelog
 
-## Unreleased — Multi-source evidence intake
+## 2.3.3 — 09-Dec-2026
+
+### Multi-source evidence intake
 
 - Dedicated multi-location queue with native TkDnD file/folder drops when running from non-elevated source, browse controls, duplicate/overlap checks, per-item archive presets, reordering, saved queue files and background size/preflight checks.
 - Sequential explicit-item packaging using the existing engine with strict scan and SHA-256 verification, source retention, no overwrite/resume and private per-item reports plus aggregate queue report. Windows package bundles TkDnD runtime.
 
-## Unreleased — Native Windows administrator launcher
+### Native Windows administrator launcher
 
 - Ship one application executable, ForensicPack.exe, with a native requireAdministrator manifest. Retain the accompanying portable runtime folder.
 - Verify the sole launcher and its privilege manifest at build time using hardened XML parsing. Smoke-test the administrator executable on an elevated CI runner; fail rather than silently bypass UAC or skip launch validation.
 - Explorer drag-and-drop is disabled in the elevated application. Browse and paste remain available.
 
-## Unreleased — File-lock diagnostics
+### File-lock diagnostics
 
 - Read-only Windows Restart Manager process inspection in Job History and Source Recovery. No forced handle closing, process termination or permission changes.
 - Show elevation status and block relaunch while packaging is active.
 
-## Unreleased — Source retirement and lab performance safety
+### Source retirement and lab performance safety
 
 - Serialize destructive source cleanup, record exact per-file removal intents/outcomes in an independent durable journal, and halt further retirement after a failure while packaging continues. Delete only inventoried regular files; remove directories only when empty. Preserve unexpected entries, links, recorded alternate streams and multiple hard links. Exclusive source access remains required.
 - Distinguish partial removal from retained-source warnings; record failed path, counts, error and journal in job history and reports. Read-only Source Recovery in Job History; no automatic deletion retry or ACL changes.
@@ -24,7 +26,7 @@
 - Smart ZIP uses fast deflate level 1 for other files; trade-off is potentially larger archives. Report storage savings and archive creation share of runtime.
 - Label item-count session ETA as rough, suppress early or failed-job-biased estimates, and show finish date for multi-day jobs.
 
-## Unreleased — Contextual help
+### Contextual help
 
 - Centralized offline help topics, hover/focus tooltips and keyboard-accessible information buttons.
 - Searchable Help Center accessible from the title bar or F1, with selected preset/format/compression descriptions.
