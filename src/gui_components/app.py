@@ -86,6 +86,8 @@ class ForensicPackApp(tk.Tk):
         self._last_issue_lines: list[str] = []
         self._completion_win: tk.Toplevel | None = None
         self._path_recent_menus: dict[str, tuple[tk.Menubutton, tk.Menu, tk.StringVar]] = {}
+        from windows_locks import is_elevated
+        self._is_elevated = is_elevated()
         self._has_tkdnd = self._init_optional_tkdnd()
         self._apply_window_icon()
         self._build_ui()
@@ -1855,6 +1857,12 @@ class ForensicPackApp(tk.Tk):
             return False
 
     def _prompt_uac_relaunch(self, detail: str) -> None:
+        if self._is_elevated:
+            messagebox.showwarning("Permission Denied", detail + "\n\nAlready elevated. Check Job History > Inspect File Lock.")
+            return
+        if self._thread is not None and self._thread.is_alive():
+            messagebox.showwarning("Permission Denied", detail + "\n\nFinish or cancel this session before relaunching.")
+            return
         if not sys.platform.startswith("win"):
             messagebox.showerror("Permission Error", detail)
             return
@@ -1870,13 +1878,12 @@ class ForensicPackApp(tk.Tk):
             self.after(150, self.destroy)
 
     def _manual_uac_relaunch(self) -> None:
+        if self._is_elevated:
+            messagebox.showinfo("Administrator", "ForensicPack is already running elevated.")
+            return
         if self._thread is not None and self._thread.is_alive():
-            proceed = messagebox.askyesno(
-                "Session Running",
-                "A session is currently running. Relaunching as Administrator will close this window.\n\nContinue?",
-            )
-            if not proceed:
-                return
+            messagebox.showwarning("Session Running", "Finish or cancel the current session before relaunching.")
+            return
         if self._relaunch_as_admin():
             self._status_var.set("Relaunching as Administrator ...")
             self.after(150, self.destroy)

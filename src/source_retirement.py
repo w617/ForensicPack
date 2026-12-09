@@ -182,4 +182,6 @@ def recovery_details(row):
     result["source_diagnostic"] = permission_diagnostic(result["source"])
     if result.get("failed_path"):
         result["failure_diagnostic"] = permission_diagnostic(result["failed_path"])
+        from windows_locks import inspect_file_locks
+        result["file_lock_diagnostic"] = inspect_file_locks(result["failed_path"])
     return result

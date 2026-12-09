@@ -91,6 +91,14 @@ class HistoryWindow(tk.Toplevel):
             info = ttk.Button(tools, text="ⓘ", width=3, command=lambda topic=label: open_help(self, topic))
             info.pack(side="left", padx=(0, 8))
             attach_tooltip(info, label)
+        lock_row = ttk.Frame(self, padding=(10, 2))
+        lock_row.pack(fill="x")
+        lock_button = ttk.Button(lock_row, text="Inspect File Lock", command=self.inspect_lock)
+        lock_button.pack(side="left")
+        self.buttons.append(lock_button)
+        lock_help = ttk.Button(lock_row, text="ⓘ", width=3, command=lambda: open_help(self, "File Locks"))
+        lock_help.pack(side="left", padx=6)
+        attach_tooltip(lock_help, "File Locks")
         self.cancel_button = ttk.Button(actions, text="Cancel Task", command=self.cancel, state="disabled")
         self.cancel_button.pack(side="right")
         footer = ttk.Frame(self, padding=10)
@@ -167,6 +175,13 @@ class HistoryWindow(tk.Toplevel):
             open_file(path)
         except Exception as exc:
             messagebox.showerror("Open Report", str(exc), parent=self)
+
+    def inspect_lock(self):
+        from windows_locks import inspect_file_locks
+
+        path = filedialog.askopenfilename(parent=self, title="Choose the file that cannot be released")
+        if path:
+            self.start_task("Inspecting file locks (read-only)…", lambda _token: inspect_file_locks(path))
 
     def source_recovery(self):
         from source_retirement import recovery_details

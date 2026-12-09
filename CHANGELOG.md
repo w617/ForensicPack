@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — File-lock diagnostics
+
+- Read-only Windows Restart Manager process inspection in Job History and Source Recovery. No forced handle closing, process termination or permission changes.
+- Show elevation status and block relaunch while packaging is active.
+
 ## Unreleased — Source retirement and lab performance safety
 
 - Serialize destructive source cleanup, record exact per-file removal intents/outcomes in an independent durable journal, and halt further retirement after a failure while packaging continues. Delete only inventoried regular files; remove directories only when empty. Preserve unexpected entries, links, recorded alternate streams and multiple hard links. Exclusive source access remains required.

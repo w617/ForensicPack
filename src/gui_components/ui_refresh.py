@@ -223,6 +223,8 @@ def apply_ui_refresh(app_class) -> None:
         tk.Button(title_frame, text="Help (F1)", command=self._open_help,
                   bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2",
                   padx=10).pack(side="right", padx=(0, 8), pady=10)
+        tk.Label(title_frame, text="Administrator" if self._is_elevated else "Standard mode",
+                 bg=theme.BG2, fg=theme.ACCENT, font=("Segoe UI", 9, "bold")).pack(side="right", padx=8)
         tk.Label(
             title_frame,
             text="Evidence Packaging & Verification",
