@@ -597,6 +597,9 @@ def run_session(
 
     callbacks.log_cb(f"\n{'=' * 60}", "#58a6ff")
     callbacks.log_cb(f"  {APP_NAME} v{APP_VERSION} - Session started", "#f0f6fc")
+    performance = token.performance
+    if performance is not None:
+        callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; initial job limit {performance.limit('jobs', worker_count, len(pending))}. Live adjustments do not alter archive settings.", "#bc8cff")
     callbacks.log_cb(f"  Parallel Threads: {worker_count} ({config.thread_strategy})", "#bc8cff")
     if config.thread_strategy == "auto":
         callbacks.log_cb("  Auto concurrency: conservative volume-based limit; physical disk sharing may differ.", "#8b949e")
@@ -607,26 +610,26 @@ def run_session(
     completed = len(results)
     callbacks.progress_overall_cb(completed / len(items))
     try:
-        with ThreadPoolExecutor(max_workers=max(1, worker_count)) as executor:
-            future_map = {
-                executor.submit(
-                    _process_single_item,
-                    index,
-                    item,
-                    config,
-                    token,
-                    runtime,
-                    callbacks,
-                    session_key,
-                    state_store,
-                ): index
-                for index, item in pending
-            }
-            for future in as_completed(future_map):
-                index = future_map[future]
-                results[index] = future.result()
-                completed += 1
-                callbacks.progress_overall_cb(completed / len(items))
+        from performance import limited_results
+
+        def run_pending(entry):
+            index, item = entry
+            result = _process_single_item(index, item, config, token, runtime, callbacks,
+                                          session_key, state_store)
+            return index, result
+
+        capacity = performance.capacity("jobs", worker_count, len(pending)) if performance else worker_count
+
+        def current_limit():
+            # Drain cancellation quickly without starting extra archive work.
+            if token.state_for(-1) == "cancel":
+                return capacity
+            return performance.limit("jobs", worker_count, len(pending)) if performance else worker_count
+
+        for index, result in limited_results(pending, run_pending, current_limit, capacity):
+            results[index] = result
+            completed += 1
+            callbacks.progress_overall_cb(completed / len(items))
 
         ordered = [results[index] for index in sorted(results)]
         paths = report_paths(config.output_dir)

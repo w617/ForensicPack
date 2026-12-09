@@ -148,11 +148,17 @@ def pre_hash_files(
         hashes = hash_file(record.path, algorithms, job_id=job_id, token=token, progress_cb=_progress)
         return record.path, hashes
 
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
-        futures = {executor.submit(_hash_one, record): record for record in inventory}
-        for future in as_completed(futures):
-            path, hashes = future.result()
-            results[path] = hashes
+    from performance import limited_results
+
+    performance = token.performance
+    capacity = performance.capacity("hashes", worker_count, len(inventory)) if performance else worker_count
+
+    def current_limit():
+        token.raise_if_requested(job_id)
+        return performance.limit("hashes", worker_count, len(inventory)) if performance else worker_count
+
+    for path, hashes in limited_results(inventory, _hash_one, current_limit, capacity):
+        results[path] = hashes
 
     return results
 
