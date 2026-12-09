@@ -63,7 +63,7 @@ member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Multi-source evidence queue
 
-Open Multi-Source Evidence Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
+Open Evidence Browser & Drag-Drop Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
 
 ## Windows launcher
 

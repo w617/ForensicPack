@@ -92,7 +92,11 @@ class EvidenceBrowser(ttk.Frame):
         if not self.enabled or self.pending:
             return
         self.cancel_drag()
-        path = Path(raw).expanduser()
+        try:
+            path = Path(raw.strip()).expanduser()
+        except (RuntimeError, ValueError) as exc:
+            self.status.set(str(exc))
+            return
         self.pending = True
         self.update_controls()
         self.status.set(f"Listing {path} …")
@@ -181,6 +185,8 @@ class EvidenceBrowser(ttk.Frame):
         self.tree.focus(iid)
         self.tree.focus_set()
         self.drag = (event.x_root, event.y_root, tuple(self.selected_paths()), False)
+        # Tk's implicit button grab delivers motion/release to this tree even
+        # when the pointer is over the sibling queue or destination widgets.
         return "break"
 
     def motion(self, event):
@@ -199,6 +205,10 @@ class EvidenceBrowser(ttk.Frame):
             return
         _, _, paths, active = self.drag
         target = self.target(event) if active else None
+        if not active:
+            iid = self.tree.identify_row(event.y)
+            if iid in self.rows:
+                self.tree.selection_set(iid)
         self.cancel_drag()
         if self.enabled and not self.pending and not self.intake.busy():
             if target == "queue":
