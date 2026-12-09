@@ -13,7 +13,7 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
-## Unreleased — integrated evidence browser
+## Significant changes — v2.3.4
 
 Open **Evidence Browser & Drag-Drop Queue** from Source & Destination. Select a visible drive or enter a folder/UNC share in the address bar. Double-click to navigate, Ctrl/Shift-select multiple items, and drag them into the queue. Drag one folder onto Destination to set the output path. Add selected, Add current folder, Set destination and normal Browse controls provide keyboard-accessible alternatives.
 

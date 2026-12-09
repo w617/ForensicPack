@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Integrated evidence browser
+## 2.3.4 — 09-Dec-2026 — Integrated evidence browser
 
 - Single administrator executable retained; built-in read-only file browser supports internal multi-item drag-and-drop into the evidence queue and single-folder drop onto Destination.
 - List visible drives, navigate accessible absolute folder or UNC paths, and show bounded immediate directory listings off the Tk thread. No automatic processing, file movement, deletion or security bypass.
