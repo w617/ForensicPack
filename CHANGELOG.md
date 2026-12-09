@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Multi-source evidence intake
+
+- Dedicated multi-location queue with native TkDnD file/folder drops in standard mode, browse fallback, destination drops, duplicate/overlap checks, per-item archive presets, reordering, saved queue files and background size/preflight checks.
+- Sequential explicit-item packaging using the existing engine with strict scan and SHA-256 verification, source retention, no overwrite/resume and private per-item reports plus aggregate queue report. Windows package bundles TkDnD runtime.
+
 ## Unreleased — Native Windows launch modes
 
 - Native requireAdministrator manifest on the primary executable; optional asInvoker standard launcher in the same portable folder.

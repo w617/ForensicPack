@@ -97,9 +97,10 @@ class ForensicPackApp(tk.Tk):
 
     def _init_optional_tkdnd(self) -> bool:
         try:
-            self.tk.call("package", "require", "tkdnd")
+            from tkinterdnd2 import TkinterDnD
+            TkinterDnD.require(self)
             return True
-        except tk.TclError:
+        except (ImportError, RuntimeError, tk.TclError, AttributeError):
             return False
 
     def _apply_style(self):
@@ -303,24 +304,46 @@ class ForensicPackApp(tk.Tk):
         self._refresh_recent_path_menu(role)
         return btn
 
-    def _register_drop_target(self, widget, setter) -> None:
-        if not self._has_tkdnd:
+    def _register_file_drop(self, widget, receiver) -> None:
+        if not self._has_tkdnd or self._is_elevated:
             return
         try:
-            self.tk.call("tkdnd::drop_target", "register", widget, "DND_Files")
+            from tkinterdnd2 import DND_FILES, COPY, REFUSE_DROP
+            widget.drop_target_register(DND_FILES)
 
-            def _on_drop(event):
+            def receive(event):
+                if self._thread is not None and self._thread.is_alive():
+                    return REFUSE_DROP
                 try:
-                    values = self.tk.splitlist(event.data)
-                except tk.TclError:
-                    values = [event.data]
-                if values:
-                    setter(str(values[0]).strip("{}"))
-                return "break"
+                    values = tuple(self.tk.splitlist(event.data))
+                    receiver(values)
+                    return COPY
+                except (tk.TclError, ValueError):
+                    return REFUSE_DROP
 
-            widget.bind("<<Drop>>", _on_drop)
-        except Exception:
+            widget.dnd_bind("<<Drop>>", receive)
+        except (tk.TclError, AttributeError, ImportError):
             pass
+
+    def _register_drop_target(self, widget, setter) -> None:
+        self._register_file_drop(widget, lambda values: setter(str(values[0])) if len(values) == 1 else None)
+
+    def _open_intake(self):
+        from gui_components.intake_window import IntakeWindow
+
+        if self._thread is not None and self._thread.is_alive():
+            messagebox.showwarning("Session Running", "Finish the active session first.")
+            return
+        window = getattr(self, "_intake_window", None)
+        if window is not None and window.winfo_exists():
+            window.lift()
+            return
+        history = getattr(self, "_history_window", None)
+        if history and history.winfo_exists() and history.worker and history.worker.is_alive():
+            messagebox.showwarning("Task Running", "Finish the active Job History task first.")
+            return
+        metadata = {key: var.get() for key, var in self._meta_vars.items()} if self._use_metadata_var.get() else None
+        self._intake_window = IntakeWindow(self, self._build_config(self._selected_hash_algorithms(), metadata, None))
 
     def _browse_state_db_btn(self, parent):
         def _pick():
@@ -501,6 +524,13 @@ class ForensicPackApp(tk.Tk):
         )
         reset_settings_btn.pack(side="left", padx=(8, 0))
         self._register_mutable(reset_settings_btn)
+        intake_row = tk.Frame(inner, bg=theme.BG2)
+        intake_row.pack(fill="x", pady=(6, 0))
+        intake_btn = tk.Button(intake_row, text="Multi-Source Evidence Queue", command=self._open_intake,
+                               bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2", padx=10)
+        intake_btn.pack(side="left")
+        self._register_mutable(intake_btn)
+        self._help_btn(intake_row, "Evidence Intake")
         self._selected_items_var = tk.StringVar()
         self._update_selected_items_label()
         tk.Label(inner, textvariable=self._selected_items_var, fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))

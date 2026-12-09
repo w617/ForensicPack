@@ -2,6 +2,7 @@
 from gui_state import GUI_PRESETS, apply_gui_preset
 
 TOPICS = {
+    "Evidence Intake": ("Workflow", "Add files or folders from multiple locations, drop paths in standard mode, reorder, select per-item presets, and save/load a queue. Review source sizes and destination capacity before running. The queue uses sequential, strict, SHA-256-verified packaging and retains originals. Existing archive names and overlapping inputs are rejected. Saved queues contain sensitive source paths, not passwords. Use Browse in elevated mode."),
     "Source Folder": ("Workflow", "Select the folder containing evidence items. Each selected direct child becomes a separate package. In Verify mode choose an archive or folder of archives. Use stable sources and avoid writing to original evidence media."),
     "Output Folder": ("Workflow", "Choose the archive destination (or report destination in Verify mode). Deliverable folders remain archive-only for packaging. Reports, manifests, checksum records and history are retained in private application data. Ensure sufficient free space."),
     "Mode": ("Workflow", "Pack creates archives and compares their contents against inventoried source files. Verify tests existing archive structure and selected archive hashes; it does not establish correspondence with original evidence. Use Job History > Reverify for retained-manifest member comparisons."),
