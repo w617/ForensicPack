@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_all
 datas = [('assets', 'assets'), ('release_version.txt', '.')]
 binaries = []
 hiddenimports = []
-for package in ('reportlab', 'cryptography', 'tkinterdnd2'):
+for package in ('reportlab', 'cryptography', 'tkinterdnd2', 'psutil'):
     d, b, h = collect_all(package)
     datas += d
     binaries += b

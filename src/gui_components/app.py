@@ -2321,9 +2321,7 @@ class ForensicPackApp(tk.Tk):
             self._token.request_cancel()
         self._cancel_btn.config(state="disabled")
         self._disable_all_skip_buttons()
-        removed = self._cleanup_temp_outputs()
-        if removed:
-            self._ui_queue.put(("log", (f"[{self._time()}] [CANCEL] Removed {removed} temporary file(s).", theme.YELLOW)))
+        self._ui_queue.put(("log", (f"[{self._time()}] [CANCEL] Waiting for active workers to release their own temporary outputs.", theme.YELLOW)))
         self._status_var.set("Cancelling")
 
     def _cleanup_temp_outputs(self) -> int:

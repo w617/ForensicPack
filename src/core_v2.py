@@ -537,11 +537,8 @@ def run_session(
     config.output_dir.mkdir(parents=True, exist_ok=True)
     metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
 
-    def force_cleanup() -> None:
-        runtime.kill_all()
-        cleanup_cancel_artifacts(config.output_dir)
-
-    token.on_cancel(force_cleanup)
+    # Workers own their partial outputs. Cancellation is cooperative and child
+    # runners kill/reap their own processes before job-scoped cleanup.
     items, excluded = classify_source_items(config.source_dir, config)
     config.excluded_generated_items = [path.name for path in excluded]
     if config.selected_item_names is not None:
@@ -599,7 +596,17 @@ def run_session(
     callbacks.log_cb(f"  {APP_NAME} v{APP_VERSION} - Session started", "#f0f6fc")
     performance = token.performance
     if performance is not None:
-        callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; initial job limit {performance.limit('jobs', worker_count, len(pending))}. Live adjustments do not alter archive settings.", "#bc8cff")
+        from dataclasses import replace
+        from verification_space import scratch_root
+
+        # Treat both configured workers and conservative volume detection as
+        # ceilings. 7z sessions that need extraction scratch run one at a time.
+        storage_cap = select_worker_count(replace(config, thread_strategy="auto"),
+                                          [item for _, item in pending])
+        scratch = scratch_root(config) if config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run else None
+        worker_count = min(worker_count, storage_cap, 1 if scratch is not None else worker_count)
+        performance.configure_session(worker_count, config.hash_threads, config.output_dir, scratch)
+        callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; hard job cap {worker_count}; global hash budget; storage-aware live limits.", "#bc8cff")
     callbacks.log_cb(f"  Parallel Threads: {worker_count} ({config.thread_strategy})", "#bc8cff")
     if config.thread_strategy == "auto":
         callbacks.log_cb("  Auto concurrency: conservative volume-based limit; physical disk sharing may differ.", "#8b949e")
@@ -613,9 +620,23 @@ def run_session(
         from performance import limited_results
 
         def run_pending(entry):
+            from contextlib import nullcontext
+
             index, item = entry
-            result = _process_single_item(index, item, config, token, runtime, callbacks,
-                                          session_key, state_store)
+            state = token.state_for(index)
+            if state in {"cancel", "skip"}:
+                result = _default_result(item, config)
+                result.start_time = result.end_time = _now_iso()
+                result.status = "cancelled" if state == "cancel" else "skipped"
+                result.verify = result.status.upper()
+                result.warnings.append("Not started: operator " + state + " request.")
+                if callbacks.item_status_cb:
+                    callbacks.item_status_cb(index, result.status)
+                token.clear_skip(index)
+                return index, result
+            with performance.job_slot() if performance else nullcontext():
+                result = _process_single_item(index, item, config, token, runtime, callbacks,
+                                              session_key, state_store)
             return index, result
 
         capacity = performance.capacity("jobs", worker_count, len(pending)) if performance else worker_count
@@ -648,7 +669,8 @@ def run_session(
         )
         return ordered
     finally:
-        cleanup_cancel_artifacts(config.output_dir)
+        # Executor context has joined running jobs. Do not glob-delete partials
+        # belonging to previous runs, other sessions or unrelated user files.
         state_store.close()
 
 
