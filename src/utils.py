@@ -10,7 +10,7 @@ from typing import Callable
 from models import JobConfig
 
 HASH_NAMES = ["MD5", "SHA1", "SHA256", "SHA512"]
-ARCHIVE_FORMATS = ["7z", "ZIP", "TAR.GZ", "TAR.BZ2"]
+ARCHIVE_FORMATS = ["7z", "ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST"]
 SMART_ZIP_LABEL = "Smart ZIP (mixed)"
 COMPRESSION_LEVELS = {
     "Store (0)": "0",
@@ -31,7 +31,7 @@ METADATA_DIR_NAME = "_ForensicPack_Metadata"  # Legacy destination-folder name; 
 
 def normalize_hash_name(value: str) -> str:
     cleaned = "".join(ch for ch in value.upper() if ch.isalnum())
-    mapping = {"MD5": "MD5", "SHA1": "SHA1", "SHA256": "SHA256", "SHA512": "SHA512"}
+    mapping = {"MD5": "MD5", "SHA1": "SHA1", "SHA256": "SHA256", "SHA512": "SHA512", "BLAKE3": "BLAKE3"}
     if cleaned not in mapping:
         supported = ", ".join(HASH_NAMES)
         raise ValueError(f"Unsupported hash algorithm: {value}. Supported values: {supported}")
@@ -101,6 +101,8 @@ def archive_suffix(fmt: str) -> str:
         return ".zip"
     if fmt == "TAR.GZ":
         return ".tar.gz"
+    if fmt == "TAR.ZST":
+        return ".tar.zst"
     return ".tar.bz2"
 
 
