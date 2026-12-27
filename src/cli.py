@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("gui", help="Launch the GUI")
 
     pack = sub.add_parser("pack", help="Run a headless evidence packaging session")
+    pack.add_argument("--stream-7z", action="store_true", help="Hash 7z members without disk extraction (single volume)")
     pack.add_argument("--strict-result", action="store_true", help="Require verified member hashes and no warnings")
     pack.add_argument("--source", required=True, type=Path)
     pack.add_argument("--output", required=True, type=Path)
@@ -120,9 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
     close.add_argument("--case-id", required=True)
     close.add_argument("--destination", type=Path, action="append", default=[])
     close.add_argument("--signing-key", type=Path)
-    delivery = sub.add_parser("verify-delivery", help="Verify ZIP/TAR against an independently trusted manifest digest")
+    delivery = sub.add_parser("verify-delivery", help="Verify ZIP/TAR/7z against an independently trusted manifest digest")
     delivery.add_argument("--manifest", type=Path, required=True)
     delivery.add_argument("--archive-dir", type=Path, required=True)
+    delivery.add_argument("--ask-password", action="store_true")
     delivery.add_argument("--manifest-sha256", required=True)
     return parser
 
@@ -141,7 +143,9 @@ def run_cli(argv: list[str] | None = None) -> int:
             if args.command == "complete-case":
                 result = complete_case(args.source, args.output, args.case_id, args.destination, args.signing_key)
             else:
-                result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256)
+                import getpass
+                password = getpass.getpass("Archive password: ") if args.ask_password else None
+                result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password)
             print(json.dumps(result, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
@@ -245,7 +249,7 @@ def run_cli(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    if args.strict_result:
+    if args.strict_result or args.stream_7z:
         if args.no_member_hash_verify or args.archive_hash_mode == "skip" or args.delete_source:
             parser.error("Strict results require hashes, verification and source retention")
         args.scan_errors = "strict"
@@ -253,6 +257,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             hashes.append("SHA256")
     config = JobConfig(
         source_dir=args.source,
+        stream_7z=args.stream_7z,
         output_dir=args.output,
         archive_fmt=normalize_format(args.format),
         compress_level_label=args.compression,
@@ -302,7 +307,7 @@ def run_cli(argv: list[str] | None = None) -> int:
         return 1
     finally:
         signal.signal(signal.SIGINT, previous_handler)
-    if args.strict_result and (not results or any(
+    if (args.strict_result or args.stream_7z) and (not results or any(
         r.status != "success" or r.content_verify != "PASS" or r.warnings or r.scan_issues for r in results
     )):
         return 2
