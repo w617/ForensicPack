@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("gui", help="Launch the GUI")
 
     pack = sub.add_parser("pack", help="Run a headless evidence packaging session")
+    pack.add_argument("--strict-result", action="store_true", help="Require verified member hashes and no warnings")
     pack.add_argument("--source", required=True, type=Path)
     pack.add_argument("--output", required=True, type=Path)
     pack.add_argument(
@@ -171,6 +172,10 @@ def run_cli(argv: list[str] | None = None) -> int:
 
     if args.command == "transfer-verify":
         try:
+            if args.report:
+                report = args.report.resolve()
+                if report.exists() or report == args.source.resolve() or args.source.resolve() in report.parents:
+                    raise ValueError("Select a new report path outside source evidence")
             algorithms = normalize_hash_algorithms(args.hashes)
             records = copy_with_verification(args.source, args.destination, algorithms)
         except (OSError, RuntimeError, ValueError) as exc:
@@ -179,7 +184,12 @@ def run_cli(argv: list[str] | None = None) -> int:
         payload = [record.__dict__ for record in records]
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            try:
+                with args.report.open("x", encoding="utf-8") as stream:
+                    json.dump(payload, stream, indent=2)
+            except OSError as exc:
+                print(f"Transfer completed but report failed: {exc}")
+                return 1
         print(f"Verified {len(records)} transferred file(s).")
         return 0
 
@@ -263,4 +273,8 @@ def run_cli(argv: list[str] | None = None) -> int:
         return 1
     finally:
         signal.signal(signal.SIGINT, previous_handler)
+    if args.strict_result and (not results or any(
+        r.status != "success" or r.content_verify != "PASS" or r.warnings or r.scan_issues for r in results
+    )):
+        return 2
     return 1 if any(result.causes_nonzero_exit for result in results) else 0
