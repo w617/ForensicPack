@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument(
         "--format",
         required=True,
-        choices=["7z", "ZIP", "TAR.GZ", "TAR.BZ2", "zip", "tar.gz", "tar.bz2"],
+        choices=["7z", "ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST", "zip", "tar.gz", "tar.bz2", "tar.zst"],
     )
     pack.add_argument("--compression", default="Normal (5)", choices=list(COMPRESSION_LEVELS))
     pack.add_argument("--hash", dest="hashes", action="append", default=[])
@@ -114,16 +114,39 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("verify-records", help="Verify record bundle hashes and optional relocated archive hashes")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--archive-dir", type=Path)
+    close = sub.add_parser("complete-case", help="Package one stable case for examiner review")
+    close.add_argument("--source", type=Path, required=True)
+    close.add_argument("--output", type=Path, required=True)
+    close.add_argument("--case-id", required=True)
+    close.add_argument("--destination", type=Path, action="append", default=[])
+    close.add_argument("--signing-key", type=Path)
+    delivery = sub.add_parser("verify-delivery", help="Verify ZIP/TAR against an independently trusted manifest digest")
+    delivery.add_argument("--manifest", type=Path, required=True)
+    delivery.add_argument("--archive-dir", type=Path, required=True)
+    delivery.add_argument("--manifest-sha256", required=True)
     return parser
 
 
 def normalize_format(value: str) -> str:
-    return {"zip": "ZIP", "tar.gz": "TAR.GZ", "tar.bz2": "TAR.BZ2"}.get(value, value)
+    return {"zip": "ZIP", "tar.gz": "TAR.GZ", "tar.bz2": "TAR.BZ2", "tar.zst": "TAR.ZST"}.get(value, value)
 
 
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command in {"complete-case", "verify-delivery"}:
+        from case_workflow import complete_case, verify_delivery
+        try:
+            if args.command == "complete-case":
+                result = complete_case(args.source, args.output, args.case_id, args.destination, args.signing_key)
+            else:
+                result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256)
+            print(json.dumps(result, indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command in {None, "gui"}:
         from gui import launch_gui
@@ -222,6 +245,12 @@ def run_cli(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
+    if args.strict_result:
+        if args.no_member_hash_verify or args.archive_hash_mode == "skip" or args.delete_source:
+            parser.error("Strict results require hashes, verification and source retention")
+        args.scan_errors = "strict"
+        if "SHA256" not in hashes:
+            hashes.append("SHA256")
     config = JobConfig(
         source_dir=args.source,
         output_dir=args.output,
