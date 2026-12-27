@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Callable
 
 from models import CancellationToken, JobCallbacks, JobConfig, ProgressEvent, RuntimeState
-from utils import COMPRESSION_LEVELS, SMART_ZIP_LABEL, split_size_arg
+from adaptive_zip import sample
+from utils import ADAPTIVE_ZIP_LABEL, COMPRESSION_LEVELS, SMART_ZIP_LABEL, split_size_arg
 
 # Extension-based heuristic: these formats often already contain compressed data.
 # This is a performance hint, not identification or evidence classification.
@@ -144,7 +145,8 @@ def create_archive(
             compress_level = max(1, min(9, int(level))) if level != "0" else 0
             compression = zipfile.ZIP_STORED if level == "0" else zipfile.ZIP_DEFLATED
             bytes_done = 0
-            smart = config.compress_level_label == SMART_ZIP_LABEL
+            adaptive = config.compress_level_label == ADAPTIVE_ZIP_LABEL
+            smart = adaptive or config.compress_level_label == SMART_ZIP_LABEL
             stored_count = compressed_count = stored_bytes = compressed_bytes = 0
             with zipfile.ZipFile(
                 temp_archive,
@@ -161,7 +163,7 @@ def create_archive(
                         member = zipfile.ZipInfo.from_file(
                             record.path, arcname=record.archive_rel, strict_timestamps=False
                         )
-                        member.compress_type = smart_zip_method(record.path)
+                        member.compress_type = sample(record.path, record.size)[0] if adaptive else smart_zip_method(record.path)
                         # Explicit fast deflate for mixed evidence. ZipInfo's default
                         # otherwise uses zlib's normal compression level.
                         if member.compress_type == zipfile.ZIP_DEFLATED:
@@ -199,9 +201,9 @@ def create_archive(
                     archive.write(manifest_path, manifest_path.name)
             if smart:
                 callbacks.log_cb(
-                    f"  [SMART ZIP] {item_path.name}: stored {stored_count:,} file(s) "
+                    f"  [{config.compress_level_label}] {item_path.name}: stored {stored_count:,} file(s) "
                     f"({stored_bytes:,} bytes); deflated {compressed_count:,} file(s) "
-                    f"({compressed_bytes:,} bytes). Extension-based selection; deflate level 1.",
+                    f"({compressed_bytes:,} bytes). {'Sample-based' if adaptive else 'Extension-based'} selection; deflate level 1.",
                     "#8b949e",
                 )
             return temp_archive
