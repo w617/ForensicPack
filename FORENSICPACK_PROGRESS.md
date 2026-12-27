@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Status:** Documentation-only architecture and source review. No application changes authorized in this phase.  
+**Status:** Development in progress on dev/forensicpack-integrity. See the implementation log below. The original audit describes v2.3.5.  
 **Owner:** ForensicPack maintainers  
 **Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
 
@@ -216,3 +216,38 @@ For every future change: create branch from reviewed head; record baseline SHA; 
 | Date | Change | Verification | Next |
 |---|---|---|---|
 | 2026-12-27 | Documentation-only baseline architecture/feature audit, static findings F01–F12, milestones M0–M8 | GitHub pinned source and historical successful CI/smoke/release workflows; no local tests due unavailable clone/pytest/7z; no application code edited | Reproduce M0 on complete checkout, then implement M1 only after authorization |
+
+## 10. Implementation log — development branch
+
+The user authorized implementation following the original audit. Changes through [50d6900](https://github.com/w617/ForensicPack/commit/50d690065f7c5c73f4e4468c070fd22bbd94b6e3) are experimental. The version label stays at the baseline until release validation. No release or merge has occurred.
+
+### Available for synthetic lab tests
+
+- M1 partial. New single archives use private staging and exclusive publication. Generic transfers now reject overlap, existing targets, special files, links and changed inventories. They stage a full tree, verify destination SHA-256 and publish without replacement on supported platforms. Legacy split publication and recognized rebuilds still require transactional recovery. A published archive alone does not prove durable record completion.
+- ZIP and compressed TAR member checks now reject aliases, duplicate names, invalid paths and special entries. New manifests identify and hash the exact embedded manifest when enabled. Legacy reverify supports a narrow generated-name fallback. Inventory reports xattr names and ADS coverage separately. Native ADS capture remains pending. Keep source retirement disabled.
+- The pack command accepts --strict-result. It requires source retention, strict scan and hashes. Nonzero covers absent results, warnings, skips and incomplete verification. Existing default exit semantics remain.
+- M2 partial. More Actions includes Complete Case and Verify Delivery. Both run off the Tk thread. The current modal case operation must finish before the user exits. Recipient verification needs the ForensicPack source/runtime and a separately trusted manifest SHA-256. No sender database is needed. New single-volume ZIP, TAR.GZ, TAR.BZ2 and optional TAR.ZST manifests are supported. No certificate trust validation or standalone signed verifier yet.
+- M3 partial. Optional dependencies are pinned in src/requirements-codecs.txt. Use a vetted local wheelhouse and install with python -m pip install --no-index --find-links WHEELHOUSE -r requirements-codecs.txt from src. TAR.ZST uses single-frame checksummed compression and requires complete decoding. BLAKE3 is available by CLI as a supplemental digest. Keep SHA-256. Legacy formats work without these optional packages. Dependency review, GUI capability filtering and packaged codec validation remain open.
+- M6/M7 prototypes. Complete Case creates one unencrypted Smart ZIP for a stable folder, retains source, checks the source again, verifies member and archive hashes, optionally replicates to separate folders, counts duplicate logical bytes within that case and writes case-review.json in the private run directory. Duplicates are retained. The receipt is unsigned. An optional CLI signing key signs only the package manifest. The operation embeds case metadata. Use approved storage and review disclosure before distribution. The existing engine requires output outside the source parent. No automatic lock resolution, vendor extraction completeness claim, legal hold service or deletion.
+
+### Reproduction from src
+
+Use synthetic data, an existing empty output directory and an optional separate existing destination. Keep application data and signing material outside the case and output directories.
+
+~~~text
+python forensicpack.py complete-case --source D:/Intake/Lab01 --case-id LAB01 --output E:/Fresh --destination F:/Backup
+python forensicpack.py verify-delivery --manifest E:/Records/Lab01.manifest.json --archive-dir E:/Fresh --manifest-sha256 TRUSTED_DIGEST
+python forensicpack.py pack --source D:/Intake --output E:/New --format tar.zst --hash BLAKE3 --strict-result
+python -m pytest -q
+python -m ruff check .
+~~~
+
+For recipient verification, copy the JSON manifest identified in the receipt and obtain its digest through a separate trusted channel. The example paths are placeholders. Check the review receipt before marking a case complete. If replication or review fails, retain all outputs for inspection and retry into a fresh folder.
+
+### Validation and next actions
+
+- GitHub file retrieval at the audited commit plus the roadmap branch supplied the local test tree. The Git mirror required credentials. Full tracked-tree and distribution inventory remains pending. No production evidence used.
+- Linux Python 3.12 baseline after restoring the original root conftest and icons yielded 167 passed, 31 skipped, 6 expected failures. Final run with pytest 9.0.3, zstandard 0.25.0 and blake3 1.0.12 yielded **192 passed, 31 skipped, 6 expected failures**. All 25 new cases passed. Ruff 0.14.10, compileall and diff whitespace checks passed. The original expected-failure markers were retained without modification. No Windows executable was built. No native Windows, macOS, 7-Zip, graphical display, physical-media fault or NAS validation was performed.
+- A synthetic one-byte Zstandard truncation initially passed structural verification. The new reader checks decoder EOF and trailing data. Corrupt checksum, trailing bytes and truncation now have regression coverage.
+- Next prioritize F01 split/rebuild rollback and durable multi-file commit, F03 safe native 7z listing and isolation before extraction, F05 Windows streams and reparse testing, F08 hold-aware retirement and F10 credential handling. Exercise the dialogs in Windows, verify all release dependencies, confirm independent codec interoperability and benchmark before claiming performance gains. Do not mark M1 complete or publish this branch yet.
+- Remaining features include physical topology, adaptive profiling and pause, signed receipt verification, remote resumable copies, recovery parity, storage catalog and dedup backend, retention policy, scheduling, tape, cross-platform distribution, integration with the other forensic tools and centralized administration. See M0–M8 above.
