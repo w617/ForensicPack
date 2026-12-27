@@ -129,6 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--manifest-sha256", required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
+    profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
+    profile.add_argument("--source", type=Path, required=True)
     return parser
 
 
@@ -139,6 +141,15 @@ def normalize_format(value: str) -> str:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "profile-zip":
+        from adaptive_zip import profile
+        try:
+            print(json.dumps(profile(args.source), indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"[ERROR] {exc}")
+            return 1
 
     if args.command == "inspect-publications":
         from publication import inspect_publications
