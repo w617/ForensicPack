@@ -104,7 +104,7 @@ def reverify_run(run_id: str, *, archive_dir: Path | None = None, verify_temp_di
                         compress_level_label="Normal (5)", split_enabled=first.name.endswith(".001"),
                         split_size_str="", hash_algorithms=["SHA256"], password=password,
                         delete_source=False, skip_existing=False, verify_temp_dir=verify_temp_dir)
-        ok, message, count = verify_archive_member_hashes(first, records, hashes, cfg, token, callbacks, 0)
+        ok, message, count = verify_archive_member_hashes(first, records, hashes, cfg, token, callbacks, 0, embedded=payload.get("embedded_manifest", "legacy"))
         if not ok or count != len(records) or not records:
             raise ValueError(message)
         details.update(message=message, member_count=count, archive_parts=list(parts))
