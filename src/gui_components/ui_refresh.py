@@ -163,6 +163,10 @@ def apply_ui_refresh(app_class) -> None:
             pady=8,
         )
         more_menu = tk.Menu(more_btn, tearoff=False)
+        from gui_components.case_actions import case_action
+        more_menu.add_command(label="Complete Case…", command=lambda: case_action(self))
+        more_menu.add_command(label="Verify Delivery…", command=lambda: case_action(self, verify=True))
+        more_menu.add_separator()
         more_menu.add_command(label="Copy Last Report Path", command=self._copy_last_report_path)
         more_menu.add_command(label="Show Last Summary", command=self._show_last_completion_summary)
         more_menu.add_separator()
