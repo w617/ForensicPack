@@ -102,6 +102,12 @@ def _result_from_resume_row(row: sqlite3.Row, config: JobConfig) -> JobResult:
 def validate_config(config: JobConfig) -> None:
     if not config.source_dir.is_dir():
         raise ValueError(f"Source directory not found: {config.source_dir}")
+    if config.stream_7z:
+        if config.archive_fmt != "7z" or config.split_enabled or not config.verify_member_hashes or config.delete_source:
+            raise ValueError("Streaming requires single-volume 7z, member verification and source retention")
+        from importlib.util import find_spec
+        if find_spec("py7zr") is None:
+            raise ValueError("Streaming requires the optional requirements-7z.txt packages")
     if config.archive_fmt not in ARCHIVE_FORMATS:
         raise ValueError(f"Unsupported archive format: {config.archive_fmt}")
     if config.compress_level_label == SMART_ZIP_LABEL and config.archive_fmt != "ZIP":
@@ -643,7 +649,7 @@ def run_session(
         # ceilings. 7z sessions that need extraction scratch run one at a time.
         storage_cap = select_worker_count(replace(config, thread_strategy="auto"),
                                           [item for _, item in pending])
-        scratch = scratch_root(config) if config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run else None
+        scratch = scratch_root(config) if config.archive_fmt == "7z" and config.verify_member_hashes and not config.stream_7z and not config.dry_run else None
         worker_count = min(worker_count, storage_cap, 1 if scratch is not None else worker_count)
         performance.configure_session(worker_count, config.hash_threads, config.output_dir, scratch)
         callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; hard job cap {worker_count}; global hash budget; storage-aware live limits.", "#bc8cff")
