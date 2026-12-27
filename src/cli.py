@@ -126,6 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--archive-dir", type=Path, required=True)
     delivery.add_argument("--ask-password", action="store_true")
     delivery.add_argument("--manifest-sha256", required=True)
+    recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
+    recovery.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -136,6 +138,16 @@ def normalize_format(value: str) -> str:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "inspect-publications":
+        from publication import inspect_publications
+        try:
+            report = inspect_publications(args.output)
+            print(json.dumps(report, indent=2))
+            return 2 if report["entries"] else 0
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] {exc}")
+            return 1
 
     if args.command in {"complete-case", "verify-delivery"}:
         from case_workflow import complete_case, verify_delivery
