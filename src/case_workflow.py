@@ -16,7 +16,7 @@ from utils import application_data_dir
 from verification_center import _part_name, quiet_callbacks, load_record_manifest, validate_record_metadata
 
 
-def verify_delivery(manifest, archive_dir, trusted_sha256):
+def verify_delivery(manifest, archive_dir, trusted_sha256, password=None):
     """Require a separately communicated digest. No history database needed."""
     raw = Path(manifest).read_bytes()
     if hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
@@ -27,8 +27,8 @@ def verify_delivery(manifest, archive_dir, trusted_sha256):
             or "embedded_manifest" not in data):
         raise ValueError("Requires a complete verified package with explicit embedded manifest information")
     fmt = data["archive_format"]
-    if fmt not in ("ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST") or len(data["archive_parts"]) != 1:
-        raise ValueError("Recipient checks support single ZIP or compressed TAR packages")
+    if fmt not in ("ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST", "7z") or len(data["archive_parts"]) != 1:
+        raise ValueError("Recipient checks support single ZIP, compressed TAR or 7z packages")
     name, digest = next(iter(data["archive_parts"].items()))
     archive = Path(archive_dir) / _part_name(name)
     if archive.is_symlink() or not archive.is_file() or hash_file(archive, ["SHA256"])["SHA256"] != digest.upper():
@@ -38,7 +38,7 @@ def verify_delivery(manifest, archive_dir, trusted_sha256):
         key = Path(entry["archive_path"])
         records.append(FileRecord(key, entry["relative_path"], entry["archive_path"], entry["size"], "", ""))
         hashes[key] = entry["hashes"]
-    cfg = JobConfig(Path("."), archive.parent, fmt, "Normal (5)", False, "", ["SHA256"], None, False, False)
+    cfg = JobConfig(Path("."), archive.parent, fmt, "Normal (5)", False, "", ["SHA256"], password, False, False, stream_7z=fmt == "7z")
     ok, detail, count = verify_archive_member_hashes(
         archive, records, hashes, cfg, CancellationToken(), quiet_callbacks(), 0, embedded=data["embedded_manifest"])
     if not ok or count != len(records) or not records:
