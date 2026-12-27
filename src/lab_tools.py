@@ -67,7 +67,7 @@ def benchmark_storage(folder: Path, mib: int = 64, *, token=None):
     return result
 
 
-def replicate_run(run_id: str, destinations: list[Path], *, archive_dir=None, token=None, store=None):
+def replicate_run(run_id: str, destinations: list[Path], *, archive_dir=None, token=None, store=None, resume=False):
     """Copy exact manifest volumes into new per-attempt folders, never replace existing files."""
     store = store or HistoryStore()
     token = token or CancellationToken()
@@ -80,9 +80,12 @@ def replicate_run(run_id: str, destinations: list[Path], *, archive_dir=None, to
     if not parts or not destinations:
         raise ValueError("Archive volumes and at least one destination are required.")
     root = Path(archive_dir or Path(row["archive_path"]).parent).resolve(strict=True)
+    if any(p.name.startswith((".fp-transfer-", ".fp-publish-", ".fp-stage-")) and p.name.endswith(".partial")
+           for p in (root, *root.parents)):
+        raise ValueError("A staging folder cannot be used as a delivery source")
     names = [_part_name(name) for name in sorted(parts)]
     if names[0].endswith(".001"):
-        actual = {p.name for p in root.glob(names[0][:-3] + "*") if p.is_file()}
+        actual = {p.name for p in root.iterdir() if p.name.startswith(names[0][:-3]) and p.is_file()}
         if actual != set(names):
             raise ValueError("Missing or unexpected archive volumes.")
     sources = {name: root / name for name in names}
@@ -111,6 +114,10 @@ def replicate_run(run_id: str, destinations: list[Path], *, archive_dir=None, to
         report["destinations"].append(entry)
         stage = None
         try:
+            if resume:
+                from resumable import resume_delivery
+                resume_delivery(target, sources, parts, row, token, entry)
+                continue
             if shutil.disk_usage(target).free < total:
                 raise ValueError("Insufficient free space.")
             stage = Path(tempfile.mkdtemp(prefix=f"ForensicPack_{attempt}_partial_", dir=target))
