@@ -1,5 +1,7 @@
 import hashlib
-import shutil
+import re
+import stat
+import unicodedata
 import subprocess
 import tarfile
 import tempfile
@@ -49,8 +51,14 @@ def _expected_hashes(
     return expected
 
 
-def _is_embedded_manifest(name: str) -> bool:
-    return name.lower().endswith("manifest.txt")
+def _member_key(name):
+    parts = name.split("/")
+    if any(part in ("", ".", "..") or part.endswith((" ", ".")) or ":" in part
+           or any(ord(c) < 32 for c in part)
+           or re.fullmatch(r"(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])", part.split(".")[0])
+           for part in parts):
+        raise ValueError(f"Unsafe member name: {name!r}")
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def _has_7z_signature(path: Path) -> bool:
@@ -66,7 +74,7 @@ def _compare(
 ) -> tuple[bool, str]:
     missing = sorted(set(expected) - set(actual))
     mismatched = sorted(name for name in expected.keys() & actual.keys() if expected[name] != actual[name])
-    unexpected = sorted(name for name in all_member_names - set(expected) if not _is_embedded_manifest(name))
+    unexpected = sorted(name for name in all_member_names - set(expected))
     if missing or mismatched or unexpected:
         details: list[str] = []
         if missing:
@@ -88,6 +96,7 @@ def verify_archive_member_hashes(
     callbacks: JobCallbacks,
     job_id: int,
     algorithm: str = "SHA256",
+    embedded=None,
 ) -> tuple[bool, str, int]:
     expected = _expected_hashes(records, file_hashes, algorithm)
     if len(expected) != len(records):
@@ -98,59 +107,79 @@ def verify_archive_member_hashes(
     callbacks.log_cb(f"  Comparing archived member {algorithm} values with the source manifest ...", "#8b949e")
     actual: dict[str, str] = {}
 
-    if config.archive_fmt == "ZIP":
+    extras = set()
+    if embedded and embedded != "legacy":
+        name, digest = embedded
+        if name in expected:
+            return False, "Embedded manifest collides with evidence", 0
+        expected[name] = digest.upper()
+        extras.add(name)
+    seen = set()
+    sizes = {record.archive_rel.replace(chr(92), "/"): record.size for record in records}
+
+    def check_name(name, size):
+        key = _member_key(name)
+        if key in seen:
+            raise ValueError(f"Duplicate {config.archive_fmt} member: {name}")
+        seen.add(key)
+        if name not in expected:
+            if embedded == "legacy" and not extras and re.fullmatch(
+                r"tmp_[0-9]+_" + re.escape(config.source_dir.name) + r"_manifest[.]txt", name
+            ):
+                extras.add(name)
+                return False
+            raise ValueError(f"Unexpected member: {name}")
+        if name in sizes and sizes[name] != size:
+            raise ValueError(f"Member size mismatch: {name}")
+        return True
+
+    def finish(names):
+        ok, detail = _compare(actual, expected, names - (extras - set(expected)))
+        return ok, detail, len(set(actual) - extras)
+
+    if config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2"}:
+        names = set()
         try:
-            with zipfile.ZipFile(archive_path, "r") as archive:
-                member_names: set[str] = set()
-                seen: set[str] = set()
-                total = max(1, sum(member.file_size for member in archive.infolist()))
-                done = 0
+            if config.archive_fmt == "ZIP":
+                with zipfile.ZipFile(archive_path) as archive:
+                    total = max(1, sum(m.file_size for m in archive.infolist()))
+                    done = 0
 
-                def on_bytes(count: int) -> None:
-                    nonlocal done
-                    done += count
-                    callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", done, total, f"Verifying ZIP CRC and {algorithm}"))
+                    def progress(n):
+                        nonlocal done
+                        done += n
+                        callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", done, total, "Checking ZIP members"))
 
-                callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", 0, total, "Verifying ZIP"))
-                for member in archive.infolist():
-                    token.raise_if_requested(job_id)
-                    name = member.filename.replace("\\", "/")
-                    if name in seen:
-                        return False, f"Duplicate ZIP member: {name}", len(actual)
-                    seen.add(name)
-                    if not member.is_dir():
-                        member_names.add(name)
-                    # Reading to EOF checks ZIP CRC, including embedded metadata.
-                    with archive.open(member, "r") as handle:
-                        digest = _hash_stream(handle, algorithm, token, job_id, progress=on_bytes)
-                    if name in expected and not member.is_dir():
-                        actual[name] = digest
-                callbacks.emit_progress(ProgressEvent(job_id, "verify_zip", total, total, "ZIP readback complete"))
-            ok, detail = _compare(actual, expected, member_names)
-            return ok, detail, len(actual)
-        except (zipfile.BadZipFile, EOFError, OSError) as exc:
-            return False, f"ZIP integrity check failed: {exc}", len(actual)
-
-    if config.archive_fmt in {"TAR.GZ", "TAR.BZ2"}:
-        mode = "r:gz" if config.archive_fmt == "TAR.GZ" else "r:bz2"
-        with tarfile.open(archive_path, mode) as archive:
-            members = {
-                member.name.replace("\\", "/"): member
-                for member in archive.getmembers()
-                if member.isfile()
-            }
-            for name in expected:
-                token.raise_if_requested(job_id)
-                member = members.get(name)
-                if member is None:
-                    continue
-                handle = archive.extractfile(member)
-                if handle is None:
-                    continue
-                with handle:
-                    actual[name] = _hash_stream(handle, algorithm, token, job_id)
-        ok, detail = _compare(actual, expected, set(members))
-        return ok, detail, len(actual)
+                    for member in archive.infolist():
+                        token.raise_if_requested(job_id)
+                        name = member.filename
+                        if member.is_dir() or member.orig_filename != name or chr(92) in name or stat.S_IFMT(
+                            member.external_attr >> 16
+                        ) not in (0, stat.S_IFREG):
+                            raise ValueError(f"Unsupported ZIP entry: {name}")
+                        include = check_name(name, member.file_size)
+                        names.add(name)
+                        with archive.open(member) as handle:
+                            digest = _hash_stream(handle, algorithm, token, job_id, progress)
+                        if include:
+                            actual[name] = digest
+            else:
+                mode = "r|gz" if config.archive_fmt == "TAR.GZ" else "r|bz2"
+                with tarfile.open(archive_path, mode) as tar:
+                    for entry in tar:
+                        token.raise_if_requested(job_id)
+                        name = entry.name
+                        if not entry.isfile() or chr(92) in name:
+                            raise ValueError(f"Unsupported TAR entry: {name}")
+                        include = check_name(name, entry.size)
+                        names.add(name)
+                        with tar.extractfile(entry) as handle:
+                            digest = _hash_stream(handle, algorithm, token, job_id)
+                        if include:
+                            actual[name] = digest
+            return finish(names)
+        except (ValueError, tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as exc:
+            return False, str(exc), 0
 
     if not _has_7z_signature(archive_path):
         return False, "Invalid or unsupported 7-Zip signature; member verification was not performed.", 0
@@ -160,6 +189,9 @@ def verify_archive_member_hashes(
     if not executable:
         return False, "7-Zip was not found for archive member extraction verification.", 0
 
+    # Validate the retained inventory before invoking an external extractor.
+    for name in expected:
+        _member_key(name)
     scratch = scratch_root(config)
     total_bytes = sum(record.size for record in records)
     callbacks.log_cb(f"  Verification temporary folder: {scratch} ({total_bytes:,} source bytes)", "#8b949e")
@@ -180,7 +212,9 @@ def verify_archive_member_hashes(
         all_members: set[str] = set()
         for extracted in extraction_root.rglob("*"):
             if extracted.is_file():
-                all_members.add(extracted.relative_to(extraction_root).as_posix())
+                relative = extracted.relative_to(extraction_root).as_posix()
+                check_name(relative, extracted.stat().st_size)
+                all_members.add(relative)
         for name in expected:
             token.raise_if_requested(job_id)
             callbacks.emit_progress(ProgressEvent(job_id, "verify_members", len(actual), len(expected), "Comparing member hashes"))
@@ -193,5 +227,4 @@ def verify_archive_member_hashes(
                 continue
             with candidate.open("rb") as handle:
                 actual[name] = _hash_stream(handle, algorithm, token, job_id)
-    ok, detail = _compare(actual, expected, all_members)
-    return ok, detail, len(actual)
+    return finish(all_members)
