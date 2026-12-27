@@ -800,7 +800,7 @@ def run_verify_session(
             callbacks.item_status_cb(index, "running")
         base = path.with_suffix("") if path.name.lower().endswith(".7z.001") else path
         pending = lease_for(base).exists() or any(
-            p.name.startswith(".fp-publish-") and p.name.endswith(".partial") for p in path.parents)
+            p.name.startswith((".fp-publish-", ".fp-transfer-", ".fp-stage-")) and p.name.endswith(".partial") for p in path.parents)
         passed = not pending and verify_archive(path, fmt, callbacks, job_id=index, token=token)
         result = JobResult(
             case_name=path.name,
