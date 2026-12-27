@@ -1,5 +1,7 @@
 import datetime as dt
 import shutil
+import tempfile
+from transfer import publish_new
 import sqlite3
 import threading
 import time
@@ -107,7 +109,7 @@ def validate_config(config: JobConfig) -> None:
     config.hash_algorithms = normalize_hash_algorithms(config.hash_algorithms)
     if config.verify_member_hashes and "SHA256" not in config.hash_algorithms:
         config.hash_algorithms.append("SHA256")
-    if config.password and config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2"}:
+    if config.password and config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST"}:
         raise ValueError(f"Password protection is only supported for 7z archives, not {config.archive_fmt}.")
     if config.scan_mode not in SCAN_MODES:
         raise ValueError(f"Unsupported scan mode: {config.scan_mode}")
@@ -214,6 +216,8 @@ def _process_single_item(
     temp_manifest = metadata_dir / f"tmp_{job_id}_{item_path.name}_manifest.txt"
     temp_archive = config.output_dir / f"{item_path.name}{archive_suffix(config.archive_fmt)}.partial"
     owns_partial = False
+    staging = None
+    fresh_single = not config.split_enabled and not expected_archive.exists()
     temp_verify_path = split_entry_path(temp_archive, config)
     final_verify_path = split_entry_path(expected_archive, config)
     item_audit_path = metadata_dir / f"{item_path.name}.audit.jsonl"
@@ -287,6 +291,10 @@ def _process_single_item(
         # or removed by this job. Exclusive destination access remains required.
         if temp_archive.exists() or temp_archive.is_symlink() or any(temp_archive.parent.glob(temp_archive.name + ".*")):
             raise ValueError(f"Existing partial archive retained for review: {temp_archive}")
+        if fresh_single:
+            staging = tempfile.TemporaryDirectory(dir=config.output_dir, prefix=".fp-stage-", suffix=".partial")
+            temp_archive = Path(staging.name) / temp_archive.name
+            temp_verify_path = temp_archive
         owns_partial = True
         create_archive(
             job_id,
@@ -343,7 +351,13 @@ def _process_single_item(
 
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
-        rename_matching_outputs(temp_archive, expected_archive)
+        if fresh_single:
+            token.raise_if_requested(job_id)
+            publish_new(temp_archive, expected_archive)
+            if temp_archive.exists():
+                temp_archive.unlink()
+        else:
+            rename_matching_outputs(temp_archive, expected_archive)
         owns_partial = False
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
@@ -522,6 +536,15 @@ def _process_single_item(
             )
         return result
     finally:
+        if staging is not None:
+            try:
+                staging.cleanup()
+            except OSError as exc:
+                result.warnings.append(f"Staging cleanup failed: {exc}")
+                if result.status == "success":
+                    result.status = "warning"
+                    result.verify = "PASS WITH WARNINGS"
+                    terminal_state = "warning"
         if temp_manifest.exists():
             try:
                 temp_manifest.unlink()
@@ -709,6 +732,8 @@ def _archive_format_for_path(path: Path) -> str | None:
         return "ZIP"
     if name.endswith(".tar.gz"):
         return "TAR.GZ"
+    if name.endswith(".tar.zst"):
+        return "TAR.ZST"
     if name.endswith(".tar.bz2"):
         return "TAR.BZ2"
     if name.endswith(".7z") or name.endswith(".7z.001"):
@@ -772,7 +797,7 @@ def run_verify_session(
         if passed:
             result.hashes = hash_file(path, algorithms, job_id=index, token=token)
             source_name = path.name
-            for suffix in (".7z.001", ".tar.bz2", ".tar.gz", ".zip", ".7z"):
+            for suffix in (".7z.001", ".tar.zst", ".tar.bz2", ".tar.gz", ".zip", ".7z"):
                 if source_name.lower().endswith(suffix):
                     source_name = source_name[: -len(suffix)]
                     break
