@@ -195,6 +195,7 @@ def _process_single_item(
             result.source_size = "Skipped"
             result.archive_path = str(existing_verify_path)
             result.archive_size = output_size_bytes(expected_archive, config)
+            result.content_verify = "NOT CHECKED (STRUCTURE ONLY)"
             result.verify = "SKIPPED (Verified Existing)"
             result.status = "skipped"
             if callbacks.item_status_cb:
@@ -321,6 +322,8 @@ def _process_single_item(
                 callbacks,
                 job_id,
                 algorithm="SHA256",
+                embedded=(temp_manifest.name, hash_file(temp_manifest, ["SHA256"])["SHA256"])
+                if config.embed_manifest_in_archive else None,
             )
             # A true return with no actual member checks must never become PASS.
             if member_ok and (not records or member_count != len(records)):
@@ -529,6 +532,10 @@ def _process_single_item(
         try:
             history.finish(result)
         except (OSError, sqlite3.Error) as exc:
+            if result.status == "success":
+                result.status = "warning"
+                result.verify = "PASS WITH WARNINGS (HISTORY INCOMPLETE)"
+                terminal_state = "warning"
             result.warnings.append(f"Could not update job history: {exc}")
             callbacks.log_cb(f"  [WARN] Could not update job history: {exc}", "#d29922")
         token.clear_skip(job_id)
