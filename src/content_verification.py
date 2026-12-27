@@ -184,6 +184,15 @@ def verify_archive_member_hashes(
     if not _has_7z_signature(archive_path):
         return False, "Invalid or unsupported 7-Zip signature; member verification was not performed.", 0
 
+    if config.stream_7z:
+        if config.split_enabled or algorithm != "SHA256" or embedded == "legacy":
+            return False, "Streaming requires one volume and explicit SHA256 metadata.", 0
+        from stream_7z import verify_stream
+        try:
+            return verify_stream(archive_path, expected, sizes, check_name, config.password, token, job_id)
+        except ValueError as exc:
+            return False, str(exc), 0
+
     from archivers import find_7zip
     executable = find_7zip(config.seven_zip_path)
     if not executable:
