@@ -137,7 +137,7 @@ def verify_archive_member_hashes(
         ok, detail = _compare(actual, expected, names - (extras - set(expected)))
         return ok, detail, len(set(actual) - extras)
 
-    if config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2"}:
+    if config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST"}:
         names = set()
         try:
             if config.archive_fmt == "ZIP":
@@ -164,8 +164,8 @@ def verify_archive_member_hashes(
                         if include:
                             actual[name] = digest
             else:
-                mode = "r|gz" if config.archive_fmt == "TAR.GZ" else "r|bz2"
-                with tarfile.open(archive_path, mode) as tar:
+                from archive_streams import tar_stream
+                with tar_stream(archive_path, config.archive_fmt) as tar:
                     for entry in tar:
                         token.raise_if_requested(job_id)
                         name = entry.name
