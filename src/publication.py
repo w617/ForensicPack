@@ -147,7 +147,7 @@ def inspect_publications(directory):
         raise ValueError("Choose an existing output directory")
     entries = []
     for path in sorted(directory.iterdir()):
-        if not path.name.startswith((".fp-publish-", ".fp-stage-")) or not path.name.endswith(".partial"):
+        if not path.name.startswith((".fp-publish-", ".fp-stage-", ".fp-transfer-")) or not path.name.endswith(".partial"):
             continue
         entry = {"path": str(path), "files": [], "scope": "Possible active or interrupted operation"}
         info = path.lstat()
