@@ -1,6 +1,35 @@
 """Sequential compressed TAR adapter. Zstandard remains optional."""
 from contextlib import contextmanager
 import tarfile
+import io
+
+
+class _FrameReader(io.RawIOBase):
+    """Require a full single frame, including its checksum if present."""
+
+    def __init__(self, raw, codec):
+        self.raw = raw
+        self.decoder = codec.decompressobj()
+        self.pending = memoryview(b"")
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        while not self.pending:
+            if self.decoder.eof:
+                if self.decoder.unused_data or self.raw.read(1):
+                    raise ValueError("Unexpected data after Zstandard frame")
+                return 0
+            block = self.raw.read(512)
+            if not block:
+                raise ValueError("Truncated Zstandard frame")
+            self.pending = memoryview(self.decoder.decompress(block))
+        size = min(len(buffer), len(self.pending))
+        buffer[:size] = self.pending[:size]
+        self.pending = self.pending[size:]
+        return size
+
 
 
 @contextmanager
@@ -25,7 +54,7 @@ def tar_stream(path, fmt, level=None):
                         yield archive
             else:
                 codec = zstd.ZstdDecompressor(max_window_size=128 * 1024 * 1024)
-                with codec.stream_reader(raw, closefd=False, read_across_frames=True) as stream:
+                with io.BufferedReader(_FrameReader(raw, codec), buffer_size=131072) as stream:
                     with tarfile.open(fileobj=stream, mode="r|") as archive:
                         yield archive
                     while stream.read(1 << 20):
