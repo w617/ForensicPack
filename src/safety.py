@@ -36,7 +36,7 @@ _GENERATED_PATTERNS = (
     "*.pem",
 )
 
-_ARCHIVE_SUFFIXES = (".tar.bz2", ".tar.gz", ".7z", ".zip")
+_ARCHIVE_SUFFIXES = (".tar.zst", ".tar.bz2", ".tar.gz", ".7z", ".zip")
 
 
 def _matches_generated_pattern(name: str) -> bool:
@@ -248,7 +248,7 @@ def preflight_session(items: list[Path], config: JobConfig, log_cb=None) -> list
         if len(str(safe_resolve(item))) >= threshold:
             warnings.append(f"Long source path may exceed application or filesystem limits: {item}")
 
-    if config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2"}:
+    if config.archive_fmt in {"ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST"}:
         warnings.append(
             f"{config.archive_fmt} does not preserve all Windows/NTFS metadata such as ACLs, "
             "alternate data streams, and every file attribute. The external manifest records "
