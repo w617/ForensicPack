@@ -37,7 +37,7 @@ from utils import (
     ARCHIVE_FORMATS,
     ARCHIVE_HASH_MODES,
     SCAN_MODES,
-    SMART_ZIP_LABEL,
+    SMART_ZIP_LABEL, ADAPTIVE_ZIP_LABEL,
     THREAD_STRATEGIES,
     archive_suffix,
     cleanup_partial_outputs,
@@ -110,8 +110,8 @@ def validate_config(config: JobConfig) -> None:
             raise ValueError("Streaming requires the optional requirements-7z.txt packages")
     if config.archive_fmt not in ARCHIVE_FORMATS:
         raise ValueError(f"Unsupported archive format: {config.archive_fmt}")
-    if config.compress_level_label == SMART_ZIP_LABEL and config.archive_fmt != "ZIP":
-        raise ValueError("Smart ZIP compression is only supported for ZIP archives.")
+    if config.compress_level_label in (SMART_ZIP_LABEL, ADAPTIVE_ZIP_LABEL) and config.archive_fmt != "ZIP":
+        raise ValueError("Smart or Adaptive ZIP compression is only supported for ZIP archives.")
     config.hash_algorithms = normalize_hash_algorithms(config.hash_algorithms)
     if config.verify_member_hashes and "SHA256" not in config.hash_algorithms:
         config.hash_algorithms.append("SHA256")
