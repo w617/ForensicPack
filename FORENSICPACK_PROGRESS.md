@@ -1,0 +1,218 @@
+# ForensicPack — audit and implementation progress
+
+**Audit date:** 2026-12-27  
+**Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
+**Status:** Documentation-only architecture and source review. No application changes authorized in this phase.  
+**Owner:** ForensicPack maintainers  
+**Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
+
+## 1. Audit scope and confidence
+
+Read the pinned GitHub source via the connector: 76 accessible files in the first source/document/test batch, plus version modules, CI and code-signing guidance. Reviewed discovered first-party Python engine, archive, inventory, verification, retirement, transfer, GUI, persistence, reporting, performance and CLI modules; test definitions and release notes. Source references below are paths and baseline line ranges, not claims about future versions. Code-search discovery is not equivalent to a complete Git tree enumeration; bundled binaries, generated runtime assets, unindexed files and dependency implementations were not exhaustively audited. Direct clone was blocked by the environment's TLS/network configuration; local pytest and 7-Zip were unavailable. No certificate verification bypass, test installation, source execution or production evidence use was attempted. This is a static review and roadmap, not a penetration test or forensic tool-validation certificate. Findings marked confirmed refer to inspected code behavior; exploitability and platform-specific behavior require the specified tests.
+
+GitHub reported successful push workflows at the pinned commit:
+- [CI #94](https://github.com/w617/ForensicPack/actions/runs/48384533031)
+- [Smoke CLI #91](https://github.com/w617/ForensicPack/actions/runs/48384532826)
+- [Release Windows EXE #27](https://github.com/w617/ForensicPack/actions/runs/48384532858)
+
+These are historical workflow conclusions, not locally reproduced results. CI defines Windows/Ubuntu Python 3.10–3.13, Ruff, nonblocking mypy, Bandit, pip-audit, coverage, Windows packaged startup, and a native split-volume round trip. Do not infer a universal pass for every filesystem or skipped test.
+
+## 2. Architecture as implemented
+
+| Layer | Current implementation | Upgrade boundary |
+|---|---|---|
+| Entry points | src/forensicpack.py, cli.py, gui.py; CLI pack/verify/history/reverify/export-records/verify-records/benchmark/replicate/transfer-verify | Preserve command compatibility, explicit verification scopes and machine-readable results |
+| Presentation | Tk GUI; gui_components/app.py (~2,354 lines), ui_refresh.py dynamically adapts app, panels/history/intake/evidence browser/help/performance; gui_state.py | Extract presenter/controller and job service before UI modernization; keep accessible offline workflows |
+| Public facade | engine.py wraps core_v2, reassigns core function globals; older core.py exists | Identify legacy imports/tests; dependency-inject adapters instead of module monkey patches and process-global executable configuration |
+| Orchestration | core_v2.py: validate, classify, collision/preflight, inventory/hash, create, structure/member verify, publish, container hash, sidecars, optional retirement, state/history/report | Versioned state machine, per-run staging and destination lease; explicit recovery and commit protocol |
+| Inventory | forensic_inventory.py + hashing.py/models.py; path/size/time/mode/inode/device/link count, xattr names, strict/best-effort issues | Explicit capability/coverage matrix and metadata channels; stable source identity |
+| Archive | archivers.py: ZIP/Smart ZIP, TAR.GZ/BZ2, external 7z; exact UTF-8 listing, split/encryption for 7z | Registry for format capabilities, creation/readback/restore, backend version and deterministic name policy |
+| Verification | content_verification.py streams ZIP; TAR lookup/readback; 7z full extraction; verification_space.py reservations; package_validation.py source/manifest resume checks | Single trusted member inventory, strict parser, bounded streaming where supported, safe fallback |
+| Provenance | sidecars.py JSON v1/text/checksum, optional RSA/ECDSA PEM signature; audit.py hash chain; reporting.py TXT/CSV/JSON/PDF | Manifest v2 with migration/readers; signed external trust anchors and distinct delivery/retirement events |
+| State | state_db.py SQLite WAL and history.py run index; local appdata metadata directories | Transactional durable checkpoints, immutable archive versions, record backup/export and migration |
+| Delivery | transfer.py legacy general copy; lab_tools.py manifest-anchored replication; verification_center.py history reverify and bundle export/verify | One safe transfer service, offline recipient verifier, optional transport adapters |
+| Performance | performance.py Quiet/Balanced/Turbo, idle/keep-awake, global hashing limits; safety.py volume heuristics; benchmark and phase telemetry | Physical topology adapter where observable; measured resource bounds, streaming and bounded queue controls |
+| Windows release | PyInstaller spec/build script, admin launcher/UAC; external 7z requirement; MIT project | Signed pinned offline bundles; non-admin default with narrow privileged helper; optional native OS builds |
+
+Current data flow:
+
+    source (stable, ideally write-blocked) -> inventory + source SHA-256
+      -> run-owned partial archive -> structural + full member comparison
+      -> published archive volume(s) -> volume SHA-256 -> retained manifests/audit/history
+      -> optional guarded source retirement OR verified replication/portable records
+
+Target data flow: source snapshot/identity -> immutable inventory -> isolated staging -> validated exact members/metadata and volume hashes -> durable package commit -> catalog -> optional transport/restore/retention with separate authorized events. Never make a remote service necessary for local work.
+
+## 3. Feature reconciliation (all proposals)
+
+Legend: **E** implemented in baseline; **P** partial/limited; **G** gap (not observed in reviewed paths). An existing feature is not a new implementation task; improve only where justified.
+
+| Proposed capability | State | Evidence / remaining gap | Milestone |
+|---|---|---|---|
+| Bulk drag/drop, queue, presets, launcher, help | E/P | intake/evidence_browser/gui_state; in-app drag/drop in elevated UI, not Explorer; one launcher plus runtime folder, not self-contained single file | M2 |
+| Quiet/Balanced/Turbo, resource/idle controls, CPU/RAM/disk dashboard, ETA, scratch benchmark | E/P | performance.py; volume heuristics and system-wide rates, not physical disk or thermal guarantees | M3 |
+| MD5/SHA1/SHA256/SHA512, BLAKE3 | E/G | utils.py HASH_NAMES; BLAKE3 supplemental digest absent | M3 |
+| Post-compression file hashes and structural checks | E/P | content_verification.py; strict exact-member gaps below | M1 |
+| Evidence manifest, case/exhibit/examiner, text/JSON/PDF/CSV | E | sidecars.py, cli.py, reporting.py; richer lineage/validation scope needed | M1/M4 |
+| Chain of custody, digital signatures, tamper-evident audit | P | local hash chain/optional PEM signing; independent trust validation and signed receipt missing | M4 |
+| Split archives/encryption | E/P | 7z only; no generic promise across formats; passwords passed to external 7z | M1/M3 |
+| Repair/recovery records | G | detect corruption; no PAR2 recovery workflow | M5 |
+| Timestamp preservation / NTFS ADS, ACL, xattrs, hardlinks, sparse, resource forks | P | inventory records limited metadata; names of xattrs mislabeled as ADS; not complete restore semantics | M4 |
+| Standalone verification with no installation | P | CLI verify-records checks exported records and optional volume hashes; reverify requires indexed run for content verification | M2 |
+| Intelligent compression / adaptive type recognition for mobile, AXIOM, E01, RAW, video, encrypted files | P | Smart ZIP suffix-based store/fast deflate; no signature/entropy sampling or accurate ratio model | M3 |
+| Zstd, LZ4, LZMA2, ZIP, 7z | P | ZIP/7z/TAR.GZ/BZ2; 7z backend handles its method, not configurable per format; native Zstd/LZ4 not found | M3 |
+| Parallel disks / auto throttling / pause / interrupted recovery | P | live caps, cooperative cancel, resume completed jobs after revalidation; no partial compression checkpoint or true pause | M1/M3 |
+| NAS/SMB integration | P | UNC paths and filesystems; no catalog, authenticated adapter, storage policy or network-aware retry | M5 |
+| SFTP/S3-compatible transfer, chunk hashes, resumable transfer, scheduling, failed retries | P/G | replication with verified local destinations, failed packaging retry; transfer lacks durable chunk resume or remote adapters | M1/M5 |
+| Multi-destination verified replication and recipient receipts | P | lab_tools.py uses staged verified copy; no cryptographically signed independent receipt | M4/M5 |
+| Duplicate file/block detection, savings, cross-case reconstruction | G | no content store/catalog; dedup must be isolated and never delete source | M6 |
+| Storage tiers, capacity forecasting, automated scrubbing, tape | G | telemetry/benchmarks only; no storage lifecycle or tape catalog | M6/M7 |
+| Legal holds, retention, quarantine | G | journaled optional retirement is not agency policy/legal hold | M4/M7 |
+| Bundled offline backend dependencies | P | Windows runtime bundle, 7z external; no verified single offline distribution for all adapters | M2 |
+| RBAC, encryption/key management, configurable policies | P/G | local OS identity/UAC, password protection in 7z and optional sign key; no app policy/RBAC/key custody | M2/M4/M8 |
+| Watch folders, scheduled/overnight processing, case workflows, automatic destination selection | P | keep-awake, queues/CLI; no stable-file intake scheduler or policy engine | M7 |
+| PowerShell/API integration | P | CLI scriptable; no authenticated local API; preserve CLI | M7/M8 |
+| Enterprise GUI, cases/reports/analytics | P | existing queue/history/performance/UI; no normalized case catalog or storage dashboard | M2/M7 |
+| Cross-platform USB use | P | Python and CI on Linux/Windows; Windows packaged GUI; no verified macOS/Linux portable releases | M8 |
+| Multi-workstation central lab management | G | local SQLite only; offline independence must survive controller loss | M8 |
+
+## 4. Priority findings and remediation requirements
+
+These are static findings/risk candidates, not verified incidents. All P0 items are release blockers for new forensic workflows. Do not silently weaken existing validation.
+
+| ID | Priority | Code evidence and issue | Required remediation / regression |
+|---|---|---|---|
+| F01 | P0 | core_v2.py:286–289,343–352,379–398; utils.py:229–246. A common partial filename is checked then claimed without durable exclusive ownership; replacement occurs before volume hashing/sidecar commit, with split parts renamed individually. Existing job collision checks and cleanup ownership reduce but do not eliminate cross-process races, partial publication, or loss of previous archive bytes on allowed rebuild. | Unique per-attempt staging with exclusive lease, no-replace default, exact volume set, fsync/atomic commit marker or directory publication; retain previous revision. Crash/kill at each transition, two processes, split-volume partial failure, pre-existing unrelated partial, disconnected destination, stale lease. No orphan may be represented as verified. |
+| F02 | P0 | content_verification.py:41–80,104–142. ZIP rejects duplicate names, but TAR builds a dict keyed by names (duplicates collapse); nonregular entries omitted from comparison. Unexpected name exemption matches any suffix manifest.txt rather than exact generated entry. | Normalize names once without silent collisions; reject duplicate/casefold/platform aliases, traversal, unexpected types and entries. Record exact generated manifest path and hash; test malicious duplicates, extra manifest-like files, paths/links/special types. |
+| F03 | P0 | content_verification.py:145–198. 7z extracts untrusted archive contents before validating expected resolved paths; extracted names use a set, so duplicate or overwritten members are not necessarily visible. Existing scratch reserve based on source bytes. | Prevalidate container member listing/count/types/paths/expanded limits before extraction, no links/device entries, disposable least-privileged sandbox if fallback; streaming candidate validation; test ZIP/TAR/7z traversal, symlink/junction, duplicates, resource exhaustion, oversized unexpected entries and corrupt split/encrypted volumes. Do not assume 7z binary itself is exploitable; verify behavior. |
+| F04 | P0 | transfer.py:17–35,38–63 and cli.py:172–184: copy2 directly to destination may overwrite; mismatch unlinks destination; recursive traversal and overlap not guarded. lab_tools.py:70–164 already stages, verifies and publishes unique sets. | Route legacy transfer through shared safe staged service. Preserve existing CLI form, require explicit non-destructive destination handling, reject source/destination overlap, links, aliases, collision and empty/missing inventory; verify destination independently. Test prior destination preserved on mismatch, same file/tree, symlink, disconnect/retry/cancel. |
+| F05 | P0 | forensic_inventory.py:19–64,93–138 calls listxattr and stores names as alternate_data_streams; values not captured, actual NTFS streams not enumerated. Symlink checks are not exhaustive Windows reparse-point identity checks and scan ignores other special file types. Source snapshot check (package_validation.py:12–41) is point-in-time. | Distinguish ADS/xattrs, explicit omissions/capabilities, native read-only enumeration and pinned source handle identity. Test junctions/reparse points, rename/swap/mutation, locked files, unsupported access/errors, empty dirs, special types. For complete preservation require validated image or supported metadata container; no overstated completeness. |
+| F06 | P0 | core_v2.py:190–202 Skip Existing tests structure, not identity with source; engine.py:155–190 normalizes explicit no-hash warnings and can return PASS; core_v2.py:530–536 adds history warning after status decision. CLI normally returns success for warning cases. | Separate STRUCTURE_ONLY, CONTENT_VERIFIED, RECORDS_VERIFIED, PARTIAL, NOT_REQUESTED, CANCELLED, FAILED; use backward-compatible explicit strict exit option; preserve original run state, never count skipped as content-verified, metadata write failure visible. Test all hash toggles, empty input, report failure, history failure, skip existing mismatch and warning exit policy. |
+| F07 | P1 | engine.py:145–176 and archivers.py:106–109,240–245 mutate module globals/environment (7z path); core.py duplicates orchestration; version.py reports 2.0.8 while version/__init__.py delegates to app_metadata.py. | Remove runtime monkeypatching after compatibility map; inject run-scoped executable/config into adapters; isolate per-job process ownership; single version source; two independent concurrent sessions and installed/frozen import tests. |
+| F08 | P0 | core_v2.py:365–447 and source_retirement.py:84–143 guard and journal retirement; sidecar completion precedes retirement, and exclusive stable source is an operational requirement. Local history/checksums cannot prove independent authenticity or agency permission. | Preserve guards; source retention default and strict lab mode; separate explicit authorized retirement workflow only after durable verified package/records, no legal hold, destination backup policy and fresh hash/identity check. Journal and halt on partial failure, no automatic retries or destruction. Signed retirement record and recovery protocol; exercise simulated failures only. |
+| F09 | P1 | verification_center.py:23–58,135–249: self-contained exported bundle checks internal hashes and optional archive volume hashes but not member equivalence or signer trust; session reports may include unrelated case details. | Offline recipient tool with trusted manifest fingerprint/signature, full member comparison independent of history DB, explicit scoped redaction/export derived record; prevent path traversal, duplicate run IDs, altered index/recomputed hashes and cross-case report leakage. |
+| F10 | P1 | archivers.py:127–131 and content_verification.py:159–168 put password on child argument list; log redaction is not OS process-list secrecy. PyInstaller launcher requests admin. | Evaluate supported secret transport and dedicated least-privilege worker; document unavoidable process visibility; no passwords in DB/report/diagnostics, reduce elevation to requested scoped operations; test process/log exposure with synthetic keys. |
+| F11 | P1 | sidecars.py:198–211 compatibility copies and latest checksum can diverge if interrupted; local metadata is a single point of loss; audit.py hash chain is local. | Keep immutable run record, atomic pointer/index, signed anchor and separate backup inventory; reindex without modifying originals; tamper/replay/stale pointer/rebuild tests. |
+| F12 | P2 | forensic_inventory.py:116–122 materializes directory entries and records; content_verification.py:131 uses TAR getmembers; state/history persist paths, large case manifests grow in memory. | Bounded streaming inventory spool and manifest iterator or SQLite index; cap resource use, large-file and millions-of-files test, no dropped members; benchmark before optimizing. |
+
+## 5. Non-negotiable forensic integrity and security requirements
+
+- Logical archives are not forensic images; no claim of complete filesystem acquisition unless separately validated. Original source read-only by default; avoid unnecessary evidence access, document access-time caveats, use hardware write-blocking or authorized read-only mount where applicable.
+- SHA-256 remains the mandatory canonical content and archive-volume digest for strict verification. MD5/SHA1 for interoperability only; BLAKE3 supplemental, never substitute alone. Distinguish checked bytes, skipped bytes, omissions, container integrity and provenance.
+- Exact file/path inventory, size, hash, type, metadata capability, original UTC timestamps with precision/source semantics, case/evidence identifiers, source identity and tool/backend version. No silent symlink/junction following, duplicate normalization, alternate streams omission, or unsupported archive feature.
+- No silent overwrite, no broad cleanup, no automatic evidence deletion, no source retirement on partial/warning/no-hash/failed record, no restore over original evidence. Retain previous versions. Legal hold overrides all lifecycle transitions. Recovery and transformation create new derived evidence records; preserve original package and manifest.
+- Validate signed/stable manifest, full member equivalence and entire split set; compare source/destination identities and bytes. Authenticate signers using separately trusted certificate/key policy offline, distinguish unsigned/invalid/untrusted/revocation unknown.
+- Offline operation with no mandatory cloud, telemetry, automatic update or dependency downloads. Optional configured transports are explicit and disabled by default; use approved endpoints, encryption in transit, protected local key store, no evidence in logs, crash dumps or test fixtures. Treat filenames and archives as untrusted data.
+- Metadata stays in appdata by default; archive-only delivery remains compatible. Optional portable signed records and interoperability export must require user selection. Sensitive case paths/report content reviewed before sharing.
+- Keep current CLI, GUI, presets, formats, history and saved state functioning; additive versioned migrations and read-only legacy readers; backups and rollback, preserve all run IDs and original records. Enforce source retirement opt-in and no real evidence in dev tests.
+- Use lab SOP validation, independent known-answer corpora and documented tool limits; do not call product certified or legally compliant by default. Audit and chain of custody complement, not replace, examiner procedures.
+
+## 6. Open-source integration evaluation
+
+Use stable, pinned releases, offline dependency bundles and explicit capability checks. The upstream URLs below are reference entry points, not tested integrations. Confirm exact release license (including dependencies, bindings, codecs, distributed binaries, notice and source obligations), security advisories, supported OS/architecture and reproducible SBOM before approval. No tool may write to source evidence, silently sync/delete or transmit it by default.
+
+| Candidate | Approach and preliminary fit | Go/no-go gate |
+|---|---|---|
+| [Zstandard](https://github.com/facebook/zstd) | Strong first candidate: lossless streaming, use TAR.ZST adapter with bounded decode and separate ZIP support only when compatible. BSD/GPL dual-license upstream; choose applicable license with review. | Round trip exact SHA-256, ZIP/7z/TAR legacy unchanged, cross-tool restore, corrupt/truncated frame and large-memory input tests. Compare elapsed time, compression ratio and memory on examiner corpus. |
+| [LZ4](https://github.com/lz4/lz4) | Optional ultra-fast TAR.LZ4 candidate; distinguish frame vs raw block and library vs CLI license. | Adopt only if measured throughput/ratio adds value vs store/Zstd; independent decode fixtures. |
+| [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | Supplemental faster identity/dedup hint, viable Python binding; upstream CC0/Apache choices; binding license separate. | Official vectors, multi-platform parity, no replace SHA-256, benchmark including disk bottleneck and CPU. |
+| [libarchive](https://github.com/libarchive/libarchive) | Candidate reader for bounded member iteration; BSD-style upstream; 7z seekability and encrypted/solid/split support vary. Compare libarchive reader vs official 7z SDK/CLI (including per-entry stream overhead and limitations). | Reject if exact listing/type/path checks, password, split/solid archive readback or member boundaries unreliable. Retain hardened extraction fallback. No claim end-to-end stream support for all 7z. |
+| [7-Zip](https://www.7-zip.org/) | Existing backend; pin a validated redistributable binary and verify license components (including unRAR restrictions), hash/version, signatures if provided. | Signed offline distribution with notices, tested encrypted/split/large archives, cancellation, process exit codes and filename edge cases. No executable search from untrusted current directory. |
+| [rclone](https://rclone.org/) | Candidate opt-in SFTP/S3-compatible transport adapter; MIT upstream; do not use sync/move/delete. ForensicPack controls manifest, staging, retries and destination readback. Remote hash semantics differ; multipart ETag is not SHA-256. | Approved endpoint/host-key/TLS validation, protected credentials, no network default, verify actual destination bytes; test transfer interruption and remote collision. Use native multipart SDK if rclone cannot provide durable chunk checkpoint guarantees. |
+| [restic](https://restic.net/) | Candidate managed encrypted deduplicated repository; BSD 2-clause upstream preliminary; separate from immutable conventional delivery packages. | Restore to isolated location and verify every original manifest digest, repo corruption/recovery, no cross-case leakage, key recovery; never automatic prune/delete. |
+| [Kopia](https://kopia.io/) | Alternative snapshot/dedup backend; evaluate alongside restic, Apache-2.0 upstream preliminary. No need to bundle both. | Same restoration, integrity, key custody, repository portability and GC/legal hold gates. Pick one or defer. |
+| [smartmontools](https://www.smartmontools.org/) | Optional read-only SMART health diagnostics (GPL family review). USB/RAID/virtualized devices may not expose telemetry. No tests against evidence media or firmware writes. | Query only approved storage, handle unsupported telemetry as unknown, protect privilege, verify no media-altering commands, ship separately if licensing requires. |
+| [PAR2](https://github.com/Parchive/par2cmdline) | Optional recovery sidecars, GPL-family review. Repair only a copy, not the original; not replacement for backup. | Configurable redundancy; repair corrupted/missing blocks within budget then recheck original signed volume SHA-256; reject beyond budget; no overwriting original. |
+| [BagIt](https://github.com/LibraryOfCongress/bagit-python) | Strong optional interchange mode (BagIt RFC 8493, license verify), not replacement for existing manifest. Export a derived bag of archive(s) and scoped records, without changing archive-only default. | [Conformance suite](https://github.com/LibraryOfCongress/bagit-conformance-suite), independent validate, full SHA-256 payload coverage, no path escape, no evidence URLs fetched automatically. |
+
+Upstream evidence consulted during review: [Zstd format](https://github.com/meta/zstd/blob/dev/doc/zstd_compression_format.md), [BLAKE3 implementation and licensing](https://github.com/BLAKE3-team/BLAKE3), [libarchive seekability limitation discussion](https://github.com/libarchive/libarchive/issues/3068), [BagIt library](https://github.com/LibraryOfCongress/bagit-python). Other upstream candidates above are screening recommendations; exact version, licensing, feasibility and compatibility remain open gates. No dependencies added in this audit.
+
+## 7. Prioritized implementation milestones
+
+Legend: [ ] pending; [x] audited/defined only. Proposed versions are planning labels, not release commitments. P0 precedes optional feature development. Each milestone must update this file, add tests, publish limitations and record a verified commit SHA. Work on a development branch; no automatic production release.
+
+### M0 — v2.3.5 baseline and validation harness [x] static audit; [ ] reproduced baseline
+- Dependencies: pinned release, complete checkout, Windows/Linux test environments and synthetic fixture corpus.
+- Deliverables: inventory all first-party tracked files, inspect legacy use, reproduce CI/native release; freeze golden manifest/state/CLI/report fixtures; build deterministic synthetic mobile extraction, many-small-file, large image-like, media-heavy, ADS/ACL/junction, split/empty/sparse, encrypted and malformed samples. Establish throughput/RSS/scratch baseline.
+- Acceptance: baseline tag resolved, platform/version/test commands logged, hashes of fixtures retained, known failures and skips listed; no production evidence, no changes to application in current phase.
+
+### M1 — v2.3.6 forensic safety and atomic jobs [ ] (P0)
+- Depends on M0. Address F01/02/03/04/05/06/08, focused compatibility changes. Refactor shared verification/transfer validators; lock or reserve each destination; unique attempt directories; stage all volumes + manifest, verify before publication; crash-recoverable commit journal and explicit state. For existing archive-only layouts, publish versioned package folders or safe commit marker with backward-compatible opt-in migration. No overwrite by default; protected rebuild versioning.
+- Strict verification policy distinguishes successful content vs structure-only vs record-only; provide exact unexpected/missing/type/duplicate names, safe untrusted parse and bounded fallback. Preserve legacy labels/CLI where possible and explicit strict mode for automation. Keep SHA-256 required in strict profile. Source retirement disabled by default, hold-aware and separately authorized.
+- Tests: all current tests; adversarial membership corpus (ZIP duplicate; TAR duplicates/hardlinks/special files; 7z actual listing and malicious metadata), sequential/concurrent same-name jobs, atomic split publication, mutation/rename/reparse, full/readonly/disconnected destination, injected failed metadata/DB/fsync/rename, kill and reboot at each phase. Transfer test existing destination untouched and exact manifest coverage. No job reports verified before commit and no prior package lost.
+- Acceptance: reproducible safety tests on Windows and Linux; zero undocumented changes to original manifests; no regression in ordinary ZIP/TAR/7z/replicate/history. If native 7z checks cannot be safely supported, block affected strict verification with explicit reason rather than downgrade silently.
+
+### M2 — v2.4 portable distribution, recipient verifier and UI foundation [ ] (P1)
+- Depends on M1. Isolate engine/config injection (F07), preserve CLI facade and history. Build single installer/portable folder with pinned signed dependencies and offline capability detection; optional self-extracting launcher only if safe/no hidden runtime downloads. Standard-user app first, separate narrowly authorized helper for privileged tasks; Explorer drag/drop where supported. Do not force privilege to read ordinary files.
+- Portable offline verify utility: select manifest/bundle and archive volumes, verify independent trusted manifest digest/signature where supplied, volume hashes, exact member hashes, scope/errors and signed/unsigned report without sender DB. No implicit install or source evidence access. Retain optional scratch for verified fallback.
+- UI: queue/verify/transfer/cases/storage/reports navigation, clear state and scopes, keyboard accessible, drag/drop, preferences and responsive progress; keep Tk initially or prototype alternate GUI only with tests and licenses. No decorative features over reliability.
+- Tests: clean offline Windows VM launch including 7z, standard/elevated file drag-drop, Unicode and long paths, no network, signature failures, correct password/corrupt/missing volumes, new verifier independent of DB, report export scoped to selected evidence, old saved settings/histories and CLI unchanged.
+- Acceptance: reproducible signed/checksummed offline package; software and backend versions shown; independently verified recipient report matches packaging membership. Explicit unsupported formats/capabilities.
+
+### M3 — v2.5 adaptive compression and scalable performance [ ] (P1)
+- Depends on M1 and adapter boundaries in M2. Add versioned FormatAdapter and HashProvider; TAR.ZST first, optional LZ4 based on benchmarks; maintain current formats and LZMA2 backend capability detection. BLAKE3 supplemental. Smart profiling of limited signature/entropy samples (read-only; totals/strategy recorded, no content logs), configurable "store already compressed" rules, compression ratio/range estimate, tool-specific templates for GrayKey/Cellebrite/AXIOM/E01/RAW/video/SQLite. No file alteration or imaging semantics.
+- Prototype streaming 7z verification using reader with exact member boundaries; validate solid/password/split/seek cases and fallback. Avoid n-times decoding solid archives. Optimize TAR sequential verification and inventory spooling. Pipeline source hashing/creation only if source hash identity and independent member readback remain mandatory.
+- Add observable physical-disk topology provider where supported (Windows volume/disk extent mapping, Linux device/mount topology, virtual/RAID unknown); NVMe scratch selection, CPU/memory/disk/network thresholds, progress based on actual bytes, measured bottleneck reports. Quiet/Balanced/Turbo preserved. Pause at safe checkpoints; durable restart for supported independent chunks, otherwise rebuild with explicit status.
+- Tests: independent tool decompression/hash vectors, feature matrix for all formats, 1-byte/empty/millions-small and large/sparse fixture, Unicode/case collisions, cancellation during stream, malformed/decompression-bomb limits, disk contention, memory/scratch bounds, benchmark on HDD/SSD/NVMe/NAS. No speed guarantee; record measured median/p95 throughput, ratio, RSS, scratch, CPU; compare same settings and storage.
+- Acceptance: no content fidelity regressions; at least one measured useful compression/verification improvement on lab representative corpus, no worse unsupported claims. Streaming pass only with complete exact coverage; fallback stays explicit.
+
+### M4 — v2.6 preservation, signed provenance and policy [ ] (P1)
+- Depends on M1/M2. Versioned manifest v2 with capability coverage, original native timestamps/precision, file types, link identity, ACL/security descriptors, ADS name/value digest, xattr name/value, sparse extent/allocated-size metadata, resource forks and optional empty-directory record. Capture only supported semantics with errors logged. Native filesystem readers; optional immutable metadata blob alongside logical content; verify restoration to separate test volume, not original. VSS optional for authorized live-source stable snapshot, never presented as equivalent to acquisition; no automatic snapshot of supplied image/media.
+- Sign canonical manifest and its audit final hash/receipt with offline trusted certificate or approved key store; key rotation, unknown revocation, independent verification, signed transfer/retirement lineage; backup metadata and reindex. Case-level legal hold and policy, strict profile prevents deletion, no automatic retirement. Separate derived BagIt export.
+- Tests: NTFS ADS, ACL, reparse/junction, sparse/hardlinks, Linux xattrs/permissions, macOS resource forks where native tests exist; loss-of-metadata warnings, deterministic schema, migration old v1, signer mismatch/replay/rotation/modified audit and missing records; restore SHA-256 and documented metadata equivalence, hold overrides.
+- Acceptance: matrix explicitly lists preserved, inventory-only and unsupported for each source FS/format/OS; no content verified label misrepresented as metadata verified; signed scope and independent verifier behavior verified.
+
+### M5 — v2.7 resilient transfer, repair and NAS integration [ ] (P1)
+- Depends on M1/M2 and M4 manifest/receipt contract. Local/UNC/NAS staged copy, resumable chunk journal keyed to immutable volume hash, destination approved endpoint; chunk hashes supplemental, final readback SHA-256 mandatory. Optional SFTP/S3 adapter via approved native SDK/rclone with explicit opt-in, host verification, protected credentials, bandwidth limit/schedule, no sync/move/delete. Retry and checkpoint recovery; exact receipt, source scope unchanged. PAR2 optional repair copy with redundancy configurable; no repair in place.
+- Tests: dropped network mid-chunk, stale checkpoints, resume wrong version, corrupted/missing chunk, duplicate destinations, multipart ETag mismatch, remote collision, revoked credentials, low space, cancellation, no default outbound traffic, inaccessible mount, receipt replay. PAR2 repair at/beyond recovery capacity, original unchanged.
+- Acceptance: restored/copied bytes match trusted manifest all volumes, offline local workflow unchanged, no falsely verified partial remote object or source deletion; recipient can validate without sender.
+
+### M6 — v2.8 storage catalog and deduplication [ ] (P2)
+- Depends on M4/M5. Start read-only catalog of package volumes, locations, verified copies, case lineage, capacity and potential duplicate savings (SHA256 + size, no deletion). Prototype one restic/Kopia backend or isolated content-addressed chunk store; per-case/tenant encryption/access boundary, no cross-case dedup by default; original immutable packages and manifest remain independent. If explicitly enabled, cross-case dedup only in authorized trust domain and without exposing duplicate existence to unauthorized users. Refcount/GC disabled until hold and restore tests exist.
+- Tests: identical names/different content, same content/different paths/cases, concurrent ingest, chunk tamper/missing, corrupted repository, power loss, key recovery, full restore to separate scratch independently verified, legal hold, authorization boundary and loss of metadata cache.
+- Acceptance: reproducible complete reconstruction with original path/data + supported metadata and SHA-256, derived storage footprint reports distinguish logical vs physical bytes, never retire based on dedup success, no automatic pruning.
+
+### M7 — v2.9 / 3.0 lifecycle, automation and enterprise workstation UI [ ] (P2)
+- Depends on M4–M6. Hot/warm/cold storage target catalog, forecasting and SMART read-only diagnostics, scheduled scrubs and reverify, configurable retention/hold, restore and migration receipts. Tape adapter via approved tape tooling with offline catalog/volume IDs/load-unload and recall verification; no raw tape assumptions. Keep alerts local, opt-in approved routes. Watched folders require explicit ready marker/stability and nonoverlap; scheduler runs local service/CLI, not automatic evidence deletion. Policy-based destination choices, capacity headroom, overnight quiet hours, PowerShell examples. Case dashboard, coverage/verified vs warning counts, transfer queue, storage saved, measured performance, reports. Derive UI from real status, no dummy metrics.
+- Tests: offline scheduler/reboot, duplicate watch event, still-writing file, policy conflict/legal hold, time zones, stale destination, scheduler cancellation and service restarts, scrub tamper, storage migration with original retained, tape media missing or wrong volume, recall restore and SHA-256 verification, capacity estimates accuracy, accessibility and large history responsiveness.
+- Acceptance: local workstation supports documented evidence lifecycle from completed logical package to verified recall; storage labels/retention policy configured by agency, not invented; no automated destruction. Real tape tests required before tape marked supported.
+
+### M8 — v3.1/3.2 cross-platform and optional centralized lab service [ ] (P3)
+- Depends on M2–M7 mature contracts. Windows/macOS/Linux separate signed distributions; maintain filesystem support matrix, portable scratch/appdata options, no universal EXE claim. Optional authenticated local REST/IPC queue, least privilege, explicit endpoint enable, RBAC examiner/verifier/supervisor/admin, separation of case access/key management, audit/event ordering, encrypted storage and backup. Central coordination optional; agent works offline and reconciles signed event IDs idempotently. No direct access to live evidence by default; distribute verified packages only.
+- Tests: native OS builds/launch and filesystem round trips, dependency/architecture matrix, secret leakage, authn/authz/IDOR/case isolation, offline disconnected agent, duplicate/reordered events, controller outage, version mismatch, restore after backup, concurrent jobs/leases, no network during local mode.
+- Acceptance: platform certification only within tested support scope, centralized deployment separate opt-in release, offline standalone operations always work, no mandatory service.
+
+## 8. Verification and release gates
+
+| Gate | Existing regression anchors | New coverage |
+|---|---|---|
+| Source preservation | test_integrity_safeguards.py, test_source_retirement.py, test_derivative_exclusions.py, test_same_folder_output.py | handle/identity race, legal hold, unknown metadata and case isolation, read-only media |
+| Archive fidelity | test_archive_performance.py, test_smart_zip.py, test_verification_center.py, test_run.py | exact membership across formats, extra manifest-like member, TAR duplicate/special, 7z listing mismatch, corrupt frames, sparse/ADS/ACL |
+| Transactions/recovery | test_hardening_core.py, test_v211_regressions.py, test_metadata_output_layout.py | multiprocess lease and power-loss matrix, split atomic publication, fsync/error injection, prior version preserved |
+| Verification/transfer | test_lab_tools.py, test_verification_center.py, test_integrity_safeguards.py | safe generic transfer, hostile bundle, trust anchors and complete portable readback, network resume/recovery |
+| Resource/UI | test_performance.py, test_gui_components.py, test_intake.py, test_evidence_browser.py, test_gui_state.py, test_help_content.py | physical topology unknown, large corpus budgets, accessibility/standard user, cancellation and idle scheduler |
+| Security and distribution | .github/workflows/ci.yml, docs/CODE_SIGNING.md, src/ForensicPack.spec | pinned backend digests, offline install, dependency licenses/SBOM, code signing and least-privilege; make type errors blocking incrementally |
+
+Validation protocol: run existing suite from src (python -m pytest -q), native Windows 7z plain/encrypted/split test and FORENSICPACK_LARGE_TESTS=1 round trip, test new feature unit/integration/failure corpus, lint/type/security/dependency checks, build offline Windows artifacts and smoke test on clean VM. Run macOS/Linux release tests only when those distributions are claimed. Independently verify selected artifact hashes with a separate tool and compare source and restored object inventories. CI success alone is not courtroom validation; record exact versions, platform, fixture hashes, observed outcomes, unresolved false negative/positive cases, operator instructions and scope. Test only synthetic/known-answer data.
+
+## 9. Implementation workflow and handoff
+
+- [x] Pin baseline and inspect discovered source/tests and historical workflows.
+- [x] Reconcile proposals, rank gaps, define candidate adapters and acceptance gates.
+- [ ] Complete Git tree inventory and reproduce test matrix (M0).
+- [ ] M1 safety; do not begin M2/M3 until documented P0 regression gates pass.
+- [ ] M2 portable verifier/distribution.
+- [ ] M3 performance and format adapters.
+- [ ] M4 metadata fidelity/provenance/policy.
+- [ ] M5 delivery.
+- [ ] M6 catalog/dedup.
+- [ ] M7 lifecycle.
+- [ ] M8 platform and optional lab service.
+
+For every future change: create branch from reviewed head; record baseline SHA; inspect existing code and tests; implement smallest coherent milestone; run applicable native and synthetic tests; commit code/tests/docs incrementally only when verified; document skipped tests and blockers, update this file with status, commit SHA, commands/results, migration impact and exact next action. Do not invent capabilities, fabricate results, store sensitive case files, deploy production, or bypass integrity controls. Stop destructive operations if authorization/hold/identity cannot be established. If a dependency cannot be safely integrated, retain existing backend and record limitations. If user authorizes autonomous development, continue only through feasible verified milestones without unnecessary check-ins, and flag genuine blockers.
+
+### Progress log
+
+| Date | Change | Verification | Next |
+|---|---|---|---|
+| 2026-12-27 | Documentation-only baseline architecture/feature audit, static findings F01–F12, milestones M0–M8 | GitHub pinned source and historical successful CI/smoke/release workflows; no local tests due unavailable clone/pytest/7z; no application code edited | Reproduce M0 on complete checkout, then implement M1 only after authorization |
