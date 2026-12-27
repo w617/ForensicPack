@@ -206,10 +206,10 @@ def create_archive(
                 )
             return temp_archive
 
-        mode = "w:gz" if config.archive_fmt == "TAR.GZ" else "w:bz2"
+        from archive_streams import tar_stream
         level_value = int(level) if level != "0" else 1
         bytes_done = 0
-        with tarfile.open(temp_archive, mode, compresslevel=level_value) as archive:
+        with tar_stream(temp_archive, config.archive_fmt, level_value) as archive:
             for record in inventory:
                 token.raise_if_requested(job_id)
                 with record.path.open("rb") as source_handle:
@@ -296,10 +296,10 @@ def verify_archive(
             return False
         callbacks.log_cb("  ZIP integrity test: PASSED", "#3fb950")
         return True
-    mode = "r:gz" if archive_fmt == "TAR.GZ" else "r:bz2"
+    from archive_streams import tar_stream
     try:
-        with tarfile.open(archive_path, mode) as archive:
-            for member in archive.getmembers():
+        with tar_stream(archive_path, archive_fmt) as archive:
+            for member in archive:
                 if member.isfile():
                     extracted = archive.extractfile(member)
                     if extracted is None:
@@ -310,6 +310,6 @@ def verify_archive(
                                 token.raise_if_requested(job_id)
         callbacks.log_cb("  TAR integrity test: PASSED", "#3fb950")
         return True
-    except (tarfile.TarError, EOFError, OSError) as exc:
+    except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         callbacks.log_cb(f"  [ERROR] TAR verification failed: {exc}", "#f85149")
         return False
