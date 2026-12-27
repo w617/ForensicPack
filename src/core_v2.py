@@ -2,6 +2,7 @@ import datetime as dt
 import shutil
 import tempfile
 from transfer import publish_new
+from publication import Publication, lease_for
 import sqlite3
 import threading
 import time
@@ -45,7 +46,6 @@ from utils import (
     metadata_output_dir,
     normalize_hash_algorithms,
     output_size_bytes,
-    rename_matching_outputs,
     resolve_state_db_path,
     safe_resolve,
     select_worker_count,
@@ -195,6 +195,8 @@ def _process_single_item(
     metadata_dir.mkdir(parents=True, exist_ok=True)
     expected_archive = expected_archive_path(item_path, config.output_dir, config.archive_fmt)
     existing_verify_path = split_entry_path(expected_archive, config)
+    if lease_for(expected_archive).exists():
+        raise ValueError(f"Concurrent or interrupted publication requires review: {lease_for(expected_archive)}")
     if config.skip_existing and not config.resume_enabled and existing_verify_path.exists():
         if verify_archive(existing_verify_path, config.archive_fmt, callbacks, job_id=job_id, token=token,
                           **({"password": config.password} if config.password else {})):
@@ -223,7 +225,7 @@ def _process_single_item(
     temp_archive = config.output_dir / f"{item_path.name}{archive_suffix(config.archive_fmt)}.partial"
     owns_partial = False
     staging = None
-    fresh_single = not config.split_enabled and not expected_archive.exists()
+    publication = None
     temp_verify_path = split_entry_path(temp_archive, config)
     final_verify_path = split_entry_path(expected_archive, config)
     item_audit_path = metadata_dir / f"{item_path.name}.audit.jsonl"
@@ -231,6 +233,7 @@ def _process_single_item(
     result.audit_log_path = str(item_audit_path) if config.audit_log else ""
 
     try:
+        publication = Publication(expected_archive, item_path, config, metadata_dir)
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
         token.raise_if_requested(job_id)
         phase_started = time.monotonic()
@@ -297,10 +300,9 @@ def _process_single_item(
         # or removed by this job. Exclusive destination access remains required.
         if temp_archive.exists() or temp_archive.is_symlink() or any(temp_archive.parent.glob(temp_archive.name + ".*")):
             raise ValueError(f"Existing partial archive retained for review: {temp_archive}")
-        if fresh_single:
-            staging = tempfile.TemporaryDirectory(dir=config.output_dir, prefix=".fp-stage-", suffix=".partial")
-            temp_archive = Path(staging.name) / temp_archive.name
-            temp_verify_path = temp_archive
+        staging = tempfile.TemporaryDirectory(dir=config.output_dir, prefix=".fp-stage-", suffix=".partial")
+        temp_archive = Path(staging.name) / temp_archive.name
+        temp_verify_path = split_entry_path(temp_archive, config)
         owns_partial = True
         create_archive(
             job_id,
@@ -357,13 +359,8 @@ def _process_single_item(
 
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
-        if fresh_single:
-            token.raise_if_requested(job_id)
-            publish_new(temp_archive, expected_archive)
-            if temp_archive.exists():
-                temp_archive.unlink()
-        else:
-            rename_matching_outputs(temp_archive, expected_archive)
+        token.raise_if_requested(job_id)
+        publication.start(temp_archive, publish_new)
         owns_partial = False
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
@@ -399,6 +396,7 @@ def _process_single_item(
                 result.warnings.append(f"Source retained: {deletion_block}")
 
         audit.record("package_completed", scan_issue_count=len(scan_issues))
+        publication.protect_metadata()
         sidecars = write_package_sidecars(
             item_path,
             expected_archive,
@@ -415,6 +413,8 @@ def _process_single_item(
             archive_snapshots=archive_snapshots,
         )
         validate_archive_snapshot(expected_archive, config, archive_snapshots)
+        token.raise_if_requested(job_id)
+        publication.commit()
         result.manifest_path = sidecars["text_manifest"]
         result.external_manifest_json = sidecars["json_manifest"]
         result.checksum_path = sidecars["checksum"]
@@ -542,6 +542,14 @@ def _process_single_item(
             )
         return result
     finally:
+        if publication is not None:
+            try:
+                publication.finish()
+            except (OSError, ValueError) as exc:
+                result.warnings.append(f"Publication recovery required at {publication.lease}: {exc}")
+                result.status = "failed"
+                result.verify = "FAILED (PUBLICATION REVIEW REQUIRED)"
+                terminal_state = "error"
         if staging is not None:
             try:
                 staging.cleanup()
@@ -590,6 +598,10 @@ def run_session(
     if config.selected_item_names is not None:
         selected = set(config.selected_item_names)
         items = [item for item in items if item.name in selected]
+    for item in items:
+        lease = lease_for(expected_archive_path(item, config.output_dir, config.archive_fmt))
+        if lease.exists():
+            raise ValueError(f"Concurrent or interrupted publication requires review: {lease}")
     collisions = output_collisions(items, config, excluded)
     if collisions and config.fail_on_collision:
         raise ValueError("Output collision(s) detected:\n" + "\n".join(collisions))
@@ -786,7 +798,10 @@ def run_verify_session(
         start = _now_iso()
         if callbacks.item_status_cb:
             callbacks.item_status_cb(index, "running")
-        passed = verify_archive(path, fmt, callbacks, job_id=index, token=token)
+        base = path.with_suffix("") if path.name.lower().endswith(".7z.001") else path
+        pending = lease_for(base).exists() or any(
+            p.name.startswith(".fp-publish-") and p.name.endswith(".partial") for p in path.parents)
+        passed = not pending and verify_archive(path, fmt, callbacks, job_id=index, token=token)
         result = JobResult(
             case_name=path.name,
             format=fmt,
