@@ -126,6 +126,7 @@ class JobConfig:
     signing_certificate_path: Path | None = None
     agency_logo_path: Path | None = None
     long_path_warning_threshold: int = 240
+    stream_7z: bool = False
     resume_used: bool = False
     selected_item_names: list[str] | None = None
     hash_threads: int = 4
