@@ -109,6 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--folder", type=Path, required=True)
     benchmark.add_argument("--mib", type=int, default=64)
     replicate = sub.add_parser("replicate", help="Copy a retained archive set to verified delivery folders")
+    replicate.add_argument("--resume", action="store_true", help="Keep partial volumes and recheck them on restart")
     replicate.add_argument("--run", required=True)
     replicate.add_argument("--archive-dir", type=Path)
     replicate.add_argument("--destination", type=Path, action="append", required=True)
@@ -183,7 +184,7 @@ def run_cli(argv: list[str] | None = None) -> int:
                 result = benchmark_storage(args.folder, args.mib, token=token)
             elif args.command == "replicate":
                 from lab_tools import replicate_run
-                result = replicate_run(args.run, args.destination, archive_dir=args.archive_dir, token=token, store=store)
+                result = replicate_run(args.run, args.destination, archive_dir=args.archive_dir, token=token, store=store, resume=args.resume)
             elif args.command == "history":
                 if args.import_existing:
                     store.import_previous_runs(token)
