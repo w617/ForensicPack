@@ -16,15 +16,15 @@ def utc_ts(value: float | None) -> str:
     return dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f UTC")
 
 
-def _extended_attributes(path: Path) -> tuple[str, ...]:
+def _extended_attributes(path: Path):
     list_xattr = getattr(os, "listxattr", None)
     if list_xattr is None:
-        return ()
+        return (), "unsupported"
     try:
         names = list_xattr(path, follow_symlinks=False)
     except (OSError, TypeError):
-        return ()
-    return tuple(sorted(str(name) for name in names))
+        return (), "unreadable"
+    return tuple(sorted(str(name) for name in names)), "names only"
 
 
 def _record(path: Path, manifest_rel: str, archive_rel: str, st: os.stat_result) -> FileRecord:
@@ -44,6 +44,7 @@ def _record(path: Path, manifest_rel: str, archive_rel: str, st: os.stat_result)
 
     raw_attributes = getattr(st, "st_file_attributes", None)
     attributes = f"0x{raw_attributes:08X}" if isinstance(raw_attributes, int) else ""
+    names, status = _extended_attributes(path)
     return FileRecord(
         path=path,
         manifest_rel=manifest_rel.replace("\\", "/"),
@@ -60,7 +61,7 @@ def _record(path: Path, manifest_rel: str, archive_rel: str, st: os.stat_result)
         inode=getattr(st, "st_ino", None),
         device=getattr(st, "st_dev", None),
         hardlink_count=getattr(st, "st_nlink", None),
-        alternate_data_streams=_extended_attributes(path),
+        extended_attribute_names=names, xattr_status=status,
     )
 
 
@@ -104,6 +105,9 @@ def build_forensic_inventory(
         records.append(record)
         total_size += record.size
 
+    if item_path.is_symlink() or getattr(item_path.lstat(), "st_file_attributes", 0) & 0x400:
+        capture_issue(item_path, "classify root", OSError("Link or reparse point"))
+        return records, total_size, issues
     if item_path.is_file():
         add_file(item_path, item_path.name, item_path.name)
     else:
@@ -126,12 +130,14 @@ def build_forensic_inventory(
                 path = Path(entry.path)
                 relative = os.path.join(relative_dir, entry.name) if relative_dir else entry.name
                 try:
-                    if entry.is_symlink():
+                    if entry.is_symlink() or getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:
                         raise OSError("Symbolic links/reparse targets are not followed during evidence packaging.")
                     if entry.is_file(follow_symlinks=False):
                         add_file(path, relative, f"{root_name}/{relative}")
                     elif entry.is_dir(follow_symlinks=False):
                         scan_dir(path, relative)
+                    else:
+                        raise OSError("Unsupported filesystem entry")
                 except OSError as exc:
                     capture_issue(path, "classify entry", exc)
 
@@ -238,8 +244,8 @@ def write_forensic_manifest(
             handle.write(f"Inode/File ID: {record.inode}\n")
             handle.write(f"Hard Links: {record.hardlink_count}\n")
             handle.write(
-                "Extended Attributes/Streams: "
-                + (", ".join(record.alternate_data_streams) if record.alternate_data_streams else "None detected")
+                f"ADS not enumerated. Extended attributes ({record.xattr_status}): "
+                + ", ".join(record.extended_attribute_names)
                 + "\n"
             )
             for algorithm in algorithms:
