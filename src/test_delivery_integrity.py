@@ -79,3 +79,83 @@ def test_manifest_declares_scope(tmp_path):
     name, digest = manifest["embedded_manifest"]
     with zipfile.ZipFile(result.archive_path) as archive:
         assert hashlib.sha256(archive.read(name)).hexdigest().upper() == digest
+
+
+def test_case_review_and_portable_readback(tmp_path, monkeypatch):
+    from case_workflow import complete_case, verify_delivery
+    case = tmp_path / "incoming" / "case"
+    case.mkdir(parents=True)
+    for name in ("a", "b"):
+        (case / name).write_bytes(b"test")
+    out, replica = tmp_path / "out", tmp_path / "backup"
+    out.mkdir()
+    replica.mkdir()
+    receipt = complete_case(case, out, "LAB-01", [replica])
+    assert receipt["duplicate_logical_bytes"] == 4
+    assert receipt["source_retained"] and len(list(case.iterdir())) == 2
+    assert Path(receipt["receipt"]).is_file()
+    copy = Path(receipt["replication"]["destinations"][0]["archive_dir"])
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "recipient"))
+    manifest = Path(receipt["manifest"])
+    digest = receipt["manifest_sha256"]
+    assert verify_delivery(manifest, copy, digest)["members"] == 2
+    assert not (tmp_path / "recipient").exists()
+    with pytest.raises(ValueError):
+        verify_delivery(manifest, copy, "0" * 64)
+    next(copy.iterdir()).write_bytes(b"damage")
+    with pytest.raises(ValueError):
+        verify_delivery(manifest, copy, digest)
+    with pytest.raises(ValueError):
+        complete_case(case, out, "LAB-01")
+
+
+@pytest.mark.parametrize("fmt", ["TAR.ZST", "TAR.GZ", "TAR.BZ2"])
+def test_tar_delivery(fmt, tmp_path):
+    from case_workflow import verify_delivery
+    if fmt == "TAR.ZST":
+        pytest.importorskip("zstandard")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "item").write_bytes(b"abcdefgh" * 300000)
+    result, = engine.run_session(config_for(src, tmp_path / "out", archive_fmt=fmt), callbacks())
+    assert result.status == "success", result.warnings
+    manifest = Path(result.external_manifest_json)
+    assert verify_delivery(manifest, tmp_path / "out", hashlib.sha256(manifest.read_bytes()).hexdigest())["members"] == 1
+
+
+def test_supplemental_hash(tmp_path):
+    pytest.importorskip("blake3")
+    from hashing import hash_file
+    p = tmp_path / "empty"
+    p.touch()
+    assert hash_file(p, ["BLAKE3"])["BLAKE3"].lower() == (
+        "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
+
+
+def test_competing_destination_survives(tmp_path, monkeypatch):
+    import core_v2
+    original = core_v2.publish_new
+
+    def race(staged, target):
+        target.write_bytes(b"other process")
+        original(staged, target)
+
+    monkeypatch.setattr(core_v2, "publish_new", race)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "input").write_bytes(b"data")
+    result, = engine.run_session(config_for(source, tmp_path / "out", delete_source=True), callbacks())
+    assert result.status == "failed"
+    assert (source / "input").exists()
+    assert (tmp_path / "out/input.zip").read_bytes() == b"other process"
+
+
+def test_strict_cli(tmp_path):
+    from cli import run_cli
+    source = tmp_path / "src"
+    source.mkdir()
+    args = ["pack", "--source", str(source), "--output", str(tmp_path / "out"), "--format", "zip", "--strict-result"]
+    assert run_cli(args) == 2
+    (source / "a").write_bytes(b"text")
+    assert run_cli(args) == 0
+    assert run_cli(args + ["--skip-existing"]) == 2
