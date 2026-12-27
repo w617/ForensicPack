@@ -159,3 +159,19 @@ def test_strict_cli(tmp_path):
     (source / "a").write_bytes(b"text")
     assert run_cli(args) == 0
     assert run_cli(args + ["--skip-existing"]) == 2
+
+
+@pytest.mark.parametrize("damage", ["truncate", "trailing", "checksum"])
+def test_zstandard_frame_must_be_complete(tmp_path, damage):
+    pytest.importorskip("zstandard")
+    from archivers import verify_archive
+    from archive_streams import tar_stream
+    path = tmp_path / "a.tar.zst"
+    with tar_stream(path, "TAR.ZST", 3) as archive:
+        info = tarfile.TarInfo("small")
+        info.size = 3
+        archive.addfile(info, io.BytesIO(b"abc"))
+    data = path.read_bytes()
+    path.write_bytes({"truncate": data[:-1], "trailing": data + b"other",
+                      "checksum": data[:-1] + bytes([data[-1] ^ 1])}[damage])
+    assert not verify_archive(path, "TAR.ZST", callbacks())
