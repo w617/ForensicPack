@@ -240,11 +240,18 @@ class HistoryWindow(tk.Toplevel):
                 destinations.append(Path(target))
             if not messagebox.askyesno("Replication", "Add another destination?", parent=self):
                 break
-        if destinations and messagebox.askyesno("Replication",
+        if not destinations:
+            return
+        resume = messagebox.askyesnocancel("Resumable replication",
+            "Keep partial archive data on the destination if interrupted? Yes resumes an existing copy "
+            "or verifies a completed delivery. No creates a fresh copy with temporary staging.", parent=self)
+        if resume is None:
+            return
+        if messagebox.askyesno("Replication",
                 f"Copy and read-back verify all recorded archive volumes to {len(destinations)} destination(s)? "
-                "New folders will be created; original evidence and archive will not be changed.", parent=self):
+                "Original evidence and archive will remain unchanged.", parent=self):
             self.start_task("Replicating and verifying archive volumes…", lambda token: replicate_run(
-                row["run_id"], destinations, archive_dir=Path(folder), token=token, store=self.store))
+                row["run_id"], destinations, archive_dir=Path(folder), token=token, store=self.store, resume=resume))
 
     def benchmark(self):
         from lab_tools import benchmark_storage
