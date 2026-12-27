@@ -76,8 +76,8 @@ def _plan(root, records, token, job_id):
     inspect(root)
     if set(files) != expected:
         raise ValueError("Verified file inventory changed before retirement.")
-    if any(record.alternate_data_streams for record in records):
-        raise ValueError("Alternate data streams recorded; preserve source for review.")
+    if any(record.alternate_data_streams or record.extended_attribute_names or record.xattr_status == "unreadable" for record in records):
+        raise ValueError("Metadata requires preservation review; preserve source for review.")
     return files, directories
 
 
