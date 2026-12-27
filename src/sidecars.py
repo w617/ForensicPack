@@ -157,6 +157,8 @@ def write_package_sidecars(
         "archive_format": config.archive_fmt,
         "archive_parts": archive_part_hashes,
         "content_verification": content_verify,
+        "embedded_manifest": [text_manifest_source.name, hash_file(text_manifest_source, ["SHA256"])["SHA256"]]
+        if config.embed_manifest_in_archive else None,
         "hash_algorithms": config.hash_algorithms,
         "case_metadata": config.case_metadata or {},
         "files": files_payload,
