@@ -12,6 +12,7 @@ from models import JobConfig
 HASH_NAMES = ["MD5", "SHA1", "SHA256", "SHA512"]
 ARCHIVE_FORMATS = ["7z", "ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST"]
 SMART_ZIP_LABEL = "Smart ZIP (mixed)"
+ADAPTIVE_ZIP_LABEL = "Adaptive ZIP"
 COMPRESSION_LEVELS = {
     "Store (0)": "0",
     "Fastest (1)": "1",
@@ -20,6 +21,7 @@ COMPRESSION_LEVELS = {
     "Maximum (7)": "7",
     "Ultra (9)": "9",
     SMART_ZIP_LABEL: "1",
+    ADAPTIVE_ZIP_LABEL: "1",
 }
 
 ARCHIVE_HASH_MODES = ["always", "skip"]
