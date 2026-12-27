@@ -204,7 +204,7 @@ def _walk_size(path: Path) -> int:
 
 def preflight_session(items: list[Path], config: JobConfig, log_cb=None) -> list[str]:
     warnings: list[str] = []
-    needs_scratch = config.archive_fmt == "7z" and config.verify_member_hashes and not config.dry_run
+    needs_scratch = config.archive_fmt == "7z" and config.verify_member_hashes and not config.stream_7z and not config.dry_run
     sizes = [_walk_size(item) for item in items] if config.preflight_space_check or needs_scratch else []
     if config.preflight_space_check:
         source_bytes = sum(sizes)
