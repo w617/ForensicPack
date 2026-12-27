@@ -83,6 +83,12 @@ def build_inventory(
 
 def _new_hasher(algorithm: str):
     normalized = algorithm.lower().replace("-", "")
+    if normalized == "blake3":
+        try:
+            from blake3 import blake3
+        except ImportError as exc:
+            raise ValueError("BLAKE3 requires the optional offline blake3 dependency") from exc
+        return blake3()
     if normalized == "md5":
         return hashlib.md5(usedforsecurity=False)
     if normalized == "sha1":
