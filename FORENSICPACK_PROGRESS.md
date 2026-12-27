@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Status:** Development in progress on dev/forensicpack-integrity. See the implementation log below. The original audit describes v2.3.5.  
+**Status:** Development in progress on dev/forensicpack-integrity. See the implementation log below. The original audit describes v2.3.5.
 **Owner:** ForensicPack maintainers  
 **Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
 
