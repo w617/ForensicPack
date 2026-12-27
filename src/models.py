@@ -53,6 +53,8 @@ class FileRecord:
     device: int | None = None
     hardlink_count: int | None = None
     alternate_data_streams: tuple[str, ...] = ()
+    extended_attribute_names: tuple[str, ...] = ()
+    xattr_status: str = "unknown"
 
     def to_manifest_dict(self, hashes: dict[str, str] | None = None) -> dict[str, object]:
         return {
@@ -70,6 +72,9 @@ class FileRecord:
             "inode": self.inode,
             "device": self.device,
             "hardlink_count": self.hardlink_count,
+            "extended_attribute_names": list(self.extended_attribute_names),
+            "xattr_status": self.xattr_status,
+            "ads_status": "not enumerated",
             "alternate_data_streams": list(self.alternate_data_streams),
             "hashes": hashes or {},
         }
