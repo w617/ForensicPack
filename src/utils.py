@@ -134,7 +134,10 @@ def split_entry_path(base_archive: Path, config: JobConfig) -> Path:
 
 def split_output_parts(base_archive: Path, config: JobConfig) -> list[Path]:
     if config.archive_fmt == "7z" and is_split_job(config):
-        return sorted(base_archive.parent.glob(f"{base_archive.name}.*"))
+        prefix = base_archive.name + "."
+        parts = [p for p in base_archive.parent.iterdir()
+                 if p.name.startswith(prefix) and re.fullmatch(r"[0-9]{3,}", p.name[len(prefix):])]
+        return sorted(parts, key=lambda p: int(p.name[len(prefix):]))
     return [base_archive] if base_archive.exists() else []
 
 
@@ -183,6 +186,8 @@ def session_profile_key(config: JobConfig) -> str:
         "embed_manifest": config.embed_manifest_in_archive,
         "case_metadata": config.case_metadata or {},
     }
+    if config.stream_7z:
+        payload["stream_7z"] = True
     raw = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
