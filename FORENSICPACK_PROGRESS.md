@@ -345,3 +345,15 @@ The changed ZIP contains an additional file and still passes ZIP CRC validation.
 4. Repeat this matrix through the proposed CLI with both algorithms. Add conflicting digest and signature, malformed PEM, missing dependency and offline-only execution. Preserve the existing digest regression cases. Require no writes to recipient inputs.
 
 Linux full suite passed 257 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Run python -m pytest -q src/test_verification_center.py -k independent_manifest_signature with cryptography installed. This checkpoint updates tests and planning only. Native signature-required mode remains open.
+
+### Examiner workspace — development build
+
+Launch with python src/forensicpack.py gui. Dashboard is now the landing page. Menu collapses the sidebar. Packaging retains the existing form, queue, verification mode, performance controls and log across navigation. Evidence browser and Job history open their existing full tools. Set case details applies metadata to the next packaging form without starting a job. Complete case retains its own prompts.
+
+- Dashboard, Verification and Chain of custody share a paged local search and run selection. Counts cover the current 50-row page. Double-click a run to inspect it in history. Refresh after external changes or short jobs. Verification shows historical results, offers the existing delivery check and leaves signer identity unverified.
+- System graphs show up to 60 samples of CPU, RAM and aggregate disk rates while Dashboard is open. Missing psutil or unavailable counters produce an unavailable state. Rates are system-wide. They do not measure a specific archive or device.
+- Chain of custody combines run and recheck timestamps with operator-entered transfers. Recording a transfer creates an additive custody_notes table in local history.db on first use. Manual notes include UTC recording time, run ID, retained manifest digest, releasing and receiving custodians and purpose. They are unsigned, editable outside the application and excluded from current bundle exports. Preserve the local database under case policy. These notes do not authenticate a handoff or change original audit files.
+
+Validation on Linux: 273 passed, 32 skipped, 6 expected failures. Ruff and compileall passed. Sixteen new headless tests cover status precedence, rate calculations, persistence, separation of run histories and rejected note inputs. The new Tk navigation smoke test requires a display and was skipped. No native GUI rendering, Windows executable or live disk counter validation here.
+
+Before release run src/test_workspace.py with a display, exercise all six sidebar destinations, theme changes and collapsed navigation at 100% and 150% scaling, verify case metadata on a disposable package and check history refresh after reverification. Confirm disk readings under load, then verify a transfer survives restart without changing retained audit bytes. Signed custody exports and integrated signer authentication remain open.
