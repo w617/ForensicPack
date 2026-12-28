@@ -14,7 +14,7 @@ COMMANDS = """storage-catalog schedule watch-once scrub set-case-policy vault-st
 remote-send remote-restore replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
-lab-import lab-list lab-policy""".split()
+lab-import lab-list lab-policy lab-assign lab-check""".split()
 
 
 def forms():

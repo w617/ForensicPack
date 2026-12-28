@@ -191,6 +191,18 @@ def test_lab_authority(setup, tmp_path, monkeypatch):
     incoming.write_bytes(first.read_bytes())
     assert collect(inbox, trust, store=central)["reports"][0]["status"] == "accepted"
     assert collect(inbox, trust, store=central)["reports"] == []
+    from lab_assignment import issue, execute
+    request = tmp_path / "assignment"
+    issue("A", result.run_id, secret, public, request, store=central)
+    with pytest.raises(ValueError):
+        execute("B", request, public, *keys[0])
+    with pytest.raises(ValueError):
+        execute("A", request, public, *keys[1])
+    with pytest.raises(ValueError):
+        execute("A", request, keys[1][1], *keys[0])
+    assert execute("A", request, public, *keys[0])["status"] == "pass"
+    with pytest.raises(ValueError, match="already claimed"):
+        execute("A", request, public, *keys[0])
     incoming.write_bytes(second.read_bytes())
     assert collect(inbox, trust, store=central)["status"] == "review"
     assert incoming.read_bytes() == second.read_bytes()

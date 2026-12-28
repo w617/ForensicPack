@@ -218,6 +218,18 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_argument("--station-key", type=Path, help="Workstation public key")
     policy.add_argument("--reason", default="")
     policy.add_argument("--expected-head")
+    for operation in ("lab-assign", "lab-check"):
+        job = sub.add_parser(operation, help="Issue or accept one signed, 24-hour integrity check")
+        job.add_argument("--station", required=True)
+        job.add_argument("--admin-public", type=Path, required=True, help="Independently trusted administrator PEM")
+        if operation == "lab-assign":
+            job.add_argument("--run", required=True)
+            job.add_argument("--admin-key", type=Path, required=True)
+            job.add_argument("--output", type=Path, required=True)
+        else:
+            job.add_argument("--input", type=Path, required=True)
+            job.add_argument("--station-key", type=Path, required=True, help="Station private PEM")
+            job.add_argument("--station-public", type=Path, required=True)
     sub.add_parser("lab-list", help="Latest accepted workstation reports per run")
     for operation in ("lab-export", "lab-import"):
         lab = sub.add_parser(operation, help="Offline signed workstation rollup")
@@ -314,11 +326,19 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"lab-list", "lab-import", "lab-export", "lab-policy"}:
+    if args.command in {"lab-assign", "lab-check", "lab-list", "lab-import", "lab-export", "lab-policy"}:
         import sqlite3
         from lab_registry import export_report, ingest, register
         try:
-            if args.command == "lab-policy":
+            if args.command == "lab-assign":
+                from lab_assignment import issue
+                report = issue(args.station, args.run, args.admin_key, args.admin_public, args.output)
+            elif args.command == "lab-check":
+                from lab_assignment import execute
+                report = execute(args.station, args.input, args.admin_public, args.station_key, args.station_public)
+                print(json.dumps(report, indent=2))
+                return 0 if report["status"] == "pass" else 1
+            elif args.command == "lab-policy":
                 from lab_policy import change, status
                 if args.action == "status":
                     report = status(expected_head=args.expected_head)

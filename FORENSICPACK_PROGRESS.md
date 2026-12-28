@@ -581,3 +581,9 @@ Linux virtual-display suite 366 passed, three skipped (Windows NTFS and locks). 
 verify-delivery, desktop Operations and recipient_verify accept --signer-chain (leaf first), --trust-roots (independent anchors) and optionally --crls. The signer must also match the pinned public key verified against the exact manifest. Requires trusted OpenSSL with codesign purpose support. Strict verification uses the current clock. No revocation claim without CRLs and no historical timestamp claim. Existing key-only and digest modes remain available.
 
 Linux targeted tests 48 passed, one skipped. Generated ECDSA CA and signing leaf passed with and without a current CRL. Key mismatch and revocation failed. Other platform providers remain untested.
+
+### Offline workstation assignment
+
+Lab administrators can issue lab-assign for a run previously reported by a currently enrolled key. Deliver the signed file to that workstation. lab-check requires an independently provisioned administrator public key, matching workstation keys, local history and an unexpired 24-hour request. The only permitted action is a retained integrity check. No arbitrary commands, evidence relocation or deletion. Local claims prevent duplicate execution across restarts. Preserve the claim database and provision trusted clocks. Interrupted claims require review and a new request. Offline stations cannot learn about revocations automatically.
+
+Both commands are in Operations. Linux display and large-file suite passed 367, skipped three Windows cases. Tested enrollment, issuance, wrong workstation, wrong station key, wrong authority, successful check and replay refusal.
