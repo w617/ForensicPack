@@ -338,3 +338,63 @@ def test_large_native_split_archive_roundtrip(evidence):
     assert result.status == "success", result.warnings
     assert len(list(evidence[2].glob("*.7z.*"))) >= 2
     assert reverify_run(result.run_id)["status"] == "pass"
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("payload", "hash mismatches"),
+    ("manifest", "hash mismatches"),
+    ("omit_manifest", "missing members"),
+    ("omit_payload", "missing members"),
+    ("extra", "Unexpected member"),
+    ("duplicate", "Duplicate ZIP member"),
+])
+def test_offline_zip_integrity_layers(evidence, tmp_path, change, reason):
+    from content_verification import verify_archive_member_hashes
+    from models import FileRecord
+    from utils import ADAPTIVE_ZIP_LABEL
+
+    result = package(evidence, compress_level_label=ADAPTIVE_ZIP_LABEL, embed_manifest_in_archive=True)
+    original = Path(result.archive_path)
+    retained = Path(result.external_manifest_json)
+    saved = {p: p.read_bytes() for p in (original, retained, Path(result.audit_log_path),
+                                         Path(result.manifest_path))}
+    metadata = json.loads(saved[retained])
+    entry, = metadata["files"]
+    payload = entry["archive_path"]
+    manifest = metadata["embedded_manifest"][0]
+    record = FileRecord(Path(payload), entry["relative_path"], payload, entry["size"], "", "")
+    source, _, output = evidence
+    source.rename(tmp_path / "unavailable")
+
+    def check_members(path):
+        return verify_archive_member_hashes(
+            path, [record], {record.path: entry["hashes"]}, config_for(source, output),
+            CancellationToken(), callbacks(), 0, embedded=metadata["embedded_manifest"])
+
+    assert check_members(original)[0]
+    assert reverify_run(result.run_id)["status"] == "pass"
+    copy = tmp_path / "delivery" / original.name
+    copy.parent.mkdir()
+    with zipfile.ZipFile(original) as src, zipfile.ZipFile(copy, "w") as dst:
+        for member in src.infolist():
+            name = member.filename
+            if (change == "omit_manifest" and name == manifest) or (change == "omit_payload" and name == payload):
+                continue
+            data = src.read(member)
+            if (change == "payload" and name == payload) or (change == "manifest" and name == manifest):
+                data = bytes([data[0] ^ 1]) + data[1:]
+            dst.writestr(name, data)
+        if change == "extra":
+            dst.writestr("case/extra.txt", b"extra")
+        if change == "duplicate":
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                dst.writestr(payload, src.read(payload))
+
+    with zipfile.ZipFile(copy) as archive:
+        assert archive.testzip() is None
+    ok, message, _ = check_members(copy)
+    assert not ok and reason in message, message
+    checked = reverify_run(result.run_id, archive_dir=copy.parent)
+    assert checked["status"] == "failed" and "Archive SHA256 mismatch" in checked["message"]
+    assert HistoryStore().get(result.run_id)["verification"] == "PASS"
+    assert all(path.read_bytes() == data for path, data in saved.items())
