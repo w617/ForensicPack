@@ -171,6 +171,13 @@ def build_parser() -> argparse.ArgumentParser:
         v.add_argument("--cross-case", action="store_true", help="Use shared object pool")
         if operation == "vault-restore":
             v.add_argument("--output", type=Path, required=True)
+    timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
+    timer.add_argument("action", choices=["watch", "scrub", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("--name")
+    timer.add_argument("--every", type=int, default=86400, help="Seconds after each completion")
+    timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")
+    timer.add_argument("--watch", type=Path, nargs=2, metavar=("ROOT", "OUTPUT"))
+    timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
@@ -221,11 +228,14 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
+    if args.command in {"schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
-            if args.command.startswith("vault-"):
+            if args.command == "schedule":
+                from local_schedule import schedule
+                report = schedule(args)
+            elif args.command.startswith("vault-"):
                 from vault import vault
                 report = vault(args.run, args.vault, args.cross_case, getattr(args, "output", None))
             elif args.command == "set-case-policy":

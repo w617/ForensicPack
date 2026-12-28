@@ -61,3 +61,22 @@ def test_recovery(package, tmp_path):
     (directory / "repair.par2").write_bytes(b"bad parity")
     assert run_cli(args + ["--index-sha256", pin]) == 1
     assert not failed.exists()
+
+
+def test_scheduled_scrub(package, tmp_path):
+    from history import HistoryStore
+    run, archive = package
+    name = ["--name", "daily"]
+    assert run_cli(["schedule", "scrub", "--run", run, *name]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(HistoryStore().events(run)) == 1
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(HistoryStore().events(run)) == 1
+    with HistoryStore().connect() as db:
+        db.execute("UPDATE local_schedule SET state='running',due=0")
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(HistoryStore().events(run)) == 1
+    assert run_cli(["schedule", "acknowledge", *name]) == 0
+    assert run_cli(["schedule", "resume", *name]) == 0
+    archive.write_bytes(b"damage")
+    assert run_cli(["schedule", "tick"]) == 1

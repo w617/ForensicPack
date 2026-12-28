@@ -53,3 +53,27 @@ def test_marker_cannot_select_parent_or_watch_root(tmp_path, monkeypatch):
     assert result["status"] == "review"
     assert all(row["status"] == "review" for row in result["results"])
     assert not list(output.iterdir())
+
+
+def test_recurring_watch(tmp_path, monkeypatch):
+    from cli import run_cli
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    root, output = tmp_path / "watch", tmp_path / "delivery"
+    output.mkdir()
+    case = root / "incoming"
+    case.mkdir(parents=True)
+    sample = case / "file.txt"
+    sample.write_bytes(b"sample")
+    marker = root / "incoming.ready.json"
+    marker.write_text('{"case_id":"A"}')
+    for path in (sample, marker, case):
+        os.utime(path, (1000000000, 1000000000))
+    name = ["--name", "intake"]
+    assert run_cli(["schedule", "watch", *name, "--watch", str(root), str(output)]) == 0
+    assert run_cli(["schedule", "pause", *name]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    assert not list(output.iterdir())
+    assert run_cli(["schedule", "resume", *name]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(list(output.glob("watch-*"))) == 1
+    assert sample.read_bytes() == b"sample"
