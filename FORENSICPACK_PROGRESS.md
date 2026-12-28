@@ -533,3 +533,9 @@ Tk acceptance covered filtered results, selection clearing, size sorting, select
 Dashboard, Verification and Chain of custody now count the full current search before paging. Choose All, Failed, Review, Incomplete, Unchecked or Verified. Incomplete is an overlapping workflow filter and does not establish that a process stopped. Historical checks do not verify current media. Search and counts share a SQLite read snapshot, use the latest verification event and load detailed records only for the visible page. Filtering is synchronous and large registry latency remains unbenchmarked.
 
 Synthetic 57-run test confirmed an older failed check beyond page one, partial last page, literal wildcard handling and incomplete counts. Tk navigation confirmed empty-result selection clearing and reopening an incomplete job. Linux display-enabled large regression with real 7-Zip and PAR2 passed 354, skipped three Windows-only tests and emitted one pytest plugin deprecation warning. Ruff and whitespace checks passed.
+
+### Large history performance
+
+SQLite now groups dashboard counts before loading page details and indexes the stable start-time/run-ID order. A parity test compares all six filters against the existing desktop classification over 180 combinations, including same-time verification events, pagination and stable ordering. Keep both classifications aligned when adding statuses.
+
+Local synthetic benchmark on 50,000 runs and 10,000 failed checks, four first-page queries per filter, median elapsed time excluding fixture and index creation. All decreased from 142 to 74 ms and Failed from 130 to 107 ms. This measures local queries only. Large searches still run synchronously and the new index consumes disk space. Display-enabled Linux regression with large split-volume tests passed 355, skipped three Windows-only cases and emitted one plugin warning. Ruff and whitespace checks passed.

@@ -35,6 +35,7 @@ class HistoryStore:
                     checksum_path TEXT DEFAULT '', reports_json TEXT DEFAULT '[]', result_json TEXT DEFAULT '{}'
                 );
                 CREATE INDEX IF NOT EXISTS history_started ON runs(started_utc DESC);
+                CREATE INDEX IF NOT EXISTS history_page ON runs(started_utc DESC,run_id DESC);
                 CREATE INDEX IF NOT EXISTS history_case ON runs(case_id, evidence_id);
                 CREATE TABLE IF NOT EXISTS verification_events (
                     event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, checked_utc TEXT NOT NULL,

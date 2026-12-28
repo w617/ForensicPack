@@ -191,3 +191,32 @@ def test_filter_navigation(tmp_path, monkeypatch):
         assert ws.filters["Incomplete"].instate(["disabled"])
     finally:
         app.destroy()
+
+
+def test_dashboard_filter_parity(tmp_path):
+    from itertools import product
+    from gui_components.workspace import dashboard_page, FILTERS
+    db = HistoryStore(tmp_path / "checks.db")
+    expected = {key: set() for key in FILTERS}
+    with db.connect() as conn:
+        for i, (status, structure, member, check) in enumerate(product(
+                ("success", "failed", "warning", "running/incomplete"),
+                ("pass", "FAILED", ""), ("PASS", "FAIL (hash)", ""), (None, "Pass", "FAILED", "fail", "cancelled"))):
+            run = f"r{i:04}"
+            conn.execute("""INSERT INTO runs(run_id,started_utc,case_name,run_dir,status,verification,content_verification)
+                            VALUES(?,'same','sample','',?,?,?)""", (run, status, structure, member))
+            if check:
+                for suffix, result in (("a", "warning"), ("b", check)):
+                    conn.execute("INSERT INTO verification_events VALUES(?,?,'same',?,'')", (run + suffix, run, result))
+            label = disposition(dict(status=status, verification=structure, content_verification=member, last_check=check))
+            expected[label].add(run)
+            expected["All"].add(run)
+            if status == "running/incomplete":
+                expected["Incomplete"].add(run)
+    for key, runs in expected.items():
+        ids = []
+        for offset in range(0, len(runs) + 1, 50):
+            page, totals = dashboard_page(db, "sample", key, offset)
+            assert totals == {name: len(values) for name, values in expected.items()}
+            ids.extend(row["run_id"] for row in page)
+        assert ids == sorted(runs, reverse=True)

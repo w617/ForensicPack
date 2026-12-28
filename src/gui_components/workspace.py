@@ -36,24 +36,40 @@ def dashboard_page(store, query, selected, offset):
     pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     with store.connect() as db:
         db.execute("BEGIN")
-        cursor = db.execute("""SELECT run_id,status,verification,content_verification,
-            (SELECT status FROM verification_events v WHERE v.run_id=runs.run_id
-             ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1) AS last_check
-            FROM runs WHERE :empty OR case_name LIKE :term ESCAPE '\\' OR case_id LIKE :term ESCAPE '\\'
-            OR evidence_id LIKE :term ESCAPE '\\' OR archive_path LIKE :term ESCAPE '\\'
-            OR run_id LIKE :term ESCAPE '\\' ORDER BY started_utc DESC, run_id DESC""",
-            {"empty": not query, "term": pattern})
+        # Avoid crossing the Python boundary for every historical run. Keep the
+        # count query unordered and load full report fields only for visible IDs.
+        matches = "" if not query else """WHERE case_name LIKE :term ESCAPE '\\'
+            OR case_id LIKE :term ESCAPE '\\' OR evidence_id LIKE :term ESCAPE '\\'
+            OR archive_path LIKE :term ESCAPE '\\' OR run_id LIKE :term ESCAPE '\\'"""
+        latest = """(SELECT status FROM verification_events v WHERE v.run_id=runs.run_id
+                     ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1)"""
+        # Mirrors disposition(), including precedence of failed checks over warnings.
+        category = """CASE
+            WHEN status='failed' OR upper(verification) LIKE 'FAIL%' OR upper(content_verification) LIKE 'FAIL%'
+                THEN 'Failed'
+            ELSE CASE lower(coalesce(last_check,''))
+                WHEN 'failed' THEN 'Failed' WHEN 'fail' THEN 'Failed'
+                WHEN 'pass' THEN CASE WHEN status='success' THEN 'Verified' ELSE 'Review' END
+                WHEN '' THEN CASE WHEN status!='success' THEN 'Review'
+                    WHEN upper(verification)='PASS' AND upper(content_verification)='PASS' THEN 'Verified'
+                    ELSE 'Unchecked' END
+                ELSE 'Review' END END"""
+        source = f"""SELECT run_id,started_utc,status,verification,content_verification,
+                    {latest} AS last_check FROM runs {matches}"""
+        args = {"term": pattern, "label": selected, "offset": offset}
         totals = dict.fromkeys(FILTERS, 0)
-        page = {}
-        for row in cursor:
-            label = disposition(dict(row))
-            incomplete = row["status"] == "running/incomplete"
-            matches = selected in ("All", label) or (selected == "Incomplete" and incomplete)
-            if matches and offset <= totals[selected] < offset + 50:
-                page[row["run_id"]] = row["last_check"]
-            totals["All"] += 1
-            totals[label] += 1
-            totals["Incomplete"] += int(incomplete)
+        for label, count, incomplete in db.execute(
+                f"""SELECT {category}, count(*), sum(status='running/incomplete')
+                    FROM ({source}) GROUP BY 1""", args):
+            totals[label] = count
+            totals["All"] += count
+            totals["Incomplete"] += incomplete
+        if offset >= totals[selected]:
+            return [], totals
+        predicate = {"All": "", "Incomplete": "WHERE status='running/incomplete'"}.get(
+            selected, f"WHERE {category}=:label")
+        page = dict(db.execute(f"""SELECT run_id,last_check FROM ({source}) {predicate}
+                         ORDER BY started_utc DESC,run_id DESC LIMIT 50 OFFSET :offset""", args))
         rows = {}
         if page:
             params = ",".join("?" for _ in page)
