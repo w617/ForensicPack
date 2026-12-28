@@ -152,6 +152,10 @@ def build_parser() -> argparse.ArgumentParser:
     catalog = sub.add_parser("storage-catalog", help="Catalog retained packages and logical duplicate estimates")
     catalog.add_argument("--cross-case", action="store_true", help="Explicitly include cross-case duplicate estimates")
     catalog.add_argument("--target", action="append", nargs=2, metavar=("TIER", "PATH"), default=[])
+    watch = sub.add_parser("watch-once", help="Package explicitly marked stable cases once; no automatic retry")
+    watch.add_argument("--watch-root", type=Path, required=True)
+    watch.add_argument("--output-root", type=Path, required=True)
+    watch.add_argument("--minimum-age", type=int, default=60)
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
@@ -189,7 +193,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"set-case-policy", "storage-catalog", "scrub"}:
+    if args.command in {"set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
@@ -198,6 +202,9 @@ def run_cli(argv: list[str] | None = None) -> int:
             elif args.command == "storage-catalog":
                 report = catalog(include_cross_case=args.cross_case)
                 report["targets"] = storage_targets(args.target)
+            elif args.command == "watch-once":
+                from watch_intake import watch_once
+                report = watch_once(args.watch_root, args.output_root, minimum_age=args.minimum_age)
             else:
                 report = scrub(args.run)
             print(json.dumps(report, indent=2))
