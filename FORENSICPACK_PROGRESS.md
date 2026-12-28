@@ -515,3 +515,9 @@ At the trusted central workstation use lab-policy initialize --admin-key PRIVATE
 The administrator signs policy changes and enrolled workstations sign reports. No server or private key storage required. Verify public keys independently. Restrict local database and bootstrap access with OS permissions. Signatures cannot prevent an attacker with database replacement access from replacing the trust root or reverting the entire registry. This is workstation authorization, not multi-user OS isolation. Central administrator key succession and fleet distribution remain open.
 
 Synthetic tests exercised enrollment, role separation, revocation, rotation, stale head, policy truncation, rollback of invalid initialization and historical record retention. Corrected optional dependency handling after a regression test exposed public-key access before the dependency check. Display-enabled Linux large suite 349 passed, 3 Windows-only skips, one plugin warning. Ruff passed. Prior f7cec8d GitHub Windows and Linux builds succeeded, macOS canceled.
+
+### Lab administration desktop
+
+Storage activity > Lab administration displays the current administrator fingerprint, policy head, enrolled count and signed change history with station and reason filtering. Initialize, enroll, rotate, revoke and import use the same checks as the CLI. Review fingerprints independently before confirming. Selected key and previous policy head are checked again during the write transaction. If signature verification fails, refreshing clears the view and disables operations. Private keys are selected per change.
+
+Tk test used synthetic keys and injected choices, exercising cancellation, initialization, enrollment, filtering, stale policy refusal and controls disabled after tampering. Linux display-enabled large regression 350 passed, 3 Windows-only skips and one plugin warning. Ruff and whitespace checks passed. No live lab configuration changed.

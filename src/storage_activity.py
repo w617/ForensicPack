@@ -51,6 +51,8 @@ def monitor(app):
     tk.Label(bar, text="Storage activity", font=("Segoe UI", 17, "bold"),
              bg=theme.BG, fg=theme.FG).pack(side="left")
     ttk.Button(bar, text="Refresh", command=lambda: refresh()).pack(side="right")
+    from lab_dialog import lab_dialog
+    ttk.Button(bar, text="Lab administration", command=lambda: lab_dialog(win)).pack(side="right", padx=8)
     ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
     ttk.Label(bar, text="Filter").pack(side="right")
     tk.Label(win, textvariable=summary, bg=theme.BG, fg=theme.FG2).pack(anchor="w", padx=20)

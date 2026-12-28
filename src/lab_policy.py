@@ -77,7 +77,7 @@ def status(store=None, expected_head=None):
         return state
 
 
-def change(action, private, public, reason, station=None, workstation=None, *, store=None):
+def change(action, private, public, reason, station=None, workstation=None, *, store=None, expected_head=None, expected_key=None):
     reason = reason.strip()
     if not reason or len(reason) > 250 or not reason.isprintable():
         raise ValueError("Enter a printable reason of 1–250 characters")
@@ -86,6 +86,8 @@ def change(action, private, public, reason, station=None, workstation=None, *, s
     with (store or HistoryStore()).connect() as db:
         db.execute("BEGIN IMMEDIATE")
         state = read_state(db)
+        if expected_head is not None and state.get("head") != expected_head:
+            raise ValueError("Policy changed. Refresh before signing.")
         if action == "initialize":
             if state["managed"] or station or workstation:
                 raise ValueError("Policy already enabled or unexpected workstation")
@@ -104,6 +106,8 @@ def change(action, private, public, reason, station=None, workstation=None, *, s
                 key = public_id(Path(workstation).read_bytes())
             else:
                 raise ValueError("Check action and workstation key")
+        if expected_key is not None and key != expected_key:
+            raise ValueError("Selected key changed. Review the fingerprint again.")
         event = dict(schema=SCHEMA, sequence=len(state["events"]) + 1, previous=state["head"],
                      utc=utc_now(), action=action, station=station, key=key, reason=reason)
         _apply(state, event)

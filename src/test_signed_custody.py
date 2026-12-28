@@ -202,3 +202,52 @@ def test_lab_authority(setup, tmp_path, monkeypatch):
         db.execute("DELETE FROM lab_changes WHERE seq=4")
     with pytest.raises(ValueError, match="Incomplete"):
         ingest("A", third, keys[1][1], store=central)
+
+
+def test_lab_window(setup, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    import lab_dialog
+    from lab_policy import status, change
+    central, _, keys = setup
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        win = lab_dialog.lab_dialog(root, central)
+        root.update()
+        frame = win.winfo_children()[0]
+        controls = [w for child in frame.winfo_children() for w in child.winfo_children()]
+        buttons = {w.cget("text"): w for w in controls if isinstance(w, ttk.Button)}
+        tree = next(w for w in controls if isinstance(w, ttk.Treeview))
+        query = next(w for w in controls if isinstance(w, ttk.Entry))
+        files = iter([keys[0][1], keys[0][1], keys[0][0], keys[1][1], keys[0][1], keys[0][0]])
+        responses = iter(["cancel", "initialize", "DESK1", "enroll"])
+        confirmations = iter([False, True, True])
+        errors = []
+        monkeypatch.setattr(lab_dialog.filedialog, "askopenfilename", lambda **kw: str(next(files)))
+        monkeypatch.setattr(lab_dialog.simpledialog, "askstring", lambda *a, **kw: next(responses))
+        monkeypatch.setattr(lab_dialog.messagebox, "askyesno", lambda *a, **kw: next(confirmations))
+        monkeypatch.setattr(lab_dialog.messagebox, "showerror", lambda *a, **kw: errors.append(a))
+        assert buttons["Enroll"].instate(["disabled"])
+        buttons["Initialize"].invoke()
+        assert not status(central)["managed"]
+        buttons["Initialize"].invoke()
+        initial = status(central)
+        assert initial["managed"] and buttons["Initialize"].instate(["disabled"])
+        buttons["Enroll"].invoke()
+        root.update()
+        assert not errors and len(tree.get_children()) == 2
+        assert "DESK1" in status(central)["stations"]
+        query.insert(0, "desk1")
+        assert len(tree.get_children()) == 1
+        with pytest.raises(ValueError, match="Policy changed"):
+            change("revoke", *keys[0], "stale", "DESK1", store=central, expected_head=initial["head"])
+        with central.connect() as db:
+            db.execute("UPDATE lab_changes SET signature=? WHERE seq=1", (b"bad",))
+        buttons["Refresh"].invoke()
+        root.update()
+        assert not tree.get_children() and buttons["Import report"].instate(["disabled"])
+    finally:
+        root.destroy()
