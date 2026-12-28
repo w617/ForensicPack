@@ -58,7 +58,11 @@ def monitor(app):
     ttk.Button(bar, text="Lab administration", command=lambda: lab_dialog(win)).pack(side="right", padx=8)
     ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
     ttk.Label(bar, text="Filter").pack(side="right")
-    tk.Label(win, textvariable=summary, bg=theme.BG, fg=theme.FG2).pack(anchor="w", padx=20)
+    from schedule_calendar import calendar_window
+    tools = ttk.Frame(win)
+    tools.pack(fill="x", padx=20)
+    ttk.Button(tools, text="Schedule calendar", command=lambda: calendar_window(win)).pack(side="right")
+    ttk.Label(tools, textvariable=summary).pack(side="left")
     frame = ttk.Frame(win)
     frame.pack(fill="both", expand=True, padx=20, pady=10)
     tree = ttk.Treeview(frame, columns=("Time (UTC)", "Action", "Run or schedule", "State"),

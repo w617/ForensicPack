@@ -1,4 +1,5 @@
 """Opt-in foreground scheduler. No shell commands or background service install."""
+import datetime as dt
 import json
 import time
 from pathlib import Path
@@ -9,6 +10,24 @@ from lifecycle import scrub
 from watch_intake import watch_once
 
 
+def first_due(args):
+    now = int(time.time())
+    when = getattr(args, "at_utc", None)
+    if when:
+        if args.delay:
+            raise ValueError("Choose a UTC start or a delay")
+        try:
+            start = dt.datetime.strptime(when, "%Y-%m-%d %H:%M").replace(tzinfo=dt.timezone.utc)
+        except ValueError as exc:
+            raise ValueError("Use YYYY-MM-DD HH:MM in UTC") from exc
+        delay = int(start.timestamp()) - now
+    else:
+        delay = args.delay
+    if not 0 <= delay <= 31536000:
+        raise ValueError("Choose a start between now and 365 days from now")
+    return now + delay
+
+
 def schedule(args):
     store = HistoryStore()
     action = args.action
@@ -17,8 +36,7 @@ def schedule(args):
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
         if action in ("watch", "scrub", "replicate", "remote", "collect"):
-            if not 0 <= args.delay <= 31536000:
-                raise ValueError("Delay must be 0 to 31536000 seconds")
+            due = first_due(args)
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
             if action == "collect":
@@ -48,7 +66,7 @@ def schedule(args):
                     medium(args.root, args.media)
                     config.update(root=str(args.root.absolute()), tier=args.tier, media=args.media, days=args.days)
             db.execute("INSERT INTO local_schedule VALUES(?,?,?,?,?,?,?)",
-                       (args.name, json.dumps(config), args.every, int(time.time()) + args.delay,
+                       (args.name, json.dumps(config), args.every, due,
                         "enabled", utc_now(), "{}"))
         if action in ("pause", "resume", "acknowledge"):
             previous, state = {"pause": ("enabled", "paused"), "resume": ("paused", "enabled"),

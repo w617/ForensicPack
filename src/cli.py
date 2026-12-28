@@ -259,6 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--days", type=int, default=0, help="Minimum age since package completion")
     timer.add_argument("--name")
     timer.add_argument("--every", type=int, default=86400, help="Seconds after each completion")
+    timer.add_argument("--at-utc", help="First run in UTC, YYYY-MM-DD HH:MM")
     timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")
     timer.add_argument("--watch", type=Path, nargs=2, metavar=("ROOT", "OUTPUT"))
     timer.add_argument("--run", action="append")

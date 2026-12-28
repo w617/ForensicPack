@@ -605,3 +605,9 @@ These are application checks. Use OS ACLs for history, trust anchors, drop direc
 At d054b45 GitHub run 52410716943 reported successful Windows and Linux jobs and queued macOS. Run 52410594238 passed all three on the prior revision. These jobs predate the stronger gate below.
 
 Before uploading development builds, execute the standard-user desktop binary to package one synthetic case. Disconnect the source and sender state, verify with the independent executable, then require rejection after appending a byte to the synthetic ZIP. Confirm the original sample remains unchanged. The Linux frozen build passed locally. The new gate and bundled scheduler definition generator still require native CI results. No physical hardware or installer validation implied.
+
+### UTC schedule calendar and focused forms
+
+Storage activity → Schedule calendar shows enabled next-run counts by date, a date-filtered schedule table, last outcome, pause and resume controls, and creation with a prefilled UTC date. Counts exclude paused and running jobs. The table retains their recorded due values. No recurring predictions. A scheduler is still required. Schedule forms show fields for the selected action. CLI --at-utc "YYYY-MM-DD HH:MM" allows starts up to 365 days ahead, incompatible with nonzero --delay. Intervals continue to run from completion.
+
+Linux Xvfb full suite including large split volumes, SoftHSM and loopback SFTP passed 372, four Windows-only tests skipped. Earlier run exposed a Tk variable cleanup warning. Forms now release bindings on destruction and lock inputs during child work. Clean rerun and Ruff passed. Actual window captured with synthetic schedules. Windows/macOS calendar appearance pending.

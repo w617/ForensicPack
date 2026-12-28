@@ -57,7 +57,15 @@ def worker(args, pipe):
     pipe.close()
 
 
-def operations(parent):
+SCHEDULE_FIELDS = {
+    "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
+    "remote": {"run", "config", "remote"}, "replicate": {"run", "root", "media", "tier", "days"},
+}
+LABELS = {"at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
+          "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
+
+
+def operations(parent, initial="storage-catalog", first_run=""):
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Operations")
     win.geometry(f"900x{min(780, win.winfo_screenheight()-90)}")
@@ -66,17 +74,17 @@ def operations(parent):
     choices = forms()
     selector = ttk.Combobox(panel, values=list(choices), state="readonly")
     selector.pack(fill="x")
-    selector.current(0)
+    selector.set(initial)
     description = ttk.Label(panel, wraplength=780)
     description.pack(anchor="w", pady=8)
     form = ttk.Frame(panel)
     form.pack(fill="x")
     form.columnconfigure(1, weight=1)
     fields = []
-    status = tk.StringVar(value="Ready")
     bar = ttk.Frame(panel)
     bar.pack(fill="x", pady=8)
-    ttk.Label(bar, textvariable=status).pack(side="left")
+    status = ttk.Label(bar, text="Ready")
+    status.pack(side="left")
     result = ScrolledText(panel, height=8, wrap="word", state="disabled")
     result.pack(fill="both", expand=True)
 
@@ -86,7 +94,7 @@ def operations(parent):
         result.insert("1.0", value)
         result.configure(state="disabled")
 
-    def render(event=None):
+    def render(event=None, action="watch"):
         fields.clear()
         for widget in form.winfo_children():
             widget.destroy()
@@ -94,14 +102,31 @@ def operations(parent):
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
         show(parser.format_help())
-        status.set("Ready")
+        status.configure(text="Ready")
+        scheduled = selector.get() == "schedule"
+        required = set()
+        visible = {"action"}
+        if scheduled:
+            if action in SCHEDULE_FIELDS:
+                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days"})
+                visible |= SCHEDULE_FIELDS[action] | {"name", "at_utc", "delay", "every"}
+            elif action in {"pause", "resume", "acknowledge"}:
+                visible.add("name")
+                required.add("name")
+            description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
+                                  "Leave both empty for the next scheduler poll. One run ID per line. "
+                                  "Remote transfers pause after one attempt. Stop all runners before acknowledging a crash.")
         for row, a in enumerate(parser._actions):
+            if scheduled and a.dest not in visible:
+                continue
             if a.dest in ("help", "ask_password"):
                 continue
-            label = a.dest.replace("_", " ").capitalize() + (" *" if a.required else "")
+            label = LABELS.get(a.dest, a.dest.replace("_", " ").capitalize())
+            if a.required or a.dest in required:
+                label += " *"
             ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=5)
             if a.nargs == 0:
-                var = tk.BooleanVar()
+                var = tk.BooleanVar(form)
                 widget = ttk.Checkbutton(form, variable=var)
                 getter = var.get
             elif isinstance(a, argparse._AppendAction):
@@ -111,8 +136,15 @@ def operations(parent):
                 widget = ttk.Combobox(form, state="readonly", values=[
                     v for v in a.choices if v != "serve"])
                 getter = widget.get
+                if scheduled and a.dest == "action":
+                    widget.set(action)
+                    widget.bind("<<ComboboxSelected>>", lambda e: render(action=e.widget.get()))
             else:
-                var = tk.StringVar()
+                var = tk.StringVar(form)
+                if scheduled and a.dest == "at_utc":
+                    var.set(first_run)
+                if scheduled and a.dest == "every":
+                    var.set(str(a.default))
                 widget = ttk.Entry(form, textvariable=var)
                 getter = var.get
                 if a.type is Path:
@@ -128,7 +160,14 @@ def operations(parent):
 
     def start():
         try:
-            args = arguments(selector.get(), [(a, get()) for a, get in fields])
+            values = [(a, get()) for a, get in fields]
+            if selector.get() == "schedule":
+                action = dict((a.dest, v) for a, v in values)["action"]
+                required = SCHEDULE_FIELDS.get(action, set()) - {"days"}
+                for a, value in values:
+                    if a.dest in required | {"name"} and not value.strip():
+                        raise ValueError(f"Enter {a.dest}")
+            args = arguments(selector.get(), values)
         except ValueError as exc:
             return messagebox.showerror("Check fields", str(exc), parent=win)
         if not messagebox.askyesno("Confirm operation", "\n".join(args), parent=win, default="no"):
@@ -143,10 +182,13 @@ def operations(parent):
             return show(str(exc))
         finally:
             tx.close()
+        states = [(w, str(w.cget("state"))) for w in form.winfo_children() if not isinstance(w, ttk.Label)]
+        for widget, _ in states:
+            widget.configure(state="disabled")
         selector.configure(state="disabled")
         button.configure(state="disabled")
         win.protocol("WM_DELETE_WINDOW", win.bell)
-        status.set("Running • Keep ForensicPack open")
+        status.configure(text="Running • Keep ForensicPack open")
         show("")
 
         def poll():
@@ -159,15 +201,18 @@ def operations(parent):
                 code, report = 1, "Worker stopped unexpectedly. Inspect retained records before retrying."
             rx.close()
             job.join()
-            status.set("Review required" if code or job.exitcode else "Command completed • Review results below")
+            status.configure(text="Review required" if code or job.exitcode else "Command completed • Review results below")
             show(report)
             win.protocol("WM_DELETE_WINDOW", win.destroy)
+            for widget, state in states:
+                widget.configure(state=state)
             selector.configure(state="readonly")
             button.configure(state="normal")
         win.after(100, poll)
 
     button = ttk.Button(bar, text="Review and run", command=start)
     button.pack(side="right")
+    win.bind("<Destroy>", lambda e: fields.clear() if e.widget is win else None)
     selector.bind("<<ComboboxSelected>>", render)
     render()
     return win
