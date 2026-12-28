@@ -539,3 +539,9 @@ Synthetic 57-run test confirmed an older failed check beyond page one, partial l
 SQLite now groups dashboard counts before loading page details and indexes the stable start-time/run-ID order. A parity test compares all six filters against the existing desktop classification over 180 combinations, including same-time verification events, pagination and stable ordering. Keep both classifications aligned when adding statuses.
 
 Local synthetic benchmark on 50,000 runs and 10,000 failed checks, four first-page queries per filter, median elapsed time excluding fixture and index creation. All decreased from 142 to 74 ms and Failed from 130 to 107 ms. This measures local queries only. Large searches still run synchronously and the new index consumes disk space. Display-enabled Linux regression with large split-volume tests passed 355, skipped three Windows-only cases and emitted one plugin warning. Ruff and whitespace checks passed.
+
+### Background workspace searches
+
+Dashboard, Verification and Chain of custody run their paginated searches on a worker with a separate database connection. Tk polls for results and discards stale requests. Rapid changes retain only the latest pending search. An active query still runs to completion, so a new search can wait behind it. The existing detail timeline still loads synchronously.
+
+A controlled Tk test blocked the first query while navigating through Packaging to Verification, then verified that only the latest search ran next and populated the table. Display-enabled Linux regression with large archive tests passed 356, skipped three Windows-only cases and emitted one plugin deprecation warning. Changed files passed Ruff and whitespace checks.

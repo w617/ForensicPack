@@ -1,4 +1,6 @@
 """Local examiner workspace. Original package controls stay alive across navigation."""
+import queue
+import threading
 import sqlite3
 import time
 import tkinter as tk
@@ -118,11 +120,29 @@ def rates(previous, current):
                  for old, new in zip(previous[1:], current[1:]))
 
 
+def _load_page(request, results):
+    """Worker owns the database connection and never touches Tk."""
+    _, query, selected, offset = request
+    try:
+        store = HistoryStore()
+        rows, totals = dashboard_page(store, query, selected, offset)
+        if offset and not rows:
+            offset = 0
+            rows, totals = dashboard_page(store, query, selected, offset)
+        results.put((request, (store, rows, totals, offset), None))
+    except Exception as exc:
+        results.put((request, None, str(exc) or type(exc).__name__))
+
+
 class Workspace:
     def __init__(self, app):
         self.app = app
         self.active = ""
         self.was_busy = False
+        self.store = None
+        self.loading = False
+        self.request = None
+        self.results = queue.SimpleQueue()
         self.previous = None
         self.primed = False
         self.samples = deque(maxlen=60)
@@ -218,6 +238,7 @@ class Workspace:
     def show(self, page):
         if self.active != "Packaging" and self.active:
             self.remember()
+        self.request = None
         self.active = page
         self.package.pack_forget()
         self.body.pack_forget()
@@ -319,17 +340,40 @@ class Workspace:
         self.rows = {}
         self.range.configure(text="")
         self.write("No run selected.")
+        self.summary.configure(text="Searching local history…")
+        for label, button in self.filters.items():
+            button.configure(text=label, state="normal")
+        for widget in self.range.master.winfo_children():
+            if isinstance(widget, ttk.Button):
+                widget.configure(state="disabled")
+        self.request = (object(), self.query.get().strip(), self.filter_name, self.offset)
+        if not self.loading:
+            self._start_search()
+
+    def _start_search(self):
+        self.loading = True
+        threading.Thread(target=_load_page, args=(self.request, self.results), daemon=True).start()
+        self.app.after(25, self._poll_search)
+
+    def _poll_search(self):
         try:
-            self.store = HistoryStore()
-            query = self.query.get().strip()
-            rows, totals = dashboard_page(self.store, query, self.filter_name, self.offset)
-            if self.offset and not rows:
-                self.offset = 0
-                rows, totals = dashboard_page(self.store, query, self.filter_name, 0)
-            total = totals[self.filter_name]
-        except (OSError, sqlite3.Error) as exc:
-            self.summary.configure(text=f"History unavailable • {exc}")
+            request, payload, error = self.results.get_nowait()
+        except queue.Empty:
+            self.app.after(25, self._poll_search)
             return
+        self.loading = False
+        # Coalesce rapid changes into one follow-up query. Page navigation
+        # invalidates the old request even if the search text is unchanged.
+        if request is not self.request:
+            if self.request is not None:
+                self._start_search()
+            return
+        if error:
+            self.selected = None
+            self.summary.configure(text=f"History unavailable • {error}")
+            return
+        self.store, rows, totals, self.offset = payload
+        total = totals[self.filter_name]
         self.rows = {r["run_id"]: r for r in rows}
         counts = [disposition(r) for r in rows]
         for label, button in self.filters.items():

@@ -182,11 +182,20 @@ def test_filter_navigation(tmp_path, monkeypatch):
     try:
         app.update()
         ws = app.workspace
+        import time
+
+        def settle():
+            deadline = time.monotonic() + 5
+            while ws.loading and time.monotonic() < deadline:
+                app.update()
+                time.sleep(.01)
+            assert not ws.loading
+
         ws.filters["Failed"].invoke()
-        app.update()
+        settle()
         assert not ws.tree.get_children() and ws.selected is None
         ws.filters["Incomplete"].invoke()
-        app.update()
+        settle()
         assert ws.tree.selection() == ("demo",)
         assert ws.filters["Incomplete"].instate(["disabled"])
     finally:
@@ -220,3 +229,50 @@ def test_dashboard_filter_parity(tmp_path):
             assert totals == {name: len(values) for name, values in expected.items()}
             ids.extend(row["run_id"] for row in page)
         assert ids == sorted(runs, reverse=True)
+
+
+def test_slow_search_coalesces_navigation(tmp_path, monkeypatch):
+    import threading
+    import time
+    from gui import ForensicPackApp
+    from gui_components import workspace
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    store = HistoryStore()
+    for name in ("old", "latest"):
+        store.begin(name, tmp_path, tmp_path / name, tmp_path / "out.zip", config_for(tmp_path, tmp_path / "out"))
+    original = workspace.dashboard_page
+    entered, release = threading.Event(), threading.Event()
+    queries = []
+
+    def delayed(store, query, selected, offset):
+        queries.append(query)
+        if len(queries) == 1:
+            entered.set()
+            assert release.wait(5)
+        return original(store, query, selected, offset)
+
+    monkeypatch.setattr(workspace, "dashboard_page", delayed)
+    try:
+        app = ForensicPackApp()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        ws = app.workspace
+        assert entered.wait(3)
+        ws.query.set("old")
+        ws.refresh()
+        ws.show("Packaging")
+        ws.query.set("latest")
+        ws.show("Verification")
+        app.update()
+        assert not ws.tree.get_children()
+        release.set()
+        deadline = time.monotonic() + 5
+        while ws.loading and time.monotonic() < deadline:
+            app.update()
+            time.sleep(.01)
+        assert not ws.loading and queries == ["", "latest"]
+        assert ws.tree.get_children() == ("latest",)
+    finally:
+        release.set()
+        app.destroy()
