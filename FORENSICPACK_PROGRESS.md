@@ -575,3 +575,9 @@ Development CI assembles Windows ZIP (including a separate standard-user portabl
 Generate a per-user definition with python src/scripts/schedule_service.py ABSOLUTE_EXECUTABLE NEW_FILE on the target host. Select the actual binary inside the macOS app, the standard-user Windows executable or Linux desktop binary. Review the .plist, Task Scheduler .xml or systemd .service before provisioning. Use the same user and app-data directory as the GUI, trusted executable paths and a single scheduler. Windows/macOS poll each minute. Linux runs schedule serve. Stop all runners before acknowledging interrupted claims. No services were installed.
 
 Linux virtual-display suite 366 passed, three skipped (Windows NTFS and locks). systemd-analyze verify passed. Task XML and plist structure tested only. Linux x86_64 PyInstaller desktop opened under Xvfb. Packaged verifier accepted an intact synthetic ZIP and rejected an altered archive. Remaining gates include Windows and macOS execution, packaged worker validation, native background execution, signing, notarization and external hardware tests.
+
+### Optional offline signer certificate checks
+
+verify-delivery, desktop Operations and recipient_verify accept --signer-chain (leaf first), --trust-roots (independent anchors) and optionally --crls. The signer must also match the pinned public key verified against the exact manifest. Requires trusted OpenSSL with codesign purpose support. Strict verification uses the current clock. No revocation claim without CRLs and no historical timestamp claim. Existing key-only and digest modes remain available.
+
+Linux targeted tests 48 passed, one skipped. Generated ECDSA CA and signing leaf passed with and without a current CRL. Key mismatch and revocation failed. Other platform providers remain untested.

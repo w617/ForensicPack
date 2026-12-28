@@ -144,6 +144,9 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--ask-password", action="store_true")
     delivery.add_argument("--manifest-sha256", help="Independently trusted manifest SHA-256")
     delivery.add_argument("--trusted-public-key", type=Path, help="Independently provisioned PEM public key")
+    delivery.add_argument("--signer-chain", type=Path, help="PEM signing certificate followed by intermediates")
+    delivery.add_argument("--trust-roots", type=Path, help="Independent PEM trust anchors")
+    delivery.add_argument("--crls", type=Path, help="Require offline CRLs for the chain")
     delivery.add_argument("--signature", type=Path, help="Detached manifest signature")
     custody = sub.add_parser("record-signed-custody", help="Append a signed, manifest-bound operator attestation")
     custody.add_argument("--run", required=True)
@@ -451,7 +454,8 @@ def run_cli(argv: list[str] | None = None) -> int:
             else:
                 password = prompt_secret() if args.ask_password else None
                 result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password,
-                                         trusted_public_key=args.trusted_public_key, signature=args.signature)
+                                         trusted_public_key=args.trusted_public_key, signature=args.signature,
+                                         signer_chain=args.signer_chain, trust_roots=args.trust_roots, crls=args.crls)
             print(json.dumps(result, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:

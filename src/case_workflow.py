@@ -17,7 +17,7 @@ from verification_center import _part_name, quiet_callbacks, load_record_manifes
 
 
 def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *,
-                    trusted_public_key=None, signature=None):
+                    trusted_public_key=None, signature=None, signer_chain=None, trust_roots=None, crls=None):
     """Verify exact manifest bytes with an independent digest or pinned public key."""
     if (trusted_public_key is None) != (signature is None):
         raise ValueError("Signature verification requires both a trusted public key and detached signature")
@@ -28,6 +28,12 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
     if trusted_public_key is not None:
         from provenance import verify_bytes
         fingerprint = verify_bytes(raw, Path(signature).read_bytes(), Path(trusted_public_key))
+    certificate = None
+    if any(x is not None for x in (signer_chain, trust_roots, crls)):
+        if not fingerprint or not signer_chain or not trust_roots:
+            raise ValueError("Require signer chain, independent roots, trusted public key and signature")
+        from certificate_trust import check_chain
+        certificate = check_chain(signer_chain, trust_roots, crls, fingerprint)
     if trusted_sha256 is not None and hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
         raise ValueError("Manifest does not match the trusted SHA-256")
     data = json.loads(raw)
@@ -61,7 +67,8 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
             "manifest_sha256": hashlib.sha256(raw).hexdigest(),
             "scope": ("Volume and member hashes against manifest authenticated by supplied public key"
                       if fingerprint else "Volume and member hashes against supplied manifest digest"),
-            "identity_scope": "Independent key trust required; certificate chain and revocation not checked"}
+            **({"certificate": certificate, "identity_scope": "Pinned key and code signing chain at verification time"}
+               if certificate else {"identity_scope": "Independent key trust required; certificate chain and revocation not checked"})}
 
 
 def complete_case(source, output, case_id, destinations=(), signing_key=None):

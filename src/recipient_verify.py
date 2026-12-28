@@ -11,6 +11,9 @@ def main(argv=None):
     parser.add_argument("--archive-dir", type=Path, required=True)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--trusted-public-key", type=Path)
+    parser.add_argument("--signer-chain", type=Path, help="PEM signing certificate followed by intermediates")
+    parser.add_argument("--trust-roots", type=Path, help="Independent PEM trust anchors")
+    parser.add_argument("--crls", type=Path, help="Require offline CRLs for the chain")
     parser.add_argument("--signature", type=Path)
     parser.add_argument("--ask-password", action="store_true")
     args = parser.parse_args(argv)
@@ -22,7 +25,8 @@ def main(argv=None):
     try:
         result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256,
                                  getpass.getpass("Archive password: ") if args.ask_password else None,
-                                 trusted_public_key=args.trusted_public_key, signature=args.signature)
+                                 trusted_public_key=args.trusted_public_key, signature=args.signature,
+                                 signer_chain=args.signer_chain, trust_roots=args.trust_roots, crls=args.crls)
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
