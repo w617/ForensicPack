@@ -491,4 +491,54 @@ def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario, ca
         assert code == 0
         verified = json.loads(output)
         assert verified["status"] == "content_verified" and verified["members"] == 1
+    # Signature-required mode must never fall back to digest-only.
+    key_path = tmp_path / "trusted-public.pem"
+    key_path.write_bytes(public_pem)
+    sig_path = delivery / Path(result.signature_path).name
+    before = {p: p.read_bytes() for p in delivery.iterdir()}
+    cmd = ["verify-delivery", "--manifest", str(supplied), "--archive-dir", str(delivery),
+           "--trusted-public-key", str(key_path), "--signature", str(sig_path)]
+    code = cli.run_cli(cmd)
+    output = capsys.readouterr().out
+    if scenario == "original":
+        assert code == 0
+        authenticated = json.loads(output)
+        assert authenticated["signature_status"] == "verified"
+        assert authenticated["content_status"] == "verified"
+        assert len(authenticated["trusted_key_sha256"]) == 64
+        assert cli.run_cli(cmd + ["--manifest-sha256", "0" * 64]) == 1
+        assert "trusted SHA-256" in capsys.readouterr().out
+        assert cli.run_cli(cmd + ["--manifest-sha256", digest]) == 0
+        capsys.readouterr()
+        key_path.write_bytes(b"invalid PEM")
+        assert cli.run_cli(cmd) == 1
+    else:
+        assert code == 1
+        assert "REVIEW REQUIRED" in output
+    assert before == {p: p.read_bytes() for p in delivery.iterdir()}
     assert manifest.read_bytes() == original_raw
+
+
+def test_delivery_requires_independent_trust(tmp_path):
+    base = ["verify-delivery", "--manifest", str(tmp_path / "manifest.json"),
+            "--archive-dir", str(tmp_path)]
+    for extra in ([], ["--trusted-public-key", "key.pem"], ["--signature", "manifest.sig"]):
+        with pytest.raises(SystemExit) as exc:
+            cli.run_cli(base + extra)
+        assert exc.value.code == 2
+
+
+def test_signature_dependency_unavailable(monkeypatch):
+    import builtins
+    import provenance
+    original = builtins.__import__
+
+    def unavailable(name, *args, **kwargs):
+        if name.startswith("cryptography"):
+            raise ImportError("simulated missing dependency")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", unavailable)
+    with pytest.raises(RuntimeError, match="cryptography"):
+        provenance.verify_bytes(b"manifest", b"signature", Path("key.pem"))
+

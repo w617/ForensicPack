@@ -126,7 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--manifest", type=Path, required=True)
     delivery.add_argument("--archive-dir", type=Path, required=True)
     delivery.add_argument("--ask-password", action="store_true")
-    delivery.add_argument("--manifest-sha256", required=True)
+    delivery.add_argument("--manifest-sha256", help="Independently trusted manifest SHA-256")
+    delivery.add_argument("--trusted-public-key", type=Path, help="Independently provisioned PEM public key")
+    delivery.add_argument("--signature", type=Path, help="Detached manifest signature")
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
@@ -171,6 +173,12 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[ERROR] {exc}")
             return 1
 
+    if args.command == "verify-delivery":
+        if (args.trusted_public_key is None) != (args.signature is None):
+            parser.error("--trusted-public-key and --signature must be supplied together")
+        if not args.manifest_sha256 and args.trusted_public_key is None:
+            parser.error("verify-delivery requires --manifest-sha256 or --trusted-public-key and --signature")
+
     if args.command in {"complete-case", "verify-delivery"}:
         from case_workflow import complete_case, verify_delivery
         try:
@@ -179,7 +187,8 @@ def run_cli(argv: list[str] | None = None) -> int:
             else:
                 import getpass
                 password = getpass.getpass("Archive password: ") if args.ask_password else None
-                result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password)
+                result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password,
+                                         trusted_public_key=args.trusted_public_key, signature=args.signature)
             print(json.dumps(result, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:

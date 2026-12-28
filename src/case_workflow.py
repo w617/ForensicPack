@@ -16,10 +16,19 @@ from utils import application_data_dir
 from verification_center import _part_name, quiet_callbacks, load_record_manifest, validate_record_metadata
 
 
-def verify_delivery(manifest, archive_dir, trusted_sha256, password=None):
-    """Require a separately communicated digest. No history database needed."""
+def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *,
+                    trusted_public_key=None, signature=None):
+    """Verify exact manifest bytes with an independent digest or pinned public key."""
+    if (trusted_public_key is None) != (signature is None):
+        raise ValueError("Signature verification requires both a trusted public key and detached signature")
+    if not trusted_sha256 and trusted_public_key is None:
+        raise ValueError("Supply an independently trusted SHA-256 or a trusted public key and signature")
     raw = Path(manifest).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
+    fingerprint = None
+    if trusted_public_key is not None:
+        from provenance import verify_bytes
+        fingerprint = verify_bytes(raw, Path(signature).read_bytes(), Path(trusted_public_key))
+    if trusted_sha256 is not None and hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
         raise ValueError("Manifest does not match the trusted SHA-256")
     data = json.loads(raw)
     if (data["schema"] != "org.forensicpack.package-manifest/v1"
@@ -46,7 +55,13 @@ def verify_delivery(manifest, archive_dir, trusted_sha256, password=None):
     if hash_file(archive, ["SHA256"])["SHA256"] != digest.upper():
         raise ValueError("Archive changed during readback")
     return {"status": "content_verified", "members": count, "archive": name, "sha256": digest,
-            "checked_utc": utc_now(), "scope": "Volume and member hashes against supplied manifest digest"}
+            "checked_utc": utc_now(), "content_status": "verified",
+            "signature_status": "verified" if fingerprint else "not_requested",
+            "trusted_key_sha256": fingerprint,
+            "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+            "scope": ("Volume and member hashes against manifest authenticated by supplied public key"
+                      if fingerprint else "Volume and member hashes against supplied manifest digest"),
+            "identity_scope": "Independent key trust required; certificate chain and revocation not checked"}
 
 
 def complete_case(source, output, case_id, destinations=(), signing_key=None):

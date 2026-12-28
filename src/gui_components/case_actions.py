@@ -1,5 +1,6 @@
 """Modal offline case operations. Tk calls stay on the main thread."""
 from pathlib import Path
+from functools import partial
 from queue import Queue, Empty
 from threading import Thread
 import tkinter as tk
@@ -20,11 +21,26 @@ def case_action(app, verify=False):
         directory = filedialog.askdirectory(title="Select archive folder", parent=app)
         if not directory:
             return
-        digest = simpledialog.askstring(title, "Manifest SHA-256 from a trusted separate channel", parent=app)
-        if not digest:
+        signed = messagebox.askyesnocancel(
+            title, "Verify a detached signature using a separately trusted PEM public key?\n"
+            "Yes: signature required. No: independently trusted SHA-256 only.", parent=app)
+        if signed is None:
             return
-        operation = verify_delivery
-        args = (Path(manifest), Path(directory), digest.strip())
+        if signed:
+            key = filedialog.askopenfilename(title="Select independently provisioned public key (PEM)", parent=app)
+            if not key:
+                return
+            signature = filedialog.askopenfilename(title="Select detached manifest signature", parent=app)
+            if not signature:
+                return
+            operation = partial(verify_delivery, trusted_public_key=Path(key), signature=Path(signature))
+            args = (Path(manifest), Path(directory))
+        else:
+            digest = simpledialog.askstring(title, "Manifest SHA-256 from a trusted separate channel", parent=app)
+            if not digest:
+                return
+            operation = verify_delivery
+            args = (Path(manifest), Path(directory), digest.strip())
     else:
         case_id = simpledialog.askstring(title, "Case ID", parent=app)
         if not case_id or not case_id.strip():
@@ -78,7 +94,10 @@ def case_action(app, verify=False):
         if not ok:
             messagebox.showerror(title, result, parent=app)
         elif verify:
-            messagebox.showinfo(title, f"Verified {result['members']} members and archive SHA-256.", parent=app)
+            messagebox.showinfo(title, f"Verified {result['members']} members and archive SHA-256.\n"
+                                f"Signature: {result['signature_status']}\n"
+                                f"Trusted key SHA-256: {result['trusted_key_sha256'] or 'Not requested'}\n"
+                                "Certificate chain and revocation not checked.", parent=app)
         else:
             messagebox.showinfo(title, f"Ready for examiner review. Originals retained.\n{result['receipt']}", parent=app)
 
