@@ -7,6 +7,7 @@ import sys
 import threading
 from pathlib import Path
 import tkinter as tk
+from gui_components.themes import theme
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from history import HistoryStore
@@ -28,7 +29,8 @@ class HistoryWindow(tk.Toplevel):
     def __init__(self, parent, verify_temp_dir=None):
         super().__init__(parent)
         self.title("ForensicPack — Job History & Verification")
-        self.geometry("1140x670")
+        self.configure(bg=theme.BG)
+        self.geometry("1220x740")
         self.minsize(820, 480)
         self.store = HistoryStore()
         self.verify_temp_dir = verify_temp_dir
@@ -42,6 +44,7 @@ class HistoryWindow(tk.Toplevel):
         self.filter = tk.StringVar(value="All")
         self.status = tk.StringVar(value="Ready")
         self._search_timer = None
+        ttk.Label(self, text="Job history", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=14, pady=(14, 2))
         search = ttk.Frame(self, padding=10)
         search.pack(fill="x")
         ttk.Label(search, text="Search case, evidence ID, item, archive, or run:").pack(side="left")
@@ -55,7 +58,7 @@ class HistoryWindow(tk.Toplevel):
         columns = ("started", "case", "evidence", "item", "status", "verify", "last")
         frame = ttk.Frame(self, padding=(10, 0))
         frame.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="extended")
+        self.tree = ttk.Treeview(frame, style="Runs.Treeview", columns=columns, show="headings", selectmode="extended")
         for key, label, width in zip(columns, ["Started (UTC)", "Case ID", "Evidence ID", "Item", "Original status", "Content verify", "Latest check"],
                                      [175, 100, 100, 190, 115, 115, 100]):
             self.tree.heading(key, text=label)
@@ -64,8 +67,9 @@ class HistoryWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.tree.tag_configure("failed", foreground=theme.RED)
         self.tree.bind("<<TreeviewSelect>>", self.show_details)
-        self.details = tk.Text(self, height=7, wrap="word", state="disabled")
+        self.details = tk.Text(self, bg=theme.BG2, fg=theme.FG, relief="flat", padx=14, pady=10, font=("Segoe UI", 11), height=7, wrap="word", state="disabled")
         self.details.pack(fill="x", padx=10, pady=8)
         actions = ttk.Frame(self, padding=(10, 0))
         actions.pack(fill="x")
@@ -134,7 +138,8 @@ class HistoryWindow(tk.Toplevel):
             self.rows = {r["run_id"]: r for r in rows}
             self.tree.delete(*self.tree.get_children())
             for row in rows:
-                self.tree.insert("", "end", iid=row["run_id"], values=(row["started_utc"], row["case_id"],
+                failed = (row["last_check"] or "").lower() in ("fail", "failed") or row["status"] == "failed"
+                self.tree.insert("", "end", iid=row["run_id"], tags=("failed",) if failed else (), values=(row["started_utc"], row["case_id"],
                     row["evidence_id"], row["case_name"], row["status"], row["content_verification"], row["last_check"] or "Not checked"))
             self.status.set(f"Showing {len(rows)} of {total} runs. Import Prior Runs indexes retained v2.2.2 records.")
         except Exception as exc:

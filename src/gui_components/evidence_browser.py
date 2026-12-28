@@ -56,7 +56,7 @@ class EvidenceBrowser(ttk.Frame):
         ttk.Label(self, textvariable=self.totals, wraplength=350).pack(anchor="w")
         panel = ttk.Frame(self)
         panel.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(panel, columns=("name", "kind", "size"), show="headings", selectmode="extended")
+        self.tree = ttk.Treeview(panel, style="Runs.Treeview", columns=("name", "kind", "size"), show="headings", selectmode="extended")
         for col, title, width in [("name", "Name", 190), ("kind", "Type", 85), ("size", "Bytes", 85)]:
             self.tree.heading(col, text=title, command=lambda c=col: self.sort(c))
             self.tree.column(col, width=width, minwidth=50)

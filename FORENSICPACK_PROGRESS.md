@@ -545,3 +545,9 @@ Local synthetic benchmark on 50,000 runs and 10,000 failed checks, four first-pa
 Dashboard, Verification and Chain of custody run their paginated searches on a worker with a separate database connection. Tk polls for results and discards stale requests. Rapid changes retain only the latest pending search. An active query still runs to completion, so a new search can wait behind it. The existing detail timeline still loads synchronously.
 
 A controlled Tk test blocked the first query while navigating through Packaging to Verification, then verified that only the latest search ran next and populated the table. Display-enabled Linux regression with large archive tests passed 356, skipped three Windows-only cases and emitted one plugin deprecation warning. Changed files passed Ruff and whitespace checks.
+
+### Desktop visual redesign
+
+Added icon navigation, larger shared table typography, archive health and local application data volume cards, CPU and RAM traces, disk rates, a dedicated evidence details panel and a chronological custody view. Verification separates the original structure and member outcomes from the latest recorded check. Storage capacity refers to the history volume, not every attached evidence drive. The timeline displays local history and unsigned notes. Signed evidence remains in the separate signed custody dialog.
+
+Real Tk screenshots on Linux used five synthetic packages and one deliberately damaged archive. Display-enabled large regression 357 passed, 3 skipped (Windows NTFS and locks), one plugin deprecation warning. Ruff passed. Native appearance, high DPI and smaller displays remain unvalidated.

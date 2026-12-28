@@ -112,7 +112,7 @@ class ForensicPackApp(tk.Tk):
         # Uniform controls in all ttk workspaces and modal tools.
         style.configure("TButton", background=theme.BG3, foreground=theme.WHITE,
                         bordercolor=theme.BORDER, lightcolor=theme.BG3, darkcolor=theme.BG3,
-                        padding=(10, 6), font=FONT_MAIN)
+                        padding=(10, 7), font=("Segoe UI", 10, "bold"))
         style.map("TButton", background=[("disabled", theme.BG2), ("active", theme.BG2)],
                   foreground=[("disabled", theme.FG2), ("active", theme.ACCENT)],
                   bordercolor=[("focus", theme.ACCENT)])
@@ -125,7 +125,7 @@ class ForensicPackApp(tk.Tk):
                       foreground=[("disabled", theme.FG2), ("readonly", theme.WHITE)],
                       bordercolor=[("focus", theme.ACCENT)])
         style.configure("Treeview", background=theme.BG2, fieldbackground=theme.BG2,
-                        foreground=theme.FG, bordercolor=theme.BORDER, rowheight=28)
+                        foreground=theme.FG, bordercolor=theme.BORDER, rowheight=32, font=("Segoe UI", 11))
         style.map("Treeview", background=[("selected", theme.ACCENT)],
                   foreground=[("selected", theme.BG)])
         style.configure("Treeview.Heading", background=theme.BG3, foreground=theme.FG,

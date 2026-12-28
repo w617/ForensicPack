@@ -276,3 +276,29 @@ def test_slow_search_coalesces_navigation(tmp_path, monkeypatch):
     finally:
         release.set()
         app.destroy()
+
+
+def test_overview_and_checks():
+    from gui_components.overview import draw_checks, draw_overview
+    from collections import namedtuple
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        graph = tk.Canvas(root, width=960, height=120)
+        graph.pack()
+        root.update()
+        usage = namedtuple("Usage", "total used free")(4 << 30, 1 << 30, 3 << 30)
+        draw_overview(graph, {"All": 5, "Verified": 4, "Failed": 1}, usage, [(12, 20, None, None)])
+
+        def labels():
+            return [graph.itemcget(i, "text") for i in graph.find_all() if graph.type(i) == "text"]
+
+        assert "4 / 5 verified" in labels() and "3.0 GiB free" in labels()
+        draw_checks(graph, dict(verification="PASS", content_verification="PASS", last_check="failed"))
+        assert labels().count("PASS") == 2 and "failed" in labels()
+        draw_checks(graph, None)
+        assert "failed" not in labels()
+    finally:
+        root.destroy()

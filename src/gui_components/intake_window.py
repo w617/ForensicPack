@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from intake import IntakeItem, PRESETS, validate_items, prepare_queue, run_queue, save_queue, load_queue
 from models import CancellationToken, JobCancelled, JobSkipped
 from utils import application_data_dir
+from gui_components.themes import theme
 from gui_components.help_window import open_help
 from gui_components.evidence_browser import EvidenceBrowser
 
@@ -16,6 +17,7 @@ from gui_components.evidence_browser import EvidenceBrowser
 class IntakeWindow(tk.Toplevel):
     def __init__(self, parent, base):
         super().__init__(parent)
+        self.configure(bg=theme.BG)
         self.title("ForensicPack — Evidence Intake Queue")
         self.geometry("1250x720")
         self.minsize(980, 560)
@@ -35,6 +37,7 @@ class IntakeWindow(tk.Toplevel):
         self.sizes = []
         top = ttk.Frame(self, padding=10)
         top.pack(fill="x")
+        ttk.Label(top, text="Evidence intake", font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(2, 6))
         ttk.Label(top, text="Drag evidence from the built-in browser to the queue or destination. Originals are retained.",
                   font=("Segoe UI", 10, "bold"), wraplength=1100).pack(anchor="w")
         actions = ttk.Frame(top)
@@ -56,7 +59,7 @@ class IntakeWindow(tk.Toplevel):
         self.drop.pack(fill="x", pady=(0, 5))
         view = ttk.Frame(self.queue_drop_zone)
         view.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(view, columns=("path", "preset", "size", "state"), show="headings", selectmode="browse")
+        self.tree = ttk.Treeview(view, style="Runs.Treeview", columns=("path", "preset", "size", "state"), show="headings", selectmode="browse")
         for key, label, width in [("path", "Source path", 460), ("preset", "Preset", 170),
                                   ("size", "Estimated size", 110), ("state", "Status", 110)]:
             self.tree.heading(key, text=label)
