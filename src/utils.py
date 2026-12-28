@@ -194,24 +194,14 @@ def session_profile_key(config: JobConfig) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def select_worker_count(config: JobConfig, items: list[Path]) -> int:
+def select_worker_count(config: JobConfig, items: list[Path], *, topology=None) -> int:
     requested = max(1, config.threads)
     if config.thread_strategy == "fixed":
         return min(requested, max(1, len(items)))
-    # Volume identity is only a conservative proxy for physical storage.
-    # All jobs write to one destination, and separate volumes may share a disk.
-    limit = min(requested, max(1, len(items)), os.cpu_count() or 1, 2)
-    try:
-        destination = config.output_dir
-        while not destination.exists() and destination.parent != destination:
-            destination = destination.parent
-        device = destination.stat().st_dev
-        source_devices = {path.stat().st_dev for path in items}
-    except OSError:
+    from storage_topology import assess
+    if (topology or assess(items, config.output_dir)) != "distinct-os-disks":
         return 1
-    if not source_devices or device in source_devices or device == 0 or 0 in source_devices:
-        return 1
-    return max(1, limit)
+    return min(requested, max(1, len(items)), os.cpu_count() or 1, 2)
 
 
 def system_info() -> dict[str, str]:
