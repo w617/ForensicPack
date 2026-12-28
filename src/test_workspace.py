@@ -120,3 +120,33 @@ def test_workspace_shared_theme(tmp_path, monkeypatch):
     finally:
         theme.current_theme_name = initial
         app.destroy()
+
+
+def test_storage_monitor(tmp_path, monkeypatch):
+    from gui import ForensicPackApp
+    from storage_activity import activity
+    from tkinter import ttk
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    store = HistoryStore()
+    assert activity(store) == []
+    with store.connect() as db:
+        db.execute("CREATE TABLE placements(run TEXT, checked TEXT, receipt TEXT)")
+        db.execute("INSERT INTO placements VALUES(?,?,?)", ("a", "2026-01-01",
+                   '{"run":"a","tier":"cold","status":"verified","media":"LAB1"}'))
+    assert activity(store)[0][1] == "COLD"
+    try:
+        app = ForensicPackApp()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        app.workspace.buttons["Storage activity"].invoke()
+        app.update()
+        win = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and "Storage" in w.title())
+        details = next(w for w in win.winfo_children() if isinstance(w, tk.Text))
+        assert "LAB1" in details.get("1.0", "end")
+        field = next(w for frame in win.winfo_children() for w in frame.winfo_children() if isinstance(w, ttk.Entry))
+        field.insert(0, "missing")
+        app.update()
+        assert not details.get("1.0", "end").strip()
+    finally:
+        app.destroy()

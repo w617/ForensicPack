@@ -8,6 +8,7 @@ from tkinter import ttk, messagebox
 from gui_components.themes import theme
 from gui_components.case_actions import case_action
 from history import HistoryStore, utc_now
+from storage_activity import monitor
 
 
 def disposition(row):
@@ -92,6 +93,7 @@ class Workspace:
             ("Job history", app._open_job_history),
             ("Verification", lambda: self.show("Verification")),
             ("Chain of custody", lambda: self.show("Chain of custody")),
+            ("Storage activity", lambda: monitor(app)),
         ]:
             btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=11,
                             width=17, font=("Segoe UI", 10, "bold"), command=action, cursor="hand2")

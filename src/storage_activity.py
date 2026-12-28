@@ -1,0 +1,104 @@
+"""Local operations monitor. No network or media probing during navigation."""
+import json
+import sqlite3
+import tkinter as tk
+from datetime import datetime, timezone
+from tkinter import ttk
+
+from gui_components.themes import theme
+from history import HistoryStore
+
+
+def activity(store):
+    rows = []
+    with store.connect() as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "local_schedule" in tables:
+            for r in db.execute("SELECT * FROM local_schedule ORDER BY updated DESC LIMIT 200"):
+                data = json.loads(r["settings"])
+                data["next_due_utc"] = datetime.fromtimestamp(r["due"], timezone.utc).isoformat()
+                data["interval_seconds"] = r["period"]
+                data["last_result"] = json.loads(r["result"])
+                state = r["state"]
+                if data["last_result"].get("status") == "review":
+                    state += " / review"
+                rows.append((r["updated"], "Schedule", r["name"], state, data))
+        if "remote_attempts" in tables:
+            for r in db.execute("SELECT * FROM remote_attempts ORDER BY updated DESC LIMIT 200"):
+                data = json.loads(r["details"])
+                rows.append((r["updated"], data["operation"].title(), data["run"], r["status"], data))
+        if "placements" in tables:
+            for r in db.execute("SELECT * FROM placements ORDER BY checked DESC LIMIT 200"):
+                data = json.loads(r["receipt"])
+                rows.append((r["checked"], data["tier"].upper(), r["run"], data["status"], data))
+    return sorted(rows, key=lambda r: r[0], reverse=True)
+
+
+def monitor(app):
+    win = tk.Toplevel(app)
+    win.title("ForensicPack • Storage activity")
+    win.geometry("960x620")
+    win.configure(bg=theme.BG)
+    query = tk.StringVar(win)
+    summary = tk.StringVar(win)
+    bar = tk.Frame(win, bg=theme.BG)
+    bar.pack(fill="x", padx=20, pady=(18, 8))
+    tk.Label(bar, text="Storage activity", font=("Segoe UI", 17, "bold"),
+             bg=theme.BG, fg=theme.FG).pack(side="left")
+    ttk.Button(bar, text="Refresh", command=lambda: refresh()).pack(side="right")
+    ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
+    ttk.Label(bar, text="Filter").pack(side="right")
+    tk.Label(win, textvariable=summary, bg=theme.BG, fg=theme.FG2).pack(anchor="w", padx=20)
+    frame = ttk.Frame(win)
+    frame.pack(fill="both", expand=True, padx=20, pady=10)
+    tree = ttk.Treeview(frame, columns=("Time (UTC)", "Action", "Run or schedule", "State"),
+                        show="headings", style="Runs.Treeview", selectmode="browse", height=8)
+    for column, width in zip(tree["columns"], (190, 100, 300, 155)):
+        tree.heading(column, text=column, anchor="w")
+        tree.column(column, width=width, anchor="w")
+    scroll = ttk.Scrollbar(frame, command=tree.yview)
+    scroll.pack(side="right", fill="y")
+    tree.configure(yscrollcommand=scroll.set)
+    tree.pack(fill="both", expand=True)
+    tree.tag_configure("review", foreground=theme.YELLOW)
+    tree.tag_configure("verified", foreground=theme.GREEN)
+    detail = tk.Text(win, bg=theme.BG2, fg=theme.FG, height=10, wrap="word", relief="flat",
+                     padx=12, pady=8, state="disabled")
+    detail.pack(fill="x", padx=20, pady=(0, 18))
+    rows = []
+
+    def show(_=None):
+        selection = tree.selection()
+        detail.configure(state="normal")
+        detail.delete("1.0", "end")
+        if selection:
+            record = rows[int(selection[0])]
+            detail.insert("end", json.dumps(record[4], indent=2, ensure_ascii=False))
+        detail.configure(state="disabled")
+
+    def render(*_):
+        tree.delete(*tree.get_children())
+        term = query.get().strip().casefold()
+        for i, row in enumerate(rows):
+            if term in str(row).casefold():
+                tag = "review" if "review" in row[3] or row[3] == "incomplete" else row[3]
+                tree.insert("", "end", iid=str(i), values=(row[0][:19].replace("T", " "), *row[1:4]), tags=(tag,))
+        items = tree.get_children()
+        summary.set(f"{len(items)} matches   •   Latest 200 per category   •   Recorded results only")
+        if items:
+            tree.selection_set(items[0])
+        show()
+
+    def refresh():
+        try:
+            rows[:] = activity(HistoryStore())
+            render()
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            rows.clear()
+            render()
+            summary.set(f"Records unavailable • {exc}")
+
+    tree.bind("<<TreeviewSelect>>", show)
+    query.trace_add("write", render)
+    refresh()
+    return win
