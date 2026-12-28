@@ -304,3 +304,11 @@ Full Linux suite passed 234 tests with 31 skipped and 6 expected failures. Ruff 
 Extended the serial versus automatic Adaptive ZIP comparison to run with embedding both enabled and disabled under all three simulated disk layouts. The six combinations check unique ZIP file paths, exact inventory per archive, separation of the two cases, JSON file hashes and independent SHA-256 reads against original inputs. With embedding enabled, each archive must contain exactly one additional file matching the JSON declaration, its recorded digest and the retained text manifest bytes. Text archive paths and SHA-256 entries must agree with the JSON records. With embedding disabled, the JSON reference must be null and no extra files are permitted.
 
 Linux validation with synthetic inputs passed 237 tests, with 31 skipped and 6 expected failures. Ruff and compileall passed. Reproduce with `python -m pytest -q src/test_storage_topology.py`. These checks establish consistency for generated ZIPs. Independent tamper detection, signature trust and native Windows or SMB behavior require separate validation. No runtime changes.
+
+### M3 validation — Offline ZIP tamper detection (2026-12-28)
+
+Six synthetic Adaptive ZIP tests in `src/test_verification_center.py` moved the input folder away before checking the original and a separate delivery copy. Both verification layers accepted the original. Each rebuilt copy passed Python ZIP CRC checks but failed retained-run verification at the archive SHA-256 check. Direct member verification independently reported hash mismatches for same-length changes to evidence or the embedded manifest, missing members for either omission, an unexpected file for an addition and a duplicate for a repeated evidence path.
+
+Original archive, retained JSON and text manifests and original audit log stayed byte-identical. History preserved the initial PASS separately from failed rechecks. Reproduce with `python -m pytest -q src/test_verification_center.py -k offline_zip`. Linux suite passed 243 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Tests and documentation only.
+
+These results assume trusted retained records. Next validate offline signature trust with a separately provisioned public key, including wrong-key and modified-manifest cases. Native Windows and SMB remain open.
