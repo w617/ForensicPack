@@ -451,9 +451,20 @@ def _process_single_item(
                         validate_archive_snapshot(expected_archive, config, archive_snapshots)
                         return None
 
-                    result.retirement = retire_verified_source(
-                        item_path, records, metadata_dir / "source-retirement.jsonl", token, job_id, validate_retirement,
-                    )
+                    # Hold the policy write reservation through the optional retirement operation.
+                    from lifecycle import retirement_guard
+                    import sqlite3
+                    try:
+                        with retirement_guard((config.case_metadata or {}).get("Case ID", "")) as policy_block:
+                            if policy_block:
+                                result.retirement = {"status": "blocked", "error": policy_block}
+                            else:
+                                result.retirement = retire_verified_source(
+                                    item_path, records, metadata_dir / "source-retirement.jsonl",
+                                    token, job_id, validate_retirement,
+                                )
+                    except (OSError, ValueError, sqlite3.Error) as exc:
+                        result.retirement = {"status": "blocked", "error": f"Policy unavailable: {exc}"}
                     if result.retirement["status"] != "complete":
                         runtime.retirement_halted = True
                         callbacks.log_cb("  [SAFETY] Further source retirement halted for this session; packaging may continue.", "#d29922")

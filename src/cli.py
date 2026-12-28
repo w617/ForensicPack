@@ -144,6 +144,16 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--input", type=Path, required=True)
     verify.add_argument("--trusted-public-key", type=Path, required=True)
     verify.add_argument("--expected-head", help="Separately retained head digest to detect truncation")
+    policy = sub.add_parser("set-case-policy", help="Set explicit local case hold/retention policy")
+    policy.add_argument("--case-id", required=True)
+    policy.add_argument("--hold", choices=["on", "off"], required=True)
+    policy.add_argument("--retain-until", default="", help="Inclusive UTC date YYYY-MM-DD")
+    policy.add_argument("--reason", required=True)
+    catalog = sub.add_parser("storage-catalog", help="Catalog retained packages and logical duplicate estimates")
+    catalog.add_argument("--cross-case", action="store_true", help="Explicitly include cross-case duplicate estimates")
+    catalog.add_argument("--target", action="append", nargs=2, metavar=("TIER", "PATH"), default=[])
+    scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
+    scrub.add_argument("--run", action="append", required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
@@ -176,6 +186,23 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"set-case-policy", "storage-catalog", "scrub"}:
+        import sqlite3
+        from lifecycle import set_policy, catalog, storage_targets, scrub
+        try:
+            if args.command == "set-case-policy":
+                report = set_policy(args.case_id, args.hold == "on", args.retain_until, args.reason)
+            elif args.command == "storage-catalog":
+                report = catalog(include_cross_case=args.cross_case)
+                report["targets"] = storage_targets(args.target)
+            else:
+                report = scrub(args.run)
+            print(json.dumps(report, indent=2))
+            return 1 if report.get("status") == "review" else 0
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
