@@ -296,7 +296,8 @@ def normalize_format(value: str) -> str:
     return {"zip": "ZIP", "tar.gz": "TAR.GZ", "tar.bz2": "TAR.BZ2", "tar.zst": "TAR.ZST"}.get(value, value)
 
 
-def run_cli(argv: list[str] | None = None) -> int:
+def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
+    read_secret = secret_reader or prompt_secret
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -305,7 +306,7 @@ def run_cli(argv: list[str] | None = None) -> int:
         import sqlite3
         try:
             report = sign_retained(args.run, args.token_label, args.key_label, args.trusted_public_key,
-                                   args.output, lambda: prompt_secret(prompt="Token PIN: "))
+                                   args.output, lambda: read_secret(prompt="Token PIN: "))
             print(json.dumps(report, indent=2))
             return 0
         except (RuntimeError, ValueError, OSError, TypeError, sqlite3.Error) as exc:
@@ -491,7 +492,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             if args.command == "complete-case":
                 result = complete_case(args.source, args.output, args.case_id, args.destination, args.signing_key)
             else:
-                password = prompt_secret() if args.ask_password else None
+                password = read_secret() if args.ask_password else None
                 result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password,
                                          trusted_public_key=args.trusted_public_key, signature=args.signature,
                                          signer_chain=args.signer_chain, trust_roots=args.trust_roots, crls=args.crls)

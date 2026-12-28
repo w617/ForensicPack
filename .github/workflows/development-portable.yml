@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt
+        run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt -r requirements-token.txt
       - name: Run tests
         run: python -m pytest -q
       - name: Build independent recipient verifier

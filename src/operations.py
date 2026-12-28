@@ -5,7 +5,7 @@ import io
 import multiprocessing
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from cli import build_parser, run_cli
@@ -14,7 +14,7 @@ COMMANDS = """storage-catalog schedule watch-once scrub set-case-policy vault-st
 remote-send remote-restore replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
-lab-import lab-list lab-policy lab-assign lab-check""".split()
+lab-import lab-list lab-policy lab-assign lab-check token-sign""".split()
 
 
 def forms():
@@ -43,17 +43,32 @@ def arguments(command, fields):
     return args
 
 
-def worker(args, pipe):
+def secret_prompt(args):
+    if args[0] == "token-sign":
+        return "Token PIN"
+    if args[0] == "verify-delivery" and "--ask-password" in args:
+        return "Archive password"
+    return None
+
+
+def worker(args, pipe, secret=None):
     output = io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
         try:
-            code = run_cli(args)
+            def read_secret(**kwargs):
+                if not secret:
+                    raise ValueError("Missing private input")
+                return secret
+            code = run_cli(args, secret_reader=read_secret)
         except SystemExit as exc:
             code = exc.code
         except Exception as exc:
             print(f"Review required — {type(exc).__name__}")
             code = 1
-    pipe.send((code, output.getvalue()))
+    report = output.getvalue()
+    if secret:
+        report = report.replace(secret, "[redacted]")
+    pipe.send((code, report))
     pipe.close()
 
 
@@ -119,7 +134,7 @@ def operations(parent, initial="storage-catalog", first_run=""):
         for row, a in enumerate(parser._actions):
             if scheduled and a.dest not in visible:
                 continue
-            if a.dest in ("help", "ask_password"):
+            if a.dest == "help":
                 continue
             label = LABELS.get(a.dest, a.dest.replace("_", " ").capitalize())
             if a.required or a.dest in required:
@@ -172,15 +187,23 @@ def operations(parent, initial="storage-catalog", first_run=""):
             return messagebox.showerror("Check fields", str(exc), parent=win)
         if not messagebox.askyesno("Confirm operation", "\n".join(args), parent=win, default="no"):
             return
+        prompt = secret_prompt(args)
+        secret = None
+        if prompt:
+            secret = simpledialog.askstring("Private input", prompt, show="*", parent=win)
+            if not secret:
+                status.configure(text="Cancelled before starting")
+                return
         ctx = multiprocessing.get_context("spawn")
         rx, tx = ctx.Pipe(False)
-        job = ctx.Process(target=worker, args=(args, tx))
+        job = ctx.Process(target=worker, args=(args, tx, secret))
         try:
             job.start()
         except OSError as exc:
             rx.close()
             return show(str(exc))
         finally:
+            secret = None
             tx.close()
         states = [(w, str(w.cget("state"))) for w in form.winfo_children() if not isinstance(w, ttk.Label)]
         for widget, _ in states:

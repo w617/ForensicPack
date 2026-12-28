@@ -611,3 +611,9 @@ Before uploading development builds, execute the standard-user desktop binary to
 Storage activity → Schedule calendar shows enabled next-run counts by date, a date-filtered schedule table, last outcome, pause and resume controls, and creation with a prefilled UTC date. Counts exclude paused and running jobs. The table retains their recorded due values. No recurring predictions. A scheduler is still required. Schedule forms show fields for the selected action. CLI --at-utc "YYYY-MM-DD HH:MM" allows starts up to 365 days ahead, incompatible with nonzero --delay. Intervals continue to run from completion.
 
 Linux Xvfb full suite including large split volumes, SoftHSM and loopback SFTP passed 372, four Windows-only tests skipped. Earlier run exposed a Tk variable cleanup warning. Forms now release bindings on destruction and lock inputs during child work. Clean rerun and Ruff passed. Actual window captured with synthetic schedules. Windows/macOS calendar appearance pending.
+
+### Desktop private input and token packaging
+
+Storage activity → Operations now includes token-sign and an Ask password option for verify-delivery. After the non-secret argument review a masked dialog collects the PIN or archive password. Cancellation prevents launch. Private input is passed separately to the local spawned process, omitted from CLI arguments and redacted from displayed output. This does not guarantee secure memory erasure.
+
+Development builds install the pinned PKCS#11 binding and include its MIT license. Install and configure the hardware provider separately. Linux regression 373 passed with SoftHSM, large volumes and virtual display, four Windows-only skips. New tests cover masked cancellation, secret separation and redaction. Windows and macOS wheel availability checked. Physical hardware and native GUI behavior remain pending.

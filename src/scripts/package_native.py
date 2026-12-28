@@ -1,5 +1,6 @@
 """Assemble development bundles without deploying, signing or installing anything."""
 import hashlib
+from importlib.metadata import distribution
 import platform
 import shutil
 import subprocess
@@ -17,6 +18,9 @@ def bundle(dist, output):
     subprocess.run([str(verifier), "--help"], check=True, timeout=90)
     shutil.copyfile(Path(__file__).resolve().parents[2] / "LICENSE.txt", dist / "LICENSE.txt")
     shutil.copyfile(Path(__file__).with_name("schedule_service.py"), dist / "schedule_service.py")
+    token = distribution("python-pkcs11")
+    license_file, = [f for f in token.files if f.name == "LICENSE" and ".dist-info" in str(f)]
+    shutil.copyfile(token.locate_file(license_file), dist / "python-pkcs11-LICENSE.txt")
     if system == "Darwin":
         desktop = dist / "ForensicPack.app" / "Contents" / "MacOS" / "ForensicPack"
         if not desktop.is_file():

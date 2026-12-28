@@ -40,5 +40,44 @@ def test_operations(tmp_path, monkeypatch):
             root.update()
             time.sleep(.02)
         assert "Command completed" in bar.winfo_children()[0].cget("text")
+        selector.set("token-sign")
+        selector.event_generate("<<ComboboxSelected>>")
+        root.update()
+        form = panel.winfo_children()[2]
+        for child in form.winfo_children():
+            if isinstance(child, ttk.Entry):
+                child.insert(0, "synthetic")
+        prompts = []
+
+        def cancel(*args, **kwargs):
+            prompts.append(kwargs.get("show"))
+            return None
+
+        monkeypatch.setattr("operations.simpledialog.askstring", cancel)
+        button.invoke()
+        assert prompts == ["*"]
+        assert "Cancelled" in bar.winfo_children()[0].cget("text")
     finally:
         root.destroy()
+
+
+def test_private_worker(monkeypatch):
+    import multiprocessing
+    from operations import secret_prompt, worker
+    secret = "synthetic-credential"
+
+    def verify(manifest, archive_dir, digest, password, **kwargs):
+        assert password == secret
+        return {"diagnostic": password}
+
+    monkeypatch.setattr("case_workflow.verify_delivery", verify)
+    args = ["verify-delivery", "--manifest", "input", "--archive-dir", "data", "--manifest-sha256", "0" * 64, "--ask-password"]
+    assert secret_prompt(args) == "Archive password"
+    assert not secret_prompt(args[:-1])
+    assert secret_prompt(["token-sign"]) == "Token PIN"
+    rx, tx = multiprocessing.Pipe(False)
+    worker(args, tx, secret)
+    code, report = rx.recv()
+    rx.close()
+    assert code == 0 and secret not in report and "[redacted]" in report
+    assert secret not in args
