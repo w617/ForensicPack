@@ -398,3 +398,66 @@ def test_offline_zip_integrity_layers(evidence, tmp_path, change, reason):
     assert checked["status"] == "failed" and "Archive SHA256 mismatch" in checked["message"]
     assert HistoryStore().get(result.run_id)["verification"] == "PASS"
     assert all(path.read_bytes() == data for path, data in saved.items())
+
+
+@pytest.mark.parametrize("scheme", ["RSA", "ECDSA"])
+@pytest.mark.parametrize("scenario", ["original", "wrong_key", "changed_manifest", "changed_signature"])
+def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario):
+    """External interoperability check. verify_delivery itself checks a trusted digest."""
+    import hashlib
+
+    pytest.importorskip("cryptography")
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+
+    from case_workflow import verify_delivery
+
+    def generate():
+        if scheme == "RSA":
+            return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        return ec.generate_private_key(ec.SECP256R1())
+
+    signer = generate()
+    trusted = generate().public_key() if scenario == "wrong_key" else signer.public_key()
+    public_pem = trusted.public_bytes(serialization.Encoding.PEM,
+                                      serialization.PublicFormat.SubjectPublicKeyInfo)
+    key = tmp_path / "temporary-test-key.pem"
+    key.write_bytes(signer.private_bytes(serialization.Encoding.PEM,
+                                         serialization.PrivateFormat.PKCS8,
+                                         serialization.NoEncryption()))
+    try:
+        result = package(evidence, signing_key_path=key)
+    finally:
+        key.unlink()
+    assert result.status == "success", result.warnings
+    evidence[0].rename(tmp_path / "unavailable")
+    manifest = Path(result.external_manifest_json)
+    raw = manifest.read_bytes()
+    signature = Path(result.signature_path).read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if scenario == "changed_manifest":
+        raw = raw.replace(b'"case_name":"case"', b'"case_name":"else"')
+        assert json.loads(raw)["case_name"] == "else"
+        changed = tmp_path / "changed.json"
+        changed.write_bytes(raw)
+        with pytest.raises(ValueError, match="trusted SHA-256"):
+            verify_delivery(changed, Path(result.archive_path).parent, digest)
+    if scenario == "changed_signature":
+        signature = signature[:-1] + bytes([signature[-1] ^ 1])
+
+    public = serialization.load_pem_public_key(public_pem)
+
+    def check():
+        if scheme == "RSA":
+            public.verify(signature, raw, padding.PKCS1v15(), hashes.SHA256())
+        else:
+            public.verify(signature, raw, ec.ECDSA(hashes.SHA256()))
+
+    if scenario == "original":
+        check()
+        verified = verify_delivery(manifest, Path(result.archive_path).parent, digest)
+        assert verified["status"] == "content_verified" and verified["members"] == 1
+    else:
+        with pytest.raises(InvalidSignature):
+            check()
