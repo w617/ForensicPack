@@ -57,6 +57,8 @@ jobs:
           --icon assets/forensicpack_icon.ico --add-data assets:assets --add-data release_version.txt:.
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           --collect-all tkinterdnd2 --collect-all reportlab forensicpack.py
+      - name: Check packaged case creation, independent verification and damage detection
+        run: python scripts/check_native.py dist
       - name: Assemble native bundle and SHA-256
         run: python scripts/package_native.py dist bundles
       - uses: actions/upload-artifact@v4

@@ -599,3 +599,9 @@ Linux full suite with disposable SoftHSM 2.6.1, Xvfb and large-file tests passed
 Optional machine policy at HKLM\SOFTWARE\Policies\ForensicPack\LabRoles (64-bit registry view). Provision REG_MULTI_SZ values named View, Administer, Import, Export, Assign and Execute with enabled group SIDs. Each role accepts any listed SID in the effective Windows token. The key's absence preserves existing operation. When present, missing, empty or malformed role values deny that action. Assign and scheduled collection also require View. Dashboard lab report details require View. GPO can provision domain group SIDs. Windows logon refresh is required for membership changes.
 
 These are application checks. Use OS ACLs for history, trust anchors, drop directories and private keys. No LDAP bind or live domain lookup. No policy installed. Linux full regression 370 passed, four skipped (NTFS, locks and Windows membership). Tested role denial before sensitive actions and optional-policy behavior. Native token and domain validation pending.
+
+### Native build acceptance
+
+At d054b45 GitHub run 52410716943 reported successful Windows and Linux jobs and queued macOS. Run 52410594238 passed all three on the prior revision. These jobs predate the stronger gate below.
+
+Before uploading development builds, execute the standard-user desktop binary to package one synthetic case. Disconnect the source and sender state, verify with the independent executable, then require rejection after appending a byte to the synthetic ZIP. Confirm the original sample remains unchanged. The Linux frozen build passed locally. The new gate and bundled scheduler definition generator still require native CI results. No physical hardware or installer validation implied.

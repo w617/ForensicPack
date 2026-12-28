@@ -16,6 +16,7 @@ def bundle(dist, output):
                                                 else "ForensicPackVerifier")
     subprocess.run([str(verifier), "--help"], check=True, timeout=90)
     shutil.copyfile(Path(__file__).resolve().parents[2] / "LICENSE.txt", dist / "LICENSE.txt")
+    shutil.copyfile(Path(__file__).with_name("schedule_service.py"), dist / "schedule_service.py")
     if system == "Darwin":
         desktop = dist / "ForensicPack.app" / "Contents" / "MacOS" / "ForensicPack"
         if not desktop.is_file():
