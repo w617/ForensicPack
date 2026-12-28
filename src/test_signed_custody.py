@@ -149,3 +149,56 @@ def test_custody_window(setup, monkeypatch, tmp_path):
         assert verify_export(path, keys[0][1])["events"] == 1
     finally:
         root.destroy()
+
+
+def test_lab_authority(setup, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives import serialization as pem
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from lab_policy import change, status
+    from lab_registry import export_report, ingest, register
+    from test_integrity_safeguards import run
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "station"))
+    central, _, keys = setup
+    private = ec.generate_private_key(ec.SECP256R1())
+    secret, public = tmp_path / "admin.pem", tmp_path / "admin-public.pem"
+    secret.write_bytes(private.private_bytes(pem.Encoding.PEM, pem.PrivateFormat.PKCS8, pem.NoEncryption()))
+    public.write_bytes(private.public_key().public_bytes(pem.Encoding.PEM, pem.PublicFormat.SubjectPublicKeyInfo))
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "item").write_bytes(b"synthetic")
+    result = run(source, tmp_path / "output")
+    first, second = tmp_path / "one", tmp_path / "two"
+    export_report("A", [result.run_id], *keys[0], first)
+    export_report("A", [result.run_id], *keys[1], second)
+    assert not status(central)["managed"]
+    with pytest.raises(ValueError):
+        change("initialize", keys[0][0], public, "wrong", store=central)
+    assert not status(central)["managed"]
+    initial = change("initialize", secret, public, "provision", store=central)
+    with pytest.raises(ValueError):
+        ingest("A", first, keys[0][1], store=central)
+    with pytest.raises(ValueError):
+        change("enroll", *keys[0], "wrong authority", "A", keys[1][1], store=central)
+    with pytest.raises(ValueError):
+        change("enroll", secret, public, "reuse", "A", public, store=central)
+    change("enroll", secret, public, "approved", "a", keys[0][1], store=central)
+    ingest("A", first, keys[0][1], store=central)
+    with pytest.raises(ValueError):
+        ingest("A", second, keys[1][1], store=central)
+    change("rotate", secret, public, "renew", "A", keys[1][1], store=central)
+    ingest("A", second, keys[1][1], store=central)
+    third = tmp_path / "three"
+    export_report("A", [result.run_id], *keys[1], third)
+    final = change("revoke", secret, public, "retire", "A", store=central)
+    assert not final["stations"] and len(final["events"]) == 4
+    with pytest.raises(ValueError):
+        ingest("A", third, keys[1][1], store=central)
+    assert register(store=central)[0]["sequence"] == 2
+    with pytest.raises(ValueError):
+        change("enroll", secret, public, "retired", "B", keys[0][1], store=central)
+    with pytest.raises(ValueError):
+        status(central, initial["head"])
+    with central.connect() as db:
+        db.execute("DELETE FROM lab_changes WHERE seq=4")
+    with pytest.raises(ValueError, match="Incomplete"):
+        ingest("A", third, keys[1][1], store=central)

@@ -29,8 +29,12 @@ def verify_bytes(raw: bytes, signature: bytes, trusted_public_key: Path) -> str:
     This authenticates possession of a separately trusted key, not a person's
     identity, certificate chain, timestamp or revocation status.
     """
+    return verify_pem(raw, signature, Path(trusted_public_key))
+
+
+def verify_pem(raw: bytes, signature: bytes, pem: bytes | Path) -> str:
     invalid, hashes, serialization, ec, padding, rsa = _crypto()
-    key = serialization.load_pem_public_key(Path(trusted_public_key).read_bytes())
+    key = serialization.load_pem_public_key(pem.read_bytes() if isinstance(pem, Path) else pem)
     try:
         if isinstance(key, rsa.RSAPublicKey):
             if key.key_size < 2048:

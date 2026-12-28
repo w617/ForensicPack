@@ -207,6 +207,14 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--index-sha256", required=True)
+    policy = sub.add_parser("lab-policy", help="Manage the local registry authority and station signing keys")
+    policy.add_argument("action", choices=["status", "initialize", "enroll", "rotate", "revoke"])
+    policy.add_argument("--admin-key", type=Path)
+    policy.add_argument("--admin-public", type=Path)
+    policy.add_argument("--station")
+    policy.add_argument("--station-key", type=Path, help="Workstation public key")
+    policy.add_argument("--reason", default="")
+    policy.add_argument("--expected-head")
     sub.add_parser("lab-list", help="Latest accepted workstation reports per run")
     for operation in ("lab-export", "lab-import"):
         lab = sub.add_parser(operation, help="Offline signed workstation rollup")
@@ -299,11 +307,20 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"lab-list", "lab-import", "lab-export"}:
+    if args.command in {"lab-list", "lab-import", "lab-export", "lab-policy"}:
         import sqlite3
         from lab_registry import export_report, ingest, register
         try:
-            if args.command == "lab-list":
+            if args.command == "lab-policy":
+                from lab_policy import change, status
+                if args.action == "status":
+                    report = status(expected_head=args.expected_head)
+                elif not args.admin_key or not args.admin_public or args.expected_head:
+                    raise ValueError("Supply administrator key pair. --expected-head is for status only.")
+                else:
+                    report = change(args.action, args.admin_key, args.admin_public, args.reason,
+                                    args.station, args.station_key)
+            elif args.command == "lab-list":
                 report = register()
             elif args.command == "lab-import":
                 report = ingest(args.station, args.input, args.trusted_public_key)

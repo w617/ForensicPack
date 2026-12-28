@@ -80,7 +80,9 @@ def ingest(station, path, trusted, *, store=None):
             PRIMARY KEY(station,seq))""")
         prior = db.execute("SELECT seq,fingerprint FROM lab_reports WHERE station=? ORDER BY seq DESC LIMIT 1",
                            (station,)).fetchone()
-        if prior and (prior["fingerprint"] != fingerprint or prior["seq"] >= body["sequence"]):
+        from lab_policy import authorize
+        managed = authorize(db, station, fingerprint)
+        if prior and ((not managed and prior["fingerprint"] != fingerprint) or prior["seq"] >= body["sequence"]):
             raise ValueError("Station key changed or sequence already superseded")
         db.execute("INSERT INTO lab_reports VALUES(?,?,?,?,?)",
                    (station, body["sequence"], fingerprint, utc_now(), data))
