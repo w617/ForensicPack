@@ -58,6 +58,7 @@ def test_auto_worker_count_distinct_volumes(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setattr("utils.os.cpu_count", lambda: 8)
+    monkeypatch.setattr("storage_topology.disk_id", lambda path, device: str(device))
     config = config_for(source, output, threads=3, thread_strategy="auto")
     assert select_worker_count(config, items) == 2
     config.threads = 1
