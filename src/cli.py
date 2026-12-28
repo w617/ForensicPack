@@ -29,13 +29,13 @@ def _console_callbacks() -> JobCallbacks:
     )
 
 
-def prompt_secret(confirm=False):
+def prompt_secret(confirm=False, *, prompt="Archive password: "):
     import getpass
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            secret = getpass.getpass("Archive password: ")
+            secret = getpass.getpass(prompt)
             if not secret or (confirm and secret != getpass.getpass("Confirm archive password: ")):
                 raise ValueError("Missing password or confirmation mismatch")
             return secret
@@ -46,6 +46,12 @@ def prompt_secret(confirm=False):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forensicpack.py", description="ForensicPack DFIR archiver")
     sub = parser.add_subparsers(dest="command")
+    token = sub.add_parser("token-sign", help="Sign a retained manifest with a provisioned RSA PKCS#11 token")
+    token.add_argument("--run", required=True)
+    token.add_argument("--token-label", required=True)
+    token.add_argument("--key-label", required=True)
+    token.add_argument("--trusted-public-key", type=Path, required=True)
+    token.add_argument("--output", type=Path, required=True)
     sub.add_parser("gui", help="Launch the GUI")
 
     pack = sub.add_parser("pack", help="Run a headless evidence packaging session")
@@ -292,6 +298,18 @@ def normalize_format(value: str) -> str:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "token-sign":
+        from token_signing import sign_retained
+        import sqlite3
+        try:
+            report = sign_retained(args.run, args.token_label, args.key_label, args.trusted_public_key,
+                                   args.output, lambda: prompt_secret(prompt="Token PIN: "))
+            print(json.dumps(report, indent=2))
+            return 0
+        except (RuntimeError, ValueError, OSError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command in {"record-signed-custody", "export-signed-custody", "verify-signed-custody"}:
         import sqlite3

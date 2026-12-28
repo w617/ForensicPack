@@ -587,3 +587,9 @@ Linux targeted tests 48 passed, one skipped. Generated ECDSA CA and signing leaf
 Lab administrators can issue lab-assign for a run previously reported by a currently enrolled key. Deliver the signed file to that workstation. lab-check requires an independently provisioned administrator public key, matching workstation keys, local history and an unexpired 24-hour request. The only permitted action is a retained integrity check. No arbitrary commands, evidence relocation or deletion. Local claims prevent duplicate execution across restarts. Preserve the claim database and provision trusted clocks. Interrupted claims require review and a new request. Offline stations cannot learn about revocations automatically.
 
 Both commands are in Operations. Linux display and large-file suite passed 367, skipped three Windows cases. Tested enrollment, issuance, wrong workstation, wrong station key, wrong authority, successful check and replay refusal.
+
+### Optional PKCS#11 signing
+
+Source CLI token-sign --run ID --token-label LABEL --key-label KEY --trusted-public-key PEM --output NEW_SIG signs an existing verified run manifest. Install requirements-token.txt (MIT python-pkcs11) and provision FORENSICPACK_PKCS11_MODULE to an absolute, administrator-controlled provider path. Never load a module supplied with evidence. PIN entry requires a private terminal. Only RSA SHA256_RSA_PKCS is supported. Verification against an independent public key and final manifest comparison precede exclusive output. This is a detached signature, not a new archive verification.
+
+Linux full suite with disposable SoftHSM 2.6.1, Xvfb and large-file tests passed 368, three Windows tests skipped. Generated a synthetic RSA key in the software token, signed, verified through recipient delivery and confirmed overwrite refusal. Hardware devices, provider-specific PIN behavior and packaged support require separate validation.
