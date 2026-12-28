@@ -425,6 +425,9 @@ def _process_single_item(
         )
         validate_archive_snapshot(expected_archive, config, archive_snapshots)
         token.raise_if_requested(job_id)
+        if config.recovery_signer:
+            from recovery_protection import verify_signature
+            verify_signature(sidecars["json_manifest"], config.recovery_trusted_key, config.recovery_signer)
         publication.commit()
         committed(history, result, sidecars)
         result.manifest_path = sidecars["text_manifest"]

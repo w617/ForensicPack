@@ -134,6 +134,8 @@ class JobConfig:
     preflight_warnings: list[str] = field(default_factory=list)
     recovery_parent: str | None = None
     recovery_binding: str | None = None
+    recovery_trusted_key: Path | None = None
+    recovery_signer: str | None = None
 
 
 @dataclass

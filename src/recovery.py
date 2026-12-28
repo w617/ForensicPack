@@ -5,6 +5,7 @@ from pathlib import Path
 
 from history import HistoryStore, utc_now
 from models import JobConfig
+from recovery_protection import profile, check, verify_signature
 from transfer import _identity
 
 OPTIONS = ("archive_fmt", "compress_level_label", "split_enabled", "split_size_str", "hash_algorithms",
@@ -17,6 +18,8 @@ def begin(db, run, item, archive, config):
         run TEXT PRIMARY KEY, parent TEXT, source TEXT, output TEXT, phase TEXT, updated TEXT,
         settings TEXT, binding TEXT, protected INTEGER, dry INTEGER)""")
     settings = {k: getattr(config, k) for k in OPTIONS}
+    if config.password or config.signing_key_path or config.signing_certificate_path:
+        settings["protection"] = profile(config.password, config.signing_key_path, config.signing_certificate_path)
     db.execute("INSERT INTO recovery_points VALUES(?,?,?,?,?,?,?,?,?,?)",
                (run, config.recovery_parent, str(item.absolute()), str(archive.absolute().parent),
                 "inventory", utc_now(), json.dumps(settings), config.recovery_binding,
@@ -45,16 +48,25 @@ def pending(store=None):
             WHERE r.status='running/incomplete' AND r.finished_utc='' ORDER BY p.updated DESC""")]
 
 
-def restart(run, output, callbacks, *, accept_unbound=False):
+def policy_for(run, store=None):
+    with (store or HistoryStore()).connect() as db:
+        row = db.execute("SELECT settings FROM recovery_points WHERE run=?", (run,)).fetchone()
+    return json.loads(row[0]).get("protection") if row else None
+
+
+def restart(run, output, callbacks, *, accept_unbound=False, password=None, signing_key=None,
+            certificate=None, trusted=None):
     from engine import run_session
     store = HistoryStore()
     point = next((p for p in pending(store) if p["run"] == run), None)
-    if not point or point["phase"] not in RESTARTABLE or point["dry"] or point["protected"]:
-        raise ValueError("Requires an incomplete pre-publication job without encryption or signing")
+    if not point or point["phase"] not in RESTARTABLE or point["dry"]:
+        raise ValueError("Requires an incomplete pre-publication job")
     if not point["binding"] and not accept_unbound:
         raise ValueError("No completed source hash checkpoint. Review inputs before accepting a fresh inventory.")
     source = Path(point["source"])
     output = output.absolute()
+    if signing_key and Path(signing_key).resolve().is_relative_to(source.resolve()):
+        raise ValueError("Signing key must be outside the source item")
     for root in (source, output.parent):
         for path in (root, *root.parents):
             _identity(path)
@@ -63,12 +75,19 @@ def restart(run, output, callbacks, *, accept_unbound=False):
             raise ValueError("Choose a new, separate output directory")
     with store.connect() as db:
         settings = json.loads(db.execute("SELECT settings FROM recovery_points WHERE run=?", (run,)).fetchone()[0])
+    policy = settings.pop("protection", None)
+    if point["protected"]:
+        check(policy, password, signing_key, certificate, trusted)
+    elif policy or any((password, signing_key, certificate, trusted)):
+        raise ValueError("Unexpected recovery credentials")
     if set(settings) != set(OPTIONS):
         raise ValueError("Invalid recovery settings")
     if "SHA256" not in settings["hash_algorithms"]:
         settings["hash_algorithms"].append("SHA256")
     config = JobConfig(source_dir=source.parent, output_dir=output, selected_item_names=[source.name],
-                       delete_source=False, skip_existing=False, password=None, scan_error_mode="strict",
+                       delete_source=False, skip_existing=False, password=password, scan_error_mode="strict",
+                       signing_key_path=signing_key, signing_certificate_path=certificate,
+                       recovery_trusted_key=trusted, recovery_signer=policy["signer"] if policy else None,
                        recovery_parent=run, recovery_binding=point["binding"], **settings)
     output.mkdir(mode=0o700)
     results = run_session(config, callbacks)
@@ -92,17 +111,24 @@ def committed(store, result, sidecars):
                     str(Path(sidecars["checksum"]).absolute()), str(Path(result.archive_path).absolute()), result.run_id))
 
 
-def reconcile(run):
+def reconcile(run, *, password=None, trusted=None):
     """Never infer original completion, source disposition or signer identity."""
     from verification_center import reverify_run, load_record_manifest
     store = HistoryStore()
     point = next((p for p in pending(store) if p["run"] == run), None)
-    if not point or point["phase"] != "committed" or point["protected"]:
-        raise ValueError("Requires an interrupted committed run without signing or encryption")
+    if not point or point["phase"] != "committed":
+        raise ValueError("Requires an interrupted committed run")
     row = store.get(run)
     if load_record_manifest(row).get("run_id") != run:
         raise ValueError("Manifest does not match interrupted run")
-    report = reverify_run(run, store=store)
+    if point["protected"]:
+        policy = policy_for(run, store)
+        check(policy, password, trusted=trusted, committed=True)
+        if trusted:
+            verify_signature(row["manifest_path"], trusted, policy["signer"])
+    elif password or trusted:
+        raise ValueError("Unexpected recovery credentials")
+    report = reverify_run(run, store=store, password=password)
     if report["status"] != "pass":
         return report
     warning = "Recovered after interruption. Source retirement outcome unknown. Inspect prior output and leases."

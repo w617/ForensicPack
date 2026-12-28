@@ -240,6 +240,11 @@ def build_parser() -> argparse.ArgumentParser:
     restart.add_argument("--output", type=Path, required=True)
     restart.add_argument("--writers-stopped", action="store_true", required=True)
     restart.add_argument("--accept-fresh-inventory", action="store_true")
+    for operation in (restart, reconcile):
+        operation.add_argument("--ask-password", action="store_true")
+        operation.add_argument("--trusted-public-key", type=Path)
+    restart.add_argument("--signing-key", type=Path)
+    restart.add_argument("--certificate", type=Path)
     recover = sub.add_parser("recover-publication", help="Copy a retained generation from an interrupted publication")
     recover.add_argument("--run", required=True)
     recover.add_argument("--output", type=Path, required=True)
@@ -378,10 +383,13 @@ def run_cli(argv: list[str] | None = None) -> int:
                 return 0
             if args.command == "reconcile-job":
                 from recovery import reconcile
-                report = reconcile(args.run)
+                report = reconcile(args.run, password=prompt_secret() if args.ask_password else None,
+                                   trusted=args.trusted_public_key)
                 print(json.dumps(report, indent=2))
                 return 0 if report["status"] == "pass" else 1
-            report = restart(args.run, args.output, _console_callbacks(), accept_unbound=args.accept_fresh_inventory)
+            report = restart(args.run, args.output, _console_callbacks(), accept_unbound=args.accept_fresh_inventory,
+                             password=prompt_secret(confirm=True) if args.ask_password else None,
+                             signing_key=args.signing_key, certificate=args.certificate, trusted=args.trusted_public_key)
             print(json.dumps(report, indent=2))
             return 0 if report["status"] == "success" and report["content"] == "PASS" else 1
         except (ValueError, OSError, sqlite3.Error, RuntimeError, KeyError, TypeError) as exc:

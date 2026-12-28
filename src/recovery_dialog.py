@@ -4,14 +4,14 @@ import sqlite3
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from recovery import pending, restart, reconcile, RESTARTABLE
+from recovery import pending, restart, reconcile, RESTARTABLE, policy_for
 from verification_center import quiet_callbacks
 
 
 def action_for(row):
-    if row["protected"] or row["dry"]:
+    if (row["protected"] and not row.get("policy")) or row["dry"]:
         return "Manual review"
     if row["phase"] == "committed":
         return "Reverify package"
@@ -28,7 +28,10 @@ def open_recovery(workspace):
         return
     try:
         points = {row["run"]: row for row in pending(workspace.store)}
-    except (sqlite3.Error, OSError) as exc:
+        for row in points.values():
+            if row["protected"]:
+                row["policy"] = policy_for(row["run"], workspace.store)
+    except (sqlite3.Error, OSError, ValueError) as exc:
         messagebox.showerror("Recovery unavailable", str(exc), parent=app)
         return
     win = tk.Toplevel(app)
@@ -86,6 +89,29 @@ def open_recovery(workspace):
             question += "\nNo prior source hash is available. Accept a new inventory of the current files?"
         if not messagebox.askyesno("Confirm recovery", question, parent=win, default="no"):
             return
+        credentials = {}
+        policy = row.get("policy") or {}
+        committed = row["phase"] == "committed"
+        if policy.get("encrypted"):
+            label = "Original archive password" if committed else "New password for the new archive"
+            password = simpledialog.askstring("Encrypted recovery", label, show="*", parent=win)
+            if not password:
+                return
+            if not committed and password != simpledialog.askstring(
+                    "Encrypted recovery", "Confirm new password", show="*", parent=win):
+                messagebox.showerror("Recovery", "Password confirmation failed", parent=win)
+                return
+            credentials["password"] = password
+        for field, label, needed in (
+            ("trusted", "Independently trusted public key", policy.get("signer")),
+            ("signing_key", "Original private signing key", policy.get("signer") and not committed),
+            ("certificate", "Original certificate", policy.get("certificate") and not committed),
+        ):
+            if needed:
+                path = filedialog.askopenfilename(parent=win, title=label)
+                if not path:
+                    return
+                credentials[field] = Path(path)
         output = None
         if row["phase"] != "committed":
             parent = filedialog.askdirectory(parent=win, title="Choose parent for a new recovery directory")
@@ -100,11 +126,16 @@ def open_recovery(workspace):
 
         def worker():
             try:
-                report = restart(run, output, quiet_callbacks(), accept_unbound=fresh) if output else reconcile(run)
+                if output:
+                    report = restart(run, output, quiet_callbacks(), accept_unbound=fresh, **credentials)
+                else:
+                    report = reconcile(run, **credentials)
                 detail = report.get("warning") or report.get("message") or " ".join(report.get("warnings", []))
                 results.put(f"{report['status']} • {detail}\n{report.get('archive') or report.get('report_path', '')}")
             except Exception as exc:
                 results.put(f"Review required • {exc}")
+            finally:
+                credentials.clear()
 
         threading.Thread(target=worker, daemon=False).start()
         win.after(150, poll)
@@ -112,7 +143,7 @@ def open_recovery(workspace):
     button.configure(command=execute)
     tree.bind("<<TreeviewSelect>>", select)
     for run, row in points.items():
-        tree.insert("", "end", iid=run, values=(Path(row["source"]).name, row["phase"],
+        tree.insert("", "end", iid=run, values=(Path(row["source"]).name, row["phase"] + (" • protected" if row["protected"] else ""),
                                                action_for(row), row["updated"][:19].replace("T", " ")))
     if points:
         tree.selection_set(next(iter(points)))

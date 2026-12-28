@@ -88,7 +88,14 @@ run(Path(sys.argv[1]), Path(sys.argv[2]), delete_source=True)
         reconcile(run)
 
 
-def test_dashboard_restart(tmp_path, monkeypatch):
+@pytest.fixture
+def tk_cleanup():
+    import gc
+    yield
+    gc.collect()  # Finalize Tk references on the main thread.
+
+
+def test_dashboard_restart(tmp_path, monkeypatch, tk_cleanup):
     import time
     import tkinter as tk
     from tkinter import ttk
@@ -129,3 +136,80 @@ def test_dashboard_restart(tmp_path, monkeypatch):
         assert item.read_bytes() == b"original"
     finally:
         app.destroy()
+
+
+@pytest.mark.parametrize("phase", ["verification", "committed"])
+def test_signed_encrypted_interruption(tmp_path, monkeypatch, phase):
+    import archivers
+    from recovery import reconcile
+    from verification_center import reverify_run
+    from recovery_protection import verify_signature
+    from cryptography.hazmat.primitives import serialization as pem
+    from cryptography.hazmat.primitives.asymmetric import ec
+    if not archivers.find_7zip():
+        pytest.skip("Requires native 7-Zip")
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    source = tmp_path / "source"
+    source.mkdir()
+    item = source / "case"
+    item.write_bytes(b"synthetic")
+    keys = []
+    for i in range(2):
+        key = ec.generate_private_key(ec.SECP256R1())
+        private, public = tmp_path / f"signer-{i}.pem", tmp_path / f"public-{i}.pem"
+        private.write_bytes(key.private_bytes(pem.Encoding.PEM, pem.PrivateFormat.PKCS8, pem.NoEncryption()))
+        public.write_bytes(key.public_key().public_bytes(pem.Encoding.PEM, pem.PublicFormat.SubjectPublicKeyInfo))
+        keys.append((private, public))
+    private, public = keys[0]
+    script = """
+import os, sys, core_v2, recovery
+from pathlib import Path
+from test_integrity_safeguards import run
+save = recovery.committed
+def interrupt(*args):
+    save(*args)
+    os._exit(82)
+if sys.argv[4] == "verification":
+    core_v2.verify_archive_member_hashes = lambda *a, **k: os._exit(82)
+else:
+    recovery.committed = interrupt
+run(Path(sys.argv[1]), Path(sys.argv[2]), archive_fmt="7z", password="fake-initial",
+    signing_key_path=Path(sys.argv[3]))
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(Path(p).absolute()) for p in sys.path))
+    result = subprocess.run([sys.executable, "-c", script, str(source), str(tmp_path / "out"), str(private), phase],
+                            env=env, timeout=60)
+    assert result.returncode == 82
+    point, = pending()
+    assert point["phase"] == phase
+    run = point["run"]
+    db = HistoryStore()
+    with db.connect() as conn:
+        settings = conn.execute("SELECT settings FROM recovery_points WHERE run=?", (run,)).fetchone()[0]
+    assert "fake-initial" not in settings and private.name not in settings
+    if phase == "verification":
+        dest = tmp_path / "restored"
+        with pytest.raises(ValueError):
+            restart(run, dest, callbacks(), signing_key=private, trusted=public)
+        with pytest.raises(ValueError):
+            restart(run, dest, callbacks(), password="changed", signing_key=keys[1][0], trusted=keys[1][1])
+        assert not dest.exists()
+        report = restart(run, dest, callbacks(), password="changed", signing_key=private, trusted=public)
+        assert report["status"] == "success", report
+        new = report["new_run"]
+        assert reverify_run(new, password="changed")["status"] == "pass"
+        assert reverify_run(new, password="fake-initial")["status"] == "failed"
+        import json
+        verify_signature(db.get(new)["manifest_path"], public, json.loads(settings)["protection"]["signer"])
+    else:
+        with pytest.raises(ValueError):
+            reconcile(run, password="fake-initial", trusted=keys[1][1])
+        assert reconcile(run, password="incorrect", trusted=public)["status"] == "failed"
+        sig = Path(db.get(run)["manifest_path"] + ".sig")
+        saved = sig.read_bytes()
+        sig.write_bytes(b"invalid")
+        with pytest.raises(ValueError):
+            reconcile(run, password="fake-initial", trusted=public)
+        sig.write_bytes(saved)
+        assert reconcile(run, password="fake-initial", trusted=public)["status"] == "pass"
+    assert item.read_bytes() == b"synthetic"
