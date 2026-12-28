@@ -192,6 +192,9 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
+    recover = sub.add_parser("recover-publication", help="Copy a retained generation from an interrupted publication")
+    recover.add_argument("--run", required=True)
+    recover.add_argument("--output", type=Path, required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
@@ -284,6 +287,16 @@ def run_cli(argv: list[str] | None = None) -> int:
             return 0
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"[ERROR] {exc}")
+            return 1
+
+    if args.command == "recover-publication":
+        import sqlite3
+        from publication import recover_publication
+        try:
+            print(json.dumps(recover_publication(args.run, args.output), indent=2))
+            return 0
+        except (ValueError, OSError, sqlite3.Error, RuntimeError, KeyError, TypeError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
     if args.command == "inspect-publications":

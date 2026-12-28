@@ -162,3 +162,46 @@ def inspect_publications(directory):
         entries.append(entry)
     return {"status": "review_required" if entries else "no_pending_entries",
             "entries": entries, "scope": "Output staging only. No integrity or process-liveness check."}
+
+
+def recover_publication(run, output):
+    """Reassemble a retained generation without trusting a journal or changing a lease."""
+    import tempfile
+    from pathlib import Path
+    from transfer import _identity
+    from vault import parts, copy, digest
+
+    row, volumes = parts(run)
+    first = Path(row["archive_path"]).absolute()
+    base = first.with_suffix("") if first.suffix == ".001" else first
+    lease = lease_for(base)
+    output = output.absolute()
+    for folder in (lease, output.parent):
+        for node in (folder, *folder.parents):
+            if not stat.S_ISDIR(_identity(node)[2]):
+                raise ValueError("Expected regular directories")
+    for protected in (base.parent, Path(row["source_path"]), Path(row["run_dir"])):
+        if output.resolve().is_relative_to(protected.resolve()):
+            raise ValueError("Choose a separate recovery location outside package and source")
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    origins = {}
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "generation"
+        stage.mkdir()
+        for name, sha in volumes:
+            for folder in (lease, base.parent):
+                candidate = folder / name
+                try:
+                    identity(candidate)
+                except FileNotFoundError:
+                    continue
+                if digest(candidate) == sha:
+                    copy(candidate, stage / name, sha)
+                    origins[name] = "lease" if folder == lease else "output"
+                    break
+            else:
+                raise ValueError(f"No matching retained volume for {name}")
+        publish_new(stage, output)
+    return {"run": run, "manifest_sha256": row["manifest_sha256"], "origins": origins,
+            "output": str(output), "status": "archive hashes verified", "lease_preserved": True}

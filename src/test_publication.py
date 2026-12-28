@@ -113,3 +113,43 @@ def test_inspection_only_reports_pending(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["entries"][0]["files"][0]["size"] == 5
     assert prior.read_bytes() == b"prior"
+
+
+def test_recover_after_process_exit(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from cli import run_cli
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "history"))
+    source = tmp_path / "input"
+    source.mkdir()
+    item = source / "case"
+    item.write_bytes(b"original")
+    output = tmp_path / "out"
+    first = run(source, output)
+    archive = Path(first.archive_path)
+    original = archive.read_bytes()
+    item.write_bytes(b"second")
+    script = """
+import os, sys
+from pathlib import Path
+from publication import Publication
+from test_integrity_safeguards import run
+Publication.protect_metadata = lambda self: os._exit(73)
+run(Path(sys.argv[1]), Path(sys.argv[2]))
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(Path(p).absolute()) for p in sys.path))
+    result = subprocess.run([sys.executable, "-c", script, str(source), str(output)], env=env, timeout=60)
+    assert result.returncode == 73
+    interrupted = archive.read_bytes()
+    assert interrupted != original
+    saved = lease_for(archive) / archive.name
+    dest = tmp_path / "recovered"
+    args = ["recover-publication", "--run", first.run_id, "--output"]
+    assert run_cli(args + [str(dest)]) == 0
+    assert (dest / archive.name).read_bytes() == saved.read_bytes() == original
+    assert run_cli(args + [str(dest)]) == 1
+    assert archive.read_bytes() == interrupted and item.read_bytes() == b"second"
+    saved.write_bytes(b"damage")
+    assert run_cli(args + [str(tmp_path / "bad")]) == 1
+    assert not (tmp_path / "bad").exists()
