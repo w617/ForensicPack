@@ -190,8 +190,9 @@ class Workspace:
             ttk.Button(top, text="Verify delivery", command=lambda: case_action(self.app, True)).pack(side="right")
             ttk.Label(self.body, text="Recorded content checks only. Use job history to reverify. Signer identity is unchecked.").pack(anchor="w")
         if page == "Chain of custody":
-            ttk.Button(top, text="Record transfer", command=self.record).pack(side="right")
-            ttk.Label(self.body, text="Local operator notes • Unsigned • Separate from package audit logs and exports").pack(anchor="w")
+            ttk.Button(top, text="Signed custody", command=self.signed).pack(side="right")
+            ttk.Button(top, text="Add unsigned note", command=self.record).pack(side="right", padx=8)
+            ttk.Label(self.body, text="Timeline shows unsigned notes. Open Signed custody for signature verification and export.").pack(anchor="w")
         bar = ttk.Frame(self.body)
         bar.pack(fill="x", pady=(12, 6))
         ttk.Label(bar, text="Case, evidence or run").pack(side="left")
@@ -318,6 +319,15 @@ class Workspace:
             if window.tree.exists(self.selected):
                 window.tree.selection_set(self.selected)
                 window.tree.see(self.selected)
+
+    def signed(self):
+        from custody_dialog import custody_dialog
+        selected = self.tree.selection()
+        row = self.rows.get(selected[0]) if selected else None
+        if not row or not row["finished_utc"] or not row["manifest_sha256"]:
+            messagebox.showinfo("Signed custody", "Select a finished run with a manifest.", parent=self.app)
+            return
+        custody_dialog(self.app, self.store, row)
 
     def record(self):
         self.remember()

@@ -55,8 +55,11 @@ def verify_chain(entries, trusted_public_key, *, expected_head=None):
         if not isinstance(event["manifest_sha256"], str) or len(event["manifest_sha256"]) != 64:
             raise ValueError("Invalid manifest binding")
         int(event["manifest_sha256"], 16)
-        fingerprint = verify_bytes(canonical(event), base64.b64decode(entry["signature"], validate=True),
+        signer = verify_bytes(canonical(event), base64.b64decode(entry["signature"], validate=True),
                                    trusted_public_key)
+        if fingerprint and signer != fingerprint:
+            raise ValueError("Signer key changed within the chain")
+        fingerprint = signer
         previous = digest(entry)
     if expected_head is not None and previous != expected_head.lower():
         raise ValueError("Custody head does not match separately retained checkpoint")
@@ -77,7 +80,7 @@ def _entries(db, run_id):
         "SELECT envelope FROM signed_custody WHERE run_id=? ORDER BY sequence", (run_id,))]
 
 
-def record_signed(run_id, sender, recipient, purpose, signing_key, trusted_public_key, *, store=None):
+def record_signed(run_id, sender, recipient, purpose, signing_key, trusted_public_key, *, store=None, expected_head=None):
     store = store or HistoryStore()
     sender, recipient, purpose = fields(sender, recipient, purpose)
     with store.connect() as db:
@@ -92,8 +95,10 @@ def record_signed(run_id, sender, recipient, purpose, signing_key, trusted_publi
             raise ValueError("Retained manifest does not match the history digest")
         entries = _entries(db, run_id)
         previous = None
+        if expected_head is not None and not entries:
+            raise ValueError("No prior chain matches the supplied checkpoint")
         if entries:
-            report = verify_chain(entries, trusted_public_key)
+            report = verify_chain(entries, trusted_public_key, expected_head=expected_head)
             if report["run_id"] != run_id or report["manifest_sha256"] != manifest:
                 raise ValueError("Existing custody binding mismatch")
             previous = report["head_sha256"]
@@ -108,15 +113,25 @@ def record_signed(run_id, sender, recipient, purpose, signing_key, trusted_publi
         return report
 
 
-def export_signed(run_id, output, trusted_public_key, *, store=None):
+def check_local(run_id, trusted_public_key, *, store=None, expected_head=None):
     store = store or HistoryStore()
     with store.connect() as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_custody'").fetchone():
             raise ValueError("No signed custody events")
         entries = _entries(db, run_id)
-    report = verify_chain(entries, trusted_public_key)
+    report = verify_chain(entries, trusted_public_key, expected_head=expected_head)
+    row = store.get(run_id)
+    if (not row["manifest_path"] or not row["manifest_sha256"]
+            or report["manifest_sha256"] != row["manifest_sha256"].lower()
+            or hashlib.sha256(Path(row["manifest_path"]).read_bytes()).hexdigest() != report["manifest_sha256"]):
+        raise ValueError("Signed chain differs from the retained manifest")
     if report["run_id"] != run_id:
         raise ValueError("Custody run mismatch")
+    return report, entries
+
+
+def export_signed(run_id, output, trusted_public_key, *, store=None, expected_head=None):
+    report, entries = check_local(run_id, trusted_public_key, store=store, expected_head=expected_head)
     # Exclusive output: never replace an original or previously exported receipt.
     with Path(output).open("xb") as stream:
         stream.write(canonical(entries))

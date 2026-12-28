@@ -103,3 +103,49 @@ def test_offline_lab_registry(setup, tmp_path, monkeypatch):
     from storage_activity import activity
     assert activity(central)[0][1:4] == ("Lab report", "DESK1", "accepted")
     assert len(rows) == 1 and rows[0]["sequence"] == 2 and rows[0]["run"] == result.run_id
+
+
+def test_checkpoint_before_append_and_export(setup, tmp_path):
+    from signed_custody import check_local
+    store, manifest, keys = setup
+    first = record_signed("demo", "A", "B", "transfer", *keys[0], store=store)
+    with pytest.raises(ValueError):
+        record_signed("demo", "B", "C", "return", *keys[0], store=store, expected_head="0" * 64)
+    result, _ = check_local("demo", keys[0][1], store=store, expected_head=first["head_sha256"])
+    assert result["events"] == 1
+    manifest.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        export_signed("demo", tmp_path / "invalid", keys[0][1], store=store)
+    assert not (tmp_path / "invalid").exists()
+
+
+def test_custody_window(setup, monkeypatch, tmp_path):
+    import tkinter as tk
+    from tkinter import ttk
+    import custody_dialog
+    store, _, keys = setup
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        win = custody_dialog.custody_dialog(root, store, store.get("demo"))
+        frame = win.winfo_children()[0]
+        controls = frame.winfo_children()
+        entries = [w for w in controls if isinstance(w, ttk.Entry)]
+        result = next(w for w in controls if isinstance(w, tk.Text))
+        buttons = {w.cget("text"): w for c in controls for w in c.winfo_children() if isinstance(w, ttk.Button)}
+        for field, value in zip(entries, (str(keys[0][1]), "", "Alpha", "Beta", "Examination")):
+            field.insert(0, value)
+        monkeypatch.setattr(custody_dialog.filedialog, "askopenfilename", lambda **_: str(keys[0][0]))
+        monkeypatch.setattr(custody_dialog.messagebox, "askyesno", lambda *a, **kw: True)
+        buttons["Sign transfer"].invoke()
+        assert "Event appended" in result.get("1.0", "end")
+        buttons["Verify chain"].invoke()
+        assert "Alpha → Beta" in result.get("1.0", "end")
+        path = tmp_path / "signed.json"
+        monkeypatch.setattr(custody_dialog.filedialog, "asksaveasfilename", lambda **_: str(path))
+        buttons["Export signed chain"].invoke()
+        assert verify_export(path, keys[0][1])["events"] == 1
+    finally:
+        root.destroy()
