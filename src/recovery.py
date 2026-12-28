@@ -125,18 +125,20 @@ def reconcile(run, *, password=None, trusted=None):
         policy = policy_for(run, store)
         check(policy, password, trusted=trusted, committed=True)
         if trusted:
-            verify_signature(row["manifest_path"], trusted, policy["signer"])
+            verify_signature(row["manifest_path"], trusted, policy["signer"], row["manifest_sha256"])
     elif password or trusted:
         raise ValueError("Unexpected recovery credentials")
     report = reverify_run(run, store=store, password=password)
     if report["status"] != "pass":
         return report
+    if trusted:
+        verify_signature(row["manifest_path"], trusted, policy["signer"], row["manifest_sha256"])
     warning = "Recovered after interruption. Source retirement outcome unknown. Inspect prior output and leases."
     with store.connect() as db:
         changed = db.execute("""UPDATE runs SET status='warning', finished_utc=?, verification='PASS',
             content_verification='PASS', warnings_json=? WHERE run_id=? AND status='running/incomplete'
-            AND finished_utc='' AND manifest_sha256=? AND archive_path=?""",
-                             (utc_now(), json.dumps([warning]), run, row["manifest_sha256"], row["archive_path"]))
+            AND finished_utc='' AND manifest_path=? AND manifest_sha256=? AND archive_path=?""",
+                             (utc_now(), json.dumps([warning]), run, row["manifest_path"], row["manifest_sha256"], row["archive_path"]))
         if changed.rowcount != 1:
             raise ValueError("History changed during recovery")
         db.execute("UPDATE recovery_points SET phase='reconciled',updated=? WHERE run=?", (utc_now(), run))

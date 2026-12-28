@@ -127,3 +127,27 @@ def test_windows_restore(tmp_path):
     assert output.read_bytes() == b"main"
     with open(str(output) + ":named", "rb") as stream:
         assert stream.read() == b"alternate"
+
+
+@pytest.mark.parametrize("field", ["path", "stream", "size", "digest"])
+def test_invalid_pinned_metadata(tmp_path, field):
+    import hashlib
+    source = tmp_path / "sample"
+    source.write_bytes(b"original")
+    folder = tmp_path / "copy"
+    capture(source, folder, Reader)
+    index = folder / "index.json"
+    data = json.loads(index.read_bytes())
+    item = data["entries"][0]
+    if field == "path":
+        item["path"] = "../file"
+    elif field == "stream":
+        item["streams"][1]["name"] = ":A:$DATA"
+    elif field == "size":
+        item["streams"][1]["size"] = False
+    else:
+        item["file_sha256"] = "z" * 64
+    index.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        verify(folder, hashlib.sha256(index.read_bytes()).hexdigest())
+    assert source.read_bytes() == b"original"

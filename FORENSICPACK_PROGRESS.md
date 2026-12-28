@@ -555,3 +555,7 @@ Real Tk screenshots on Linux used five synthetic packages and one deliberately d
 ### Desktop operations
 
 Storage activity → Operations provides 30 finite CLI forms. Review arguments before dispatch to a spawned process. Paths with spaces remain single arguments. Enter paired values with | and repeated values on separate lines. The persistent runner and interactive password prompts stay outside this dialog. Linux Tk rendered all forms and executed a lab-list child. Two targeted tests passed. Frozen worker startup remains a native release gate.
+
+### Recovery and NTFS checks
+
+Validate companion paths, stream uniqueness, sizes and ordinary digests even with a matching index pin. Bind signed recovery to retained manifest bytes before and after archive checks and require the same manifest path during reconciliation. Targeted Linux tests 15 passed, five skipped (native NTFS and optional tools). Windows filesystem acceptance remains pending.

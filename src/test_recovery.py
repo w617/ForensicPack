@@ -261,3 +261,11 @@ def test_no_echo_fallback(monkeypatch):
     monkeypatch.setattr(getpass, "getpass", lambda *_: next(answers))
     with pytest.raises(ValueError, match="confirmation mismatch"):
         prompt_secret(confirm=True)
+
+
+def test_recovery_binds_exact_signed_bytes(tmp_path):
+    from recovery_protection import verify_signature
+    manifest = tmp_path / "manifest"
+    manifest.write_bytes(b"replacement")
+    with pytest.raises(ValueError, match="retained digest"):
+        verify_signature(manifest, None, None, "0" * 64)

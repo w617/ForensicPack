@@ -32,8 +32,11 @@ def check(policy, password, signing_key=None, certificate=None, trusted=None, *,
             raise ValueError("Trusted signer differs from original checkpoint")
 
 
-def verify_signature(manifest, trusted, fingerprint):
+def verify_signature(manifest, trusted, fingerprint, expected_digest=None):
     path = Path(manifest)
     signature = path.with_name(path.name + ".sig")
-    if verify_bytes(path.read_bytes(), signature.read_bytes(), trusted) != fingerprint:
+    raw = path.read_bytes()
+    if expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest.lower():
+        raise ValueError("Signed manifest differs from retained digest")
+    if verify_bytes(raw, signature.read_bytes(), trusted) != fingerprint:
         raise ValueError("Manifest signer mismatch")

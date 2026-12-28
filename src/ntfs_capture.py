@@ -148,19 +148,38 @@ def verified_index(folder, pin):
     if hashlib.sha256(data).hexdigest() != pin:
         raise ValueError("Index does not match trusted digest")
     payload = json.loads(data)
-    if payload["schema"] != SCHEMA or not payload["entries"]:
+    if (not isinstance(payload, dict) or payload.get("schema") != SCHEMA
+            or not isinstance(payload.get("entries"), list) or not payload["entries"]):
         raise ValueError("Invalid companion index")
     count = 0
+    seen = set()
     for record in payload["entries"]:
+        if not isinstance(record, dict) or not isinstance(record.get("streams"), list):
+            raise ValueError("Invalid companion record")
+        name = record["path"]
+        if (not isinstance(name, str) or not name or name in seen or ":" in name or "\\" in name
+                or (name != "." and any(p in ("", ".", "..") for p in name.split("/")))):
+            raise ValueError("Unsafe or duplicate companion path")
+        seen.add(name)
+        sha = record["file_sha256"]
+        if sha is not None and (not isinstance(sha, str) or len(sha) != 64
+                                or any(c not in "0123456789abcdef" for c in sha)):
+            raise ValueError("Invalid ordinary file digest")
+        streams = set()
         if not base64.b64decode(record["owner_group_dacl"], validate=True):
             raise ValueError("Missing security descriptor")
         for stream in record["streams"]:
+            if (not isinstance(stream, dict) or not isinstance(stream.get("name"), str)
+                    or stream["name"].casefold() in streams or type(stream.get("size")) is not int
+                    or stream["size"] < 0):
+                raise ValueError("Invalid or duplicate stream")
             validate_name(stream["name"])
+            streams.add(stream["name"].casefold())
             path = folder / f"{count:08d}.bin"
             if digest(path) != stream["sha256"] or path.stat().st_size != stream["size"]:
                 raise ValueError("Companion stream mismatch")
             count += 1
-    if sum(1 for _ in folder.iterdir()) != count + 1:
+    if "." not in seen or sum(1 for _ in folder.iterdir()) != count + 1:
         raise ValueError("Unexpected companion file")
     return payload, count
 
