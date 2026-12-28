@@ -648,7 +648,13 @@ def run_session(
                     callbacks.log_cb(f"  [RESUME] Rebuilding {item.name}: {reason}", "#d29922")
     config.resume_used = bool(results)
     pending = [(index, item) for index, item in enumerate(items) if index not in results]
-    worker_count = select_worker_count(config, [item for _, item in pending]) if pending else 1
+    from storage_topology import assess
+    inputs = [item for _, item in pending]
+    topology = None
+    if pending and (config.thread_strategy == "auto" or token.performance is not None):
+        topology = assess(inputs, config.output_dir)
+        callbacks.log_cb(f"  Storage topology: {topology} (OS view of top-level paths)", "#8b949e")
+    worker_count = select_worker_count(config, inputs, topology=topology) if pending else 1
 
     callbacks.log_cb(f"\n{'=' * 60}", "#58a6ff")
     callbacks.log_cb(f"  {APP_NAME} v{APP_VERSION} - Session started", "#f0f6fc")
@@ -660,14 +666,14 @@ def run_session(
         # Treat both configured workers and conservative volume detection as
         # ceilings. 7z sessions that need extraction scratch run one at a time.
         storage_cap = select_worker_count(replace(config, thread_strategy="auto"),
-                                          [item for _, item in pending])
+                                          inputs, topology=topology)
         scratch = scratch_root(config) if config.archive_fmt == "7z" and config.verify_member_hashes and not config.stream_7z and not config.dry_run else None
         worker_count = min(worker_count, storage_cap, 1 if scratch is not None else worker_count)
         performance.configure_session(worker_count, config.hash_threads, config.output_dir, scratch)
         callbacks.log_cb(f"  [PERFORMANCE] {performance.mode}; hard job cap {worker_count}; global hash budget; storage-aware live limits.", "#bc8cff")
     callbacks.log_cb(f"  Parallel Threads: {worker_count} ({config.thread_strategy})", "#bc8cff")
     if config.thread_strategy == "auto":
-        callbacks.log_cb("  Auto concurrency: conservative volume-based limit; physical disk sharing may differ.", "#8b949e")
+        callbacks.log_cb("  Auto concurrency: one job unless the OS reports separate disks; underlying hardware may be shared.", "#8b949e")
     callbacks.log_cb(f"  Scan Error Mode: {config.scan_error_mode}", "#8b949e")
     callbacks.log_cb(f"  Member Hash Verification: {'Yes' if config.verify_member_hashes else 'No'}", "#8b949e")
     callbacks.log_cb(f"{'=' * 60}\n", "#58a6ff")
