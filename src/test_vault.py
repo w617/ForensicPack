@@ -142,3 +142,30 @@ def test_loopback_sftp(package, tmp_path):
             assert not (tmp_path / "bad").exists()
         finally:
             server.terminate()
+
+
+def test_labelled_placement(package, tmp_path):
+    from tier_storage import place
+    run, archive = package
+    original = archive.read_bytes()
+    root = tmp_path / "mounted"
+    root.mkdir()
+    marker = root / ".forensicpack-media"
+    marker.write_text("LAB1")
+    assert place(run, "cold", root, "LAB1", 30)["status"] == "waiting"
+    assert run_cli(["schedule", "replicate", "--name", "coldcopy", "--tier", "cold",
+                    "--root", str(root), "--run", run, "--media", "LAB1"]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    report = place(run, "cold", root, "LAB1", 0)
+    assert report["written"] == 0
+    dest = Path(report["path"]) / archive.name
+    assert dest.read_bytes() == original
+    marker.write_text("LAB2")
+    with pytest.raises(ValueError, match="Wrong storage"):
+        place(run, "ltfs", root, "LAB1", 0)
+    marker.write_text("LAB1")
+    dest.write_bytes(b"partial")
+    with pytest.raises(ValueError, match="partial"):
+        place(run, "cold", root, "LAB1", 0)
+    assert dest.read_bytes() == b"partial"
+    assert archive.read_bytes() == original

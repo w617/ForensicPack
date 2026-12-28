@@ -180,7 +180,11 @@ def build_parser() -> argparse.ArgumentParser:
         if operation == "vault-restore":
             v.add_argument("--output", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "scrub", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "scrub", "replicate", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs"])
+    timer.add_argument("--root", type=Path)
+    timer.add_argument("--media")
+    timer.add_argument("--days", type=int, default=0, help="Minimum age since package completion")
     timer.add_argument("--name")
     timer.add_argument("--every", type=int, default=86400, help="Seconds after each completion")
     timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")

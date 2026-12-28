@@ -14,7 +14,7 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "scrub"):
+        if action in ("watch", "scrub", "replicate"):
             if not 0 <= args.delay <= 31536000:
                 raise ValueError("Delay must be 0 to 31536000 seconds")
             if not args.name or not 60 <= args.every <= 31536000:
@@ -29,6 +29,12 @@ def schedule(args):
                 for run in args.run:
                     store.get(run)
                 config = {"run": args.run}
+                if action == "replicate":
+                    from tier_storage import medium
+                    if not args.root or not args.tier or not 0 <= args.days <= 365000:
+                        raise ValueError("Supply --root, --tier, --media and valid minimum age")
+                    medium(args.root, args.media)
+                    config.update(root=str(args.root.absolute()), tier=args.tier, media=args.media, days=args.days)
             db.execute("INSERT INTO local_schedule VALUES(?,?,?,?,?,?,?)",
                        (args.name, json.dumps(config), args.every, int(time.time()) + args.delay,
                         "enabled", utc_now(), "{}"))
@@ -63,7 +69,13 @@ def tick(store):
                 continue
         try:
             config = json.loads(row["settings"])
-            result = watch_once(*config["watch"], store=store) if "watch" in config else scrub(config["run"], store=store)
+            if "tier" in config:
+                from tier_storage import replicate
+                result = replicate(config)
+            elif "watch" in config:
+                result = watch_once(*config["watch"], store=store)
+            else:
+                result = scrub(config["run"], store=store)
         except (ValueError, RuntimeError, OSError, TypeError, KeyError) as exc:
             result = {"status": "review", "error": str(exc)}
         with store.connect() as db:
