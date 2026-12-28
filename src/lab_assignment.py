@@ -6,6 +6,7 @@ import time
 import uuid
 from pathlib import Path
 
+import lab_roles
 from history import HistoryStore, utc_now
 from lab_policy import read_state
 from lab_registry import register, station_name
@@ -18,6 +19,7 @@ SCHEMA = "org.forensicpack.scrub-request/v1"
 
 
 def issue(station, run, private, public, output, *, store=None):
+    lab_roles.require("Assign")
     store = store or HistoryStore()
     station = station_name(station)
     item = next((r for r in register(store=store) if r["station"] == station and r["run"] == run), None)
@@ -43,6 +45,7 @@ def issue(station, run, private, public, output, *, store=None):
 
 
 def execute(station, source, admin_public, station_private, station_public, *, store=None):
+    lab_roles.require("Execute")
     store = store or HistoryStore()
     with source.open("rb") as stream:
         data = stream.read(16385)

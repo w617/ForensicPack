@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import lab_roles
 from history import HistoryStore, utc_now
 from lab_registry import station_name
 from provenance import sign_bytes, verify_pem
@@ -69,6 +70,7 @@ def authorize(db, station, fingerprint):
 
 
 def status(store=None, expected_head=None):
+    lab_roles.require("View")
     with (store or HistoryStore()).connect() as db:
         db.execute("BEGIN")
         state = read_state(db)
@@ -78,6 +80,7 @@ def status(store=None, expected_head=None):
 
 
 def change(action, private, public, reason, station=None, workstation=None, *, store=None, expected_head=None, expected_key=None):
+    lab_roles.require("Administer")
     reason = reason.strip()
     if not reason or len(reason) > 250 or not reason.isprintable():
         raise ValueError("Enter a printable reason of 1–250 characters")

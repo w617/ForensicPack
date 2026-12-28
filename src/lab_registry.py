@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 
+import lab_roles
 from history import HistoryStore, utc_now
 from provenance import sign_bytes, verify_bytes
 from signed_custody import canonical
@@ -21,6 +22,7 @@ def station_name(name):
 
 
 def export_report(station, runs, key, trusted, output):
+    lab_roles.require("Export")
     station = station_name(station)
     entries = []
     for run in dict.fromkeys(runs):
@@ -50,6 +52,7 @@ def export_report(station, runs, key, trusted, output):
 
 
 def ingest(station, path, trusted, *, store=None):
+    lab_roles.require("Import")
     station = station_name(station)
     with path.open("rb") as stream:
         data = stream.read(LIMIT + 1)
@@ -98,6 +101,7 @@ def _accept(station, data, trusted, store, expected_seq=None):
 
 
 def register(*, store=None):
+    lab_roles.require("View")
     with (store or HistoryStore()).connect() as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_reports'").fetchone():
             return []
@@ -111,6 +115,7 @@ def register(*, store=None):
 
 def collect(inbox, keys, *, store=None):
     """Read signed STATION.SEQUENCE.json reports from a designated drop folder."""
+    lab_roles.require("Import")
     from pathlib import Path
     from transfer import _identity
     from lab_policy import status
