@@ -150,3 +150,44 @@ def test_storage_monitor(tmp_path, monkeypatch):
         assert not details.get("1.0", "end").strip()
     finally:
         app.destroy()
+
+
+def test_full_history_filters(store, tmp_path):
+    from gui_components.workspace import dashboard_page
+    store.record_verification("alpha", "failed", {})
+    for i in range(55):
+        store.begin(f"sample_{i:02}", tmp_path, tmp_path / "demo", tmp_path / "archive.zip",
+                    config_for(tmp_path, tmp_path / "out"))
+    with store.connect() as db:
+        db.execute("UPDATE runs SET started_utc='2000' WHERE run_id='alpha'")
+    page, totals = dashboard_page(store, "", "All", 0)
+    assert len(page) == 50 and totals["All"] == 57 and totals["Failed"] == 1
+    assert "alpha" not in {r["run_id"] for r in page}
+    failed, _ = dashboard_page(store, "", "Failed", 0)
+    assert [r["run_id"] for r in failed] == ["alpha"]
+    pending, counts = dashboard_page(store, "sample_", "Incomplete", 50)
+    assert len(pending) == 5 and counts["Incomplete"] == counts["Review"] == 55
+    assert dashboard_page(store, "%", "All", 0)[0] == []
+
+
+def test_filter_navigation(tmp_path, monkeypatch):
+    from gui import ForensicPackApp
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "data"))
+    store = HistoryStore()
+    store.begin("demo", tmp_path, tmp_path / "item", tmp_path / "demo.zip", config_for(tmp_path, tmp_path / "out"))
+    try:
+        app = ForensicPackApp()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        app.update()
+        ws = app.workspace
+        ws.filters["Failed"].invoke()
+        app.update()
+        assert not ws.tree.get_children() and ws.selected is None
+        ws.filters["Incomplete"].invoke()
+        app.update()
+        assert ws.tree.selection() == ("demo",)
+        assert ws.filters["Incomplete"].instate(["disabled"])
+    finally:
+        app.destroy()

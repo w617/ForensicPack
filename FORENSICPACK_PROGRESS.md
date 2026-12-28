@@ -527,3 +527,9 @@ Tk test used synthetic keys and injected choices, exercising cancellation, initi
 Find performs a case-insensitive name search in the current directory on a worker thread. Matching precedes the 5,000-result limit. Clear restores the unfiltered listing. Column headings sort by name, type or numeric bytes. The selection summary counts files, file bytes, folders and excluded entries separately. It never estimates nested folder size. Sorting retains selected identities. Replacing a listing clears selection to prevent accidentally queueing hidden items.
 
 Tk acceptance covered filtered results, selection clearing, size sorting, selected paths and byte totals. A bounded listing test confirmed that matches after the normal cutoff are found. Linux display-enabled large suite 352 passed, 3 Windows-only skips and one plugin warning. Ruff and whitespace checks passed.
+
+### Workspace history filters
+
+Dashboard, Verification and Chain of custody now count the full current search before paging. Choose All, Failed, Review, Incomplete, Unchecked or Verified. Incomplete is an overlapping workflow filter and does not establish that a process stopped. Historical checks do not verify current media. Search and counts share a SQLite read snapshot, use the latest verification event and load detailed records only for the visible page. Filtering is synchronous and large registry latency remains unbenchmarked.
+
+Synthetic 57-run test confirmed an older failed check beyond page one, partial last page, literal wildcard handling and incomplete counts. Tk navigation confirmed empty-result selection clearing and reopening an incomplete job. Linux display-enabled large regression with real 7-Zip and PAR2 passed 354, skipped three Windows-only tests and emitted one pytest plugin deprecation warning. Ruff and whitespace checks passed.

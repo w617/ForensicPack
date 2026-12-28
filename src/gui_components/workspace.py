@@ -26,6 +26,42 @@ def disposition(row):
     return "Unchecked"
 
 
+FILTERS = ("All", "Failed", "Review", "Incomplete", "Unchecked", "Verified")
+
+
+def dashboard_page(store, query, selected, offset):
+    """Count the entire search and fetch one consistent page, excluding bulky report JSON."""
+    if selected not in FILTERS:
+        raise ValueError("Unknown dashboard filter")
+    pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with store.connect() as db:
+        db.execute("BEGIN")
+        cursor = db.execute("""SELECT run_id,status,verification,content_verification,
+            (SELECT status FROM verification_events v WHERE v.run_id=runs.run_id
+             ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1) AS last_check
+            FROM runs WHERE :empty OR case_name LIKE :term ESCAPE '\\' OR case_id LIKE :term ESCAPE '\\'
+            OR evidence_id LIKE :term ESCAPE '\\' OR archive_path LIKE :term ESCAPE '\\'
+            OR run_id LIKE :term ESCAPE '\\' ORDER BY started_utc DESC, run_id DESC""",
+            {"empty": not query, "term": pattern})
+        totals = dict.fromkeys(FILTERS, 0)
+        page = {}
+        for row in cursor:
+            label = disposition(dict(row))
+            incomplete = row["status"] == "running/incomplete"
+            matches = selected in ("All", label) or (selected == "Incomplete" and incomplete)
+            if matches and offset <= totals[selected] < offset + 50:
+                page[row["run_id"]] = row["last_check"]
+            totals["All"] += 1
+            totals[label] += 1
+            totals["Incomplete"] += int(incomplete)
+        rows = {}
+        if page:
+            params = ",".join("?" for _ in page)
+            for row in db.execute(f"SELECT * FROM runs WHERE run_id IN ({params})", tuple(page)):
+                rows[row["run_id"]] = dict(row, last_check=page[row["run_id"]])
+        return [rows[key] for key in page], totals
+
+
 def transfer(store, run_id, sender, recipient, purpose):
     values = [s.strip() for s in (sender, recipient, purpose)]
     if any(not s or len(s) > 250 or not s.isprintable() for s in values):
@@ -204,6 +240,15 @@ class Workspace:
         for label, action in [("Search", lambda: self.page(0)), ("Refresh", self.refresh),
                               ("Open in history", self.history)]:
             ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
+        self.filter_name = "All"
+        self.offset = 0
+        strip = ttk.Frame(self.body)
+        strip.pack(fill="x", pady=(0, 4))
+        self.filters = {}
+        for label in FILTERS:
+            button = ttk.Button(strip, text=label, command=lambda key=label: self.filter_by(key))
+            button.pack(side="left", fill="x", expand=True, padx=2)
+            self.filters[label] = button
         self.summary = ttk.Label(self.body)
         self.summary.pack(anchor="w", pady=(0, 6))
         footer = ttk.Frame(self.body)
@@ -243,6 +288,11 @@ class Workspace:
         if self.tree.selection():
             self.selected = self.tree.selection()[0]
 
+    def filter_by(self, name):
+        self.filter_name = name
+        self.selected = None
+        self.page(0)
+
     def page(self, delta):
         self.offset = max(0, self.offset + delta * 50) if delta else 0
         self.refresh()
@@ -256,17 +306,19 @@ class Workspace:
         try:
             self.store = HistoryStore()
             query = self.query.get().strip()
-            rows, total = self.store.search(query, limit=50, offset=self.offset)
+            rows, totals = dashboard_page(self.store, query, self.filter_name, self.offset)
             if self.offset and not rows:
                 self.offset = 0
-                rows, total = self.store.search(query, limit=50)
+                rows, totals = dashboard_page(self.store, query, self.filter_name, 0)
+            total = totals[self.filter_name]
         except (OSError, sqlite3.Error) as exc:
             self.summary.configure(text=f"History unavailable • {exc}")
             return
         self.rows = {r["run_id"]: r for r in rows}
         counts = [disposition(r) for r in rows]
-        self.summary.configure(text="On this page     " + "     •     ".join(
-            f"{s}  {counts.count(s)}" for s in ("Verified", "Review", "Failed", "Unchecked")))
+        for label, button in self.filters.items():
+            button.configure(text=f"{label}  {totals[label]:,}", state="disabled" if label == self.filter_name else "normal")
+        self.summary.configure(text=f"{self.filter_name}  •  {total:,} matches  •  Incomplete runs also count toward their check status.")
         self.range.configure(text=f"{self.offset + bool(rows)}–{self.offset + len(rows)} of {total} runs")
         for widget in self.range.master.winfo_children():
             if isinstance(widget, ttk.Button):
@@ -283,6 +335,7 @@ class Workspace:
             self.tree.see(rid)
             self.details()
         else:
+            self.selected = None
             self.write("No matching jobs. Start a package or import prior runs from Job history.")
 
     def write(self, text):
