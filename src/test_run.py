@@ -1,4 +1,5 @@
 import csv
+import zipfile
 import os
 import sqlite3
 import threading
@@ -12,6 +13,7 @@ import engine
 from engine import CancellationToken, JobCallbacks, JobConfig, JobResult, process_cases, run_session, run_verify_session, verify_archive
 from gui_assets import TITLE_BANNER_CANDIDATES, resolve_first_existing_gui_asset, resolve_gui_asset_path
 import gui_state
+from utils import metadata_output_dir
 
 
 def _callbacks():
@@ -188,12 +190,17 @@ def test_delete_source_permission_error_preserves_archive_and_marks_warning(tmp_
     )
     results = run_session(config, _callbacks(), CancellationToken())
     assert len(results) == 1
-    assert results[0].verify == "PASS (SOURCE RETAINED)"
+    assert results[0].verify == "PASS WITH WARNINGS (SOURCE RETAINED)"
     assert results[0].status == "warning"
     assert Path(results[0].archive_path).exists()
     assert evidence.exists()
-    assert any("source cleanup failed" in warning for warning in results[0].warnings)
-    report_csv = next(output.glob("ForensicPack_Report_*.csv"))
+    assert results[0].retirement["status"] == "blocked"
+    assert results[0].retirement["removed_files"] == 0
+    assert "Access is denied" in results[0].retirement["error"]
+    assert evidence.read_bytes() == b"disk-image-data"
+    assert any("source retirement blocked" in warning for warning in results[0].warnings)
+    assert not list(output.glob("ForensicPack_Report_*"))
+    report_csv = next(metadata_output_dir(output).glob("ForensicPack_Report_*.csv"))
     with report_csv.open("r", encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows[0]["Status"] == "warning"
@@ -551,7 +558,7 @@ def test_hash_normalization_populates_hash_columns(sample_source: Path, tmp_path
     results = run_session(config, _callbacks(), CancellationToken())
     assert config.hash_algorithms == ["SHA256", "SHA512"]
     assert all(set(result.hashes) == {"SHA256", "SHA512"} for result in results)
-    report_csv = next(output.glob("ForensicPack_Report_*.csv"))
+    report_csv = next(metadata_output_dir(output).glob("ForensicPack_Report_*.csv"))
     with report_csv.open("r", encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows
@@ -577,7 +584,7 @@ def test_session_allows_hashing_disabled(sample_source: Path, tmp_path: Path):
     results = run_session(config, _callbacks(), CancellationToken())
     assert all(result.verify == "PASS" for result in results)
     assert all(result.hashes == {} for result in results)
-    report_csv = next(output.glob("ForensicPack_Report_*.csv"))
+    report_csv = next(metadata_output_dir(output).glob("ForensicPack_Report_*.csv"))
     with report_csv.open("r", encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows
@@ -929,7 +936,7 @@ def test_report_json_emitted_when_enabled(sample_source: Path, tmp_path: Path):
         report_json=True,
     )
     run_session(config, _callbacks(), CancellationToken())
-    report_json = next(output.glob("ForensicPack_Report_*.json"))
+    report_json = next(metadata_output_dir(output).glob("ForensicPack_Report_*.json"))
     assert report_json.exists()
 
 
@@ -980,8 +987,8 @@ def test_is_permission_error_detection():
 # Symlink edge-case tests
 # ---------------------------------------------------------------------------
 
-def test_symlink_to_file_included_as_regular_file(sample_source: Path, tmp_path: Path):
-    """A symlink to a file inside a case dir should be inventoried without following the link."""
+def test_symlink_to_file_omitted_with_warning(sample_source: Path, tmp_path: Path):
+    """Record the omitted link while packaging the original file exactly once."""
     case_dir = sample_source / "case_sym"
     case_dir.mkdir()
     real_file = case_dir / "real.txt"
@@ -1009,7 +1016,15 @@ def test_symlink_to_file_included_as_regular_file(sample_source: Path, tmp_path:
     )
     results = run_session(config, _callbacks(), CancellationToken())
     assert len(results) == 1
-    assert results[0].verify == "PASS"
+    assert results[0].status == "warning"
+    assert results[0].verify == "PASS WITH WARNINGS"
+    assert any(Path(issue.path).name == link.name for issue in results[0].scan_issues)
+    assert link.is_symlink()
+    with zipfile.ZipFile(results[0].archive_path) as archive:
+        names = archive.namelist()
+        assert all(Path(n).name != link.name for n in names)
+        assert names.count(f"{case_dir.name}/real.txt") == 1
+        assert archive.read(f"{case_dir.name}/real.txt") == (case_dir / "real.txt").read_bytes()
 
 
 def test_broken_symlink_does_not_crash_session(sample_source: Path, tmp_path: Path):
@@ -1040,7 +1055,15 @@ def test_broken_symlink_does_not_crash_session(sample_source: Path, tmp_path: Pa
     )
     results = run_session(config, _callbacks(), CancellationToken())
     assert len(results) == 1
-    assert results[0].status in {"success", "failed"}
+    assert results[0].status == "warning"
+    assert results[0].verify == "PASS WITH WARNINGS"
+    assert any(Path(issue.path).name == link.name for issue in results[0].scan_issues)
+    assert link.is_symlink()
+    with zipfile.ZipFile(results[0].archive_path) as archive:
+        names = archive.namelist()
+        assert all(Path(n).name != link.name for n in names)
+        assert names.count(f"{case_dir.name}/real.txt") == 1
+        assert archive.read(f"{case_dir.name}/real.txt") == (case_dir / "real.txt").read_bytes()
 
 
 def test_circular_symlink_does_not_hang(sample_source: Path, tmp_path: Path):

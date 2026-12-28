@@ -131,11 +131,11 @@ def test_queue_filter_all_shows_all_rows(app):
     try:
         app._build_queue_rows(["a", "b", "c"])
         app._set_queue_filter("All")
-        app.update_idletasks()
+        app.update()
         visible = [r for r in app._queue_rows if r["frame"].winfo_ismapped()]
         assert len(visible) == 3
         app._set_queue_filter("Done")
-        app.update_idletasks()
+        app.update()
         assert not any(r["frame"].winfo_ismapped() for r in app._queue_rows)
     finally:
         app.withdraw()
