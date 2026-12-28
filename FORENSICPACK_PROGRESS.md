@@ -312,3 +312,13 @@ Six synthetic Adaptive ZIP tests in `src/test_verification_center.py` moved the 
 Original archive, retained JSON and text manifests and original audit log stayed byte-identical. History preserved the initial PASS separately from failed rechecks. Reproduce with `python -m pytest -q src/test_verification_center.py -k offline_zip`. Linux suite passed 243 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Tests and documentation only.
 
 These results assume trusted retained records. Next validate offline signature trust with a separately provisioned public key, including wrong-key and modified-manifest cases. Native Windows and SMB remain open.
+
+### Offline signature interoperability — 2026-12-28
+
+Eight Linux tests exercised actual detached signatures from signed ZIP runs. A separate test verifier using cryptography and PEM public keys accepted the exact retained JSON bytes for RSA-2048 PKCS#1 v1.5 SHA-256 and ECDSA P-256 SHA-256. Both rejected a different key, changed case name and changed signature. Test keys were temporary. With the original source moved away, verify_delivery accepted both intact deliveries against the supplied manifest digest and rejected the altered manifests against the original digest.
+
+**Open gap** — src/sidecars.py signs manifests. src/case_workflow.py verifies a separately trusted digest. The public-key checks above exist only in tests. A content_verified result makes no claim about signer identity. No certificate-chain validation was tested.
+
+**Next milestone** — Add an explicit offline verification option accepting a detached signature and an independently provisioned PEM public key. Verify exact manifest bytes before parsing and bind subsequent archive checks to those same bytes. Report key fingerprint, signature status and content status separately. Preserve digest-only workflows. Never infer trust from an accompanying certificate. Require failure without fallback for missing, malformed, unsupported or mismatched credentials when signature verification is requested. Test both algorithms, unavailable dependency, changed archive with valid signature, and nonzero CLI exits for all failures. Keep all verification offline.
+
+Run `python -m pytest -q src/test_verification_center.py -k independent_manifest_signature` with cryptography installed. All eight ran. Full suite passed 251 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Tests and documentation only.
