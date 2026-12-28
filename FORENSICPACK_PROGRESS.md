@@ -501,3 +501,9 @@ Synthetic ECDSA plus real 7-Zip forced-exit tests passed at verification and aft
 Removed blanket expected-failure overrides for private report layout, symlink policy and Windows queue mapping. Tests now assert private report location and contents, no source removal on denied cleanup, warning state and omission of live and dangling links while preserving the real file exactly once. The queue check pumps actual Tk events. No change to application behavior in this milestone.
 
 Display-enabled Linux full suite with FORENSICPACK_LARGE_TESTS=1 and real 7-Zip 25.01 passed 346 including a 128 MiB split-volume creation and reverification. Three Windows-only tests skipped (NTFS capture, restore, locks), zero expected failures, one pytest plugin deprecation warning. Changed files passed Ruff. Earlier 3c1047b GitHub run 52357738955 completed Windows and Linux successfully, macOS canceled. New revision native results pending.
+
+### Desktop encrypted restart and prompt checks
+
+The Tk recovery test now exercises encrypted 7-Zip restarts with synthetic, injected masked prompt values. Mismatched confirmation creates no directory. The confirmed replacement password opens the new archive and the previous password fails. CLI delivery verification and reverification now use the same non-echoing prompt as packaging and recovery. Simulated getpass echo fallback and confirmation mismatch both refused.
+
+Linux display-enabled run with large split-volume validation 348 passed, 3 Windows-only skips, no expected failures and one plugin deprecation warning. Changed files passed Ruff. Earlier password-pipe revision 8eeddfd passed Windows and Linux build jobs. Full latest native matrix still pending.

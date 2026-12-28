@@ -428,8 +428,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             if args.command == "complete-case":
                 result = complete_case(args.source, args.output, args.case_id, args.destination, args.signing_key)
             else:
-                import getpass
-                password = getpass.getpass("Archive password: ") if args.ask_password else None
+                password = prompt_secret() if args.ask_password else None
                 result = verify_delivery(args.manifest, args.archive_dir, args.manifest_sha256, password,
                                          trusted_public_key=args.trusted_public_key, signature=args.signature)
             print(json.dumps(result, indent=2))
@@ -464,8 +463,7 @@ def run_cli(argv: list[str] | None = None) -> int:
                 rows, total = store.search(args.query, args.status, offset=args.offset)
                 result = {"total": total, "runs": rows}
             elif args.command == "reverify":
-                import getpass
-                password = getpass.getpass("Archive password: ") if args.ask_password else None
+                password = prompt_secret() if args.ask_password else None
                 result = reverify_run(args.run, archive_dir=args.archive_dir, verify_temp_dir=args.verify_temp_dir,
                                       password=password, token=token, store=store)
             elif args.command == "export-records":

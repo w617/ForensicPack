@@ -95,7 +95,8 @@ def tk_cleanup():
     gc.collect()  # Finalize Tk references on the main thread.
 
 
-def test_dashboard_restart(tmp_path, monkeypatch, tk_cleanup):
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_dashboard_restart(tmp_path, monkeypatch, tk_cleanup, encrypted):
     import time
     import tkinter as tk
     from tkinter import ttk
@@ -109,7 +110,16 @@ def test_dashboard_restart(tmp_path, monkeypatch, tk_cleanup):
     item.write_bytes(b"original")
     out = tmp_path / "original-output"
     store = HistoryStore()
-    store.begin("interrupted", tmp_path, item, out / "sample.zip", config_for(source, out))
+    config = config_for(source, out)
+    extension = "zip"
+    if encrypted:
+        from archivers import find_7zip
+        if not find_7zip():
+            pytest.skip("7-Zip unavailable")
+        config.archive_fmt = "7z"
+        config.password = "prior-synthetic"
+        extension = "7z"
+    store.begin("interrupted", tmp_path, item, out / f"sample.{extension}", config)
     try:
         app = ForensicPackApp()
     except tk.TclError:
@@ -126,13 +136,33 @@ def test_dashboard_restart(tmp_path, monkeypatch, tk_cleanup):
         assert not list(tmp_path.glob("recovered-*"))
         monkeypatch.setattr(recovery_dialog.messagebox, "askyesno", lambda *a, **kw: True)
         monkeypatch.setattr(recovery_dialog.filedialog, "askdirectory", lambda **kw: str(tmp_path))
+        if encrypted:
+            answers = iter(["replacement", "mismatch", "replacement", "replacement"])
+            errors = []
+
+            def ask(*args, **kwargs):
+                assert kwargs["show"] == "*"
+                return next(answers)
+
+            monkeypatch.setattr(recovery_dialog.simpledialog, "askstring", ask)
+            monkeypatch.setattr(recovery_dialog.messagebox, "showerror", lambda *a, **kw: errors.append(a))
+            button.invoke()
+            assert errors and not list(tmp_path.glob("recovered-*"))
         button.invoke()
         until = time.monotonic() + 15
         while button.cget("text") != "Close" and time.monotonic() < until:
             app.update()
             time.sleep(.02)
         assert button.cget("text") == "Close"
-        assert len(list(tmp_path.glob("recovered-*/*.zip"))) == 1
+        packages = list(tmp_path.glob(f"recovered-*/*.{extension}"))
+        assert len(packages) == 1
+        if encrypted:
+            from archivers import verify_archive
+            from models import CancellationToken
+            assert verify_archive(packages[0], "7z", callbacks(), job_id=0, token=CancellationToken(),
+                                  password="replacement")
+            assert not verify_archive(packages[0], "7z", callbacks(), job_id=0, token=CancellationToken(),
+                                      password="prior-synthetic")
         assert item.read_bytes() == b"original"
     finally:
         app.destroy()
@@ -213,3 +243,21 @@ run(Path(sys.argv[1]), Path(sys.argv[2]), archive_fmt="7z", password="fake-initi
         sig.write_bytes(saved)
         assert reconcile(run, password="fake-initial", trusted=public)["status"] == "pass"
     assert item.read_bytes() == b"synthetic"
+
+
+def test_no_echo_fallback(monkeypatch):
+    import getpass
+    import warnings
+    from cli import prompt_secret
+
+    def fallback(*args):
+        warnings.warn("echo on", getpass.GetPassWarning)
+        return "visible"
+
+    monkeypatch.setattr(getpass, "getpass", fallback)
+    with pytest.raises(ValueError, match="private terminal"):
+        prompt_secret()
+    answers = iter(["different", "values"])
+    monkeypatch.setattr(getpass, "getpass", lambda *_: next(answers))
+    with pytest.raises(ValueError, match="confirmation mismatch"):
+        prompt_secret(confirm=True)
