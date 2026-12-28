@@ -126,7 +126,7 @@ def apply_ui_refresh(app_class) -> None:
         ctrl = tk.Frame(parent, bg=parent.cget("bg"))
         ctrl.pack(fill="x", pady=6)
         actions = tk.Frame(ctrl, bg=parent.cget("bg"))
-        actions.pack(side="left")
+        actions.pack(anchor="w")
 
         def action_button(text, command, accent=False):
             button = tk.Button(
@@ -193,19 +193,21 @@ def apply_ui_refresh(app_class) -> None:
         self._save_log_btn = more_btn
 
         stats = tk.Frame(ctrl, bg=parent.cget("bg"))
-        stats.pack(side="right")
+        stats.pack(anchor="w", pady=(3, 0))
         self._status_var = tk.StringVar(value="Ready")
         self._stats_var = tk.StringVar(value="Processed 0/0 | Phase: idle | Elapsed: 00:00 | ETA: --:--")
         tk.Label(stats, textvariable=self._stats_var, fg=theme.FG2, bg=theme.BG, font=("Segoe UI", 9)).pack(side="right")
         tk.Label(stats, textvariable=self._status_var, fg=theme.FG2, bg=theme.BG, font=("Segoe UI", 9, "bold")).pack(side="right", padx=(0, 12))
 
     def build_ui(self):
-        self.geometry("1180x720")
+        self.geometry(f"{min(1400, self.winfo_screenwidth()-30)}x{min(840, self.winfo_screenheight()-90)}")
         self.minsize(1040, 640)
 
         title_frame = tk.Frame(self, bg=theme.BG2, height=64)
         title_frame.pack(fill="x", side="top")
         title_frame.pack_propagate(False)
+        tk.Button(title_frame, text="☰  Menu", relief="flat", bg=theme.BG3, fg=theme.FG,
+                  padx=10, pady=6, command=lambda: self.workspace.toggle_menu()).pack(side="left", padx=(12, 0))
         has_banner = self._build_title_brand(title_frame)
         if not has_banner:
             tk.Label(title_frame, text=self.title().split(" v")[0], font=FONT_TITLE, fg=theme.WHITE, bg=theme.BG2).pack(side="left", pady=10, padx=(16, 2))
@@ -237,7 +239,10 @@ def apply_ui_refresh(app_class) -> None:
             bg=theme.BG2,
         ).pack(side="right", padx=8, pady=10)
 
-        storage_bar = tk.Frame(self, bg=theme.BG3, highlightthickness=1, highlightbackground=theme.BORDER)
+        from gui_components.workspace import Workspace
+        self.workspace = Workspace(self)
+        package_host = self.workspace.package
+        storage_bar = tk.Frame(package_host, bg=theme.BG3, highlightthickness=1, highlightbackground=theme.BORDER)
         storage_bar.pack(fill="x", padx=16, pady=(10, 0))
         tk.Label(
             storage_bar,
@@ -264,7 +269,7 @@ def apply_ui_refresh(app_class) -> None:
             padx=10,
         ).pack(side="right", padx=8, pady=4)
 
-        footer = tk.Frame(self, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)
+        footer = tk.Frame(package_host, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)
         footer.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
         self._build_controls(footer)
         from gui_components.performance_panel import PerformancePanel
@@ -272,7 +277,7 @@ def apply_ui_refresh(app_class) -> None:
             footer, lambda msg: self._ui_queue.put(("log", (f"[{self._time()}] {msg}", theme.FG2))))
         self._performance_panel.pack(fill="x")
 
-        self._paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        self._paned = ttk.PanedWindow(package_host, orient=tk.HORIZONTAL)
         self._paned.pack(fill="both", expand=True, padx=16, pady=(10, 4))
         left_container = ttk.Frame(self._paned)
         self._paned.add(left_container, weight=1)
@@ -314,6 +319,9 @@ def apply_ui_refresh(app_class) -> None:
         self._build_queue_panel(right)
         self._build_log_panel(right)
         self._apply_mode_state()
+        self.workspace.show("Dashboard")
+        self.after_idle(self.workspace.colors)
+        self.after(100, self.workspace.tick)
 
     def update_last_report_path(self):
         output_text = self._dst_var.get().strip()
