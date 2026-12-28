@@ -69,7 +69,9 @@ def test_preview_does_not_create_destination(tmp_path, capsys):
 @pytest.mark.parametrize("hint,workers", [
     ("shared-disk", 1), ("unknown", 1), ("distinct-os-disks", 2),
 ])
-def test_auto_matches_serial_member_digests(tmp_path, monkeypatch, hint, workers):
+@pytest.mark.parametrize("embed", [False, True])
+def test_auto_matches_serial_member_digests(tmp_path, monkeypatch, hint, workers, embed):
+    from pathlib import Path
     import hashlib
     import threading
     import zipfile
@@ -90,7 +92,7 @@ def test_auto_matches_serial_member_digests(tmp_path, monkeypatch, hint, workers
 
     def package(strategy, count):
         config = config_for(source, tmp_path / strategy, thread_strategy=strategy,
-                            threads=4 if strategy == "auto" else count, embed_manifest_in_archive=False,
+                            threads=4 if strategy == "auto" else count, embed_manifest_in_archive=embed,
                             compress_level_label=ADAPTIVE_ZIP_LABEL)
         log = []
         cb = callbacks()
@@ -102,11 +104,35 @@ def test_auto_matches_serial_member_digests(tmp_path, monkeypatch, hint, workers
         for result in results:
             assert result.content_verify == "PASS"
             with zipfile.ZipFile(result.archive_path) as archive:
-                for member in archive.infolist():
-                    if member.is_dir():
-                        continue
-                    assert member.filename not in observed
-                    observed[member.filename] = hashlib.sha256(archive.read(member)).digest()
+                manifest = json.loads(Path(result.external_manifest_json).read_bytes())
+                files = manifest["files"]
+                assert len(files) == 2
+                declared = {row["archive_path"]: bytes.fromhex(row["hashes"]["SHA256"])
+                            for row in files}
+                assert len(declared) == 2
+                assert len({name.split("/")[0] for name in declared}) == 1
+                embedded = manifest["embedded_manifest"]
+                names = [m.filename for m in archive.infolist() if not m.is_dir()]
+                assert len(names) == len(set(names))
+                if embed:
+                    name, digest = embedded
+                    assert name not in declared
+                    assert set(names) == set(declared) | {name}
+                    data = archive.read(name)
+                    assert data == Path(result.manifest_path).read_bytes()
+                    assert hashlib.sha256(data).digest() == bytes.fromhex(digest)
+                    lines = data.decode("utf-8-sig").splitlines()
+                    assert [line for line in lines if line.startswith("Archive Path: ")] == [
+                        f"Archive Path: {row['archive_path']}" for row in files]
+                    assert [line for line in lines if line.startswith("SHA256: ")] == [
+                        f"SHA256: {row['hashes']['SHA256']}" for row in files]
+                else:
+                    assert embedded is None
+                    assert set(names) == set(declared)
+                for path, expected_digest in declared.items():
+                    assert path not in observed
+                    observed[path] = hashlib.sha256(archive.read(path)).digest()
+                    assert observed[path] == expected_digest
         return observed
 
     assert package("fixed", 1) == expected
