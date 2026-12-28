@@ -298,3 +298,9 @@ Three Linux regression cases in `src/test_storage_topology.py` exercise real Ada
 Both modes passed full content verification. Independent ZIP reads matched the original SHA-256 map for two case folders containing identically named files with different content and empty files. No duplicate member paths or changes to the source file list or contents were observed. Embedded manifests were disabled for this comparison. This checks member identity, not byte-for-byte archive reproducibility or filesystem metadata preservation.
 
 Full Linux suite passed 234 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Reproduce with `python -m pytest -q src/test_storage_topology.py`. Native disk discovery, Windows, SMB and physical throughput remain open. This checkpoint changes tests and documentation only.
+
+### M3 validation — Embedded manifest consistency
+
+Extended the serial versus automatic Adaptive ZIP comparison to run with embedding both enabled and disabled under all three simulated disk layouts. The six combinations check unique ZIP file paths, exact inventory per archive, separation of the two cases, JSON file hashes and independent SHA-256 reads against original inputs. With embedding enabled, each archive must contain exactly one additional file matching the JSON declaration, its recorded digest and the retained text manifest bytes. Text archive paths and SHA-256 entries must agree with the JSON records. With embedding disabled, the JSON reference must be null and no extra files are permitted.
+
+Linux validation with synthetic inputs passed 237 tests, with 31 skipped and 6 expected failures. Ruff and compileall passed. Reproduce with `python -m pytest -q src/test_storage_topology.py`. These checks establish consistency for generated ZIPs. Independent tamper detection, signature trust and native Windows or SMB behavior require separate validation. No runtime changes.
