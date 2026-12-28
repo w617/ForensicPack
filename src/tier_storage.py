@@ -21,7 +21,7 @@ def medium(root, label):
 
 def place(run, tier, root, label, days):
     row, volumes = parts(run)
-    if tier not in ("hot", "warm", "cold", "ltfs") or not 0 <= days <= 365000:
+    if tier not in ("hot", "warm", "cold", "ltfs", "nas") or not 0 <= days <= 365000:
         raise ValueError("Invalid tier or minimum age")
     completed = dt.datetime.fromisoformat(row["finished_utc"].replace("Z", "+00:00"))
     if completed.tzinfo is None:

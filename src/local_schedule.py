@@ -1,6 +1,8 @@
 """Opt-in foreground scheduler. No shell commands or background service install."""
 import json
 import time
+from pathlib import Path
+from vault import digest
 
 from history import HistoryStore, utc_now
 from lifecycle import scrub
@@ -14,12 +16,16 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "scrub", "replicate"):
+        if action in ("watch", "scrub", "replicate", "remote", "collect"):
             if not 0 <= args.delay <= 31536000:
                 raise ValueError("Delay must be 0 to 31536000 seconds")
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
-            if action == "watch":
+            if action == "collect":
+                if not args.inbox or not args.keys or args.run or args.watch:
+                    raise ValueError("Supply --inbox and --keys")
+                config = {"inbox": str(args.inbox.absolute()), "keys": str(args.keys.absolute())}
+            elif action == "watch":
                 if not args.watch or args.run:
                     raise ValueError("Supply --watch ROOT OUTPUT only")
                 config = {"watch": [str(p.absolute()) for p in args.watch]}
@@ -29,6 +35,12 @@ def schedule(args):
                 for run in args.run:
                     store.get(run)
                 config = {"run": args.run}
+                if action == "remote":
+                    from remote_storage import client
+                    if not args.config or not args.remote or len(args.run) != 1:
+                        raise ValueError("Supply --config, --remote and one --run")
+                    client(args.config, args.remote)
+                    config.update(remote=args.remote, profile=str(args.config.absolute()), pin=digest(args.config))
                 if action == "replicate":
                     from tier_storage import medium
                     if not args.root or not args.tier or not 0 <= args.days <= 365000:
@@ -67,9 +79,20 @@ def tick(store):
             if not db.execute("UPDATE local_schedule SET state='running',updated=? "
                               "WHERE name=? AND state='enabled' AND due<=?", (utc_now(), name, now)).rowcount:
                 continue
+        state = "enabled"
         try:
             config = json.loads(row["settings"])
-            if "tier" in config:
+            if "remote" in config:
+                from remote_storage import remote_copy
+                state = "paused"
+                profile = Path(config["profile"])
+                if digest(profile) != config["pin"]:
+                    raise ValueError("Remote configuration changed. Register a new schedule.")
+                result = {"status": "pass", "receipt": remote_copy(config["run"][0], profile, config["remote"])}
+            elif "inbox" in config:
+                from lab_registry import collect
+                result = collect(config["inbox"], config["keys"], store=store)
+            elif "tier" in config:
                 from tier_storage import replicate
                 result = replicate(config)
             elif "watch" in config:
@@ -79,8 +102,8 @@ def tick(store):
         except (ValueError, RuntimeError, OSError, TypeError, KeyError) as exc:
             result = {"status": "review", "error": str(exc)}
         with store.connect() as db:
-            db.execute("UPDATE local_schedule SET state='enabled',updated=?,due=?,result=? "
+            db.execute("UPDATE local_schedule SET state=?,updated=?,due=?,result=? "
                        "WHERE name=? AND state='running'",
-                       (utc_now(), int(time.time()) + row["period"], json.dumps(result), name))
+                       (state, utc_now(), int(time.time()) + row["period"], json.dumps(result), name))
         jobs.append({"name": name, **result})
     return {"jobs": jobs, "status": "review" if any(j["status"] == "review" for j in jobs) else "pass"}

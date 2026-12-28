@@ -53,6 +53,10 @@ def ingest(station, path, trusted, *, store=None):
     station = station_name(station)
     with path.open("rb") as stream:
         data = stream.read(LIMIT + 1)
+    return _accept(station, data, trusted, store)
+
+
+def _accept(station, data, trusted, store, expected_seq=None):
     if len(data) > LIMIT:
         raise ValueError("Report too large")
     envelope = json.loads(data)
@@ -64,6 +68,8 @@ def ingest(station, path, trusted, *, store=None):
             or body["station"] != station or type(body["sequence"]) is not int
             or not 0 < body["sequence"] < 2**63 or not isinstance(body["runs"], list) or not body["runs"]):
         raise ValueError("Invalid workstation report")
+    if expected_seq is not None and body["sequence"] != expected_seq:
+        raise ValueError("Report filename sequence mismatch")
     seen = set()
     for item in body["runs"]:
         if (set(item) != {"run", "manifest", "volumes", "status", "content_check"}
@@ -82,6 +88,8 @@ def ingest(station, path, trusted, *, store=None):
                            (station,)).fetchone()
         from lab_policy import authorize
         managed = authorize(db, station, fingerprint)
+        if expected_seq is not None and not managed:
+            raise ValueError("Managed policy required")
         if prior and ((not managed and prior["fingerprint"] != fingerprint) or prior["seq"] >= body["sequence"]):
             raise ValueError("Station key changed or sequence already superseded")
         db.execute("INSERT INTO lab_reports VALUES(?,?,?,?,?)",
@@ -99,3 +107,59 @@ def register(*, store=None):
                 latest.setdefault((row["station"], item["run"]), dict(item, station=row["station"],
                                   sequence=row["seq"], received=row["received"], key=row["fingerprint"]))
         return list(latest.values())
+
+
+def collect(inbox, keys, *, store=None):
+    """Read signed STATION.SEQUENCE.json reports from a designated drop folder."""
+    from pathlib import Path
+    from transfer import _identity
+    from lab_policy import status
+    from stat import S_ISREG
+    store = store or HistoryStore()
+    inbox, keys = Path(inbox), Path(keys)
+    if not status(store)["managed"]:
+        raise ValueError("Initialize managed lab policy before collection")
+    for root in (inbox, keys):
+        _identity(root)
+        if not root.is_dir():
+            raise ValueError("Require separate report and public key directories")
+    if keys.resolve().is_relative_to(inbox.resolve()) or inbox.resolve().is_relative_to(keys.resolve()):
+        raise ValueError("Isolate public keys from the inbox")
+    results = []
+    pending = []
+    for path in inbox.iterdir():
+        if path.suffix != ".json":
+            continue
+        match = re.fullmatch(r"([A-Z0-9_-]{1,64})\.([1-9][0-9]{0,18})\.json", path.name)
+        if not match:
+            results.append({"file": path.name, "status": "review"})
+            continue
+        pending.append((match[1], int(match[2]), path))
+    blocked = set()
+    for station, seq, path in sorted(pending):
+        try:
+            if station in blocked:
+                raise ValueError("Earlier report needs review")
+            key = keys / (station + ".pem")
+            if not S_ISREG(_identity(path)[2]) or seq >= 2**63:
+                raise ValueError("Invalid report file")
+            with path.open("rb") as stream:
+                data = stream.read(LIMIT + 1)
+            if len(data) > LIMIT:
+                raise ValueError("Report too large")
+            with store.connect() as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_reports'").fetchone():
+                    prior = db.execute("SELECT envelope FROM lab_reports WHERE station=? AND seq=?",
+                                       (station, seq)).fetchone()
+                    if prior:
+                        if prior[0] != data:
+                            raise ValueError("Conflicting copy")
+                        continue
+            if not S_ISREG(_identity(key)[2]):
+                raise ValueError("Invalid workstation key")
+            report = _accept(station, data, key, store, seq)
+            results.append({**report, "status": "accepted"})
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            blocked.add(station)
+            results.append({"file": path.name, "status": "review"})
+    return {"reports": results, "status": "review" if any(r["status"] == "review" for r in results) else "pass"}

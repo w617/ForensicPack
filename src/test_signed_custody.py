@@ -182,7 +182,18 @@ def test_lab_authority(setup, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         change("enroll", secret, public, "reuse", "A", public, store=central)
     change("enroll", secret, public, "approved", "a", keys[0][1], store=central)
-    ingest("A", first, keys[0][1], store=central)
+    from lab_registry import collect
+    inbox, trust = tmp_path / "inbox", tmp_path / "trust"
+    inbox.mkdir()
+    trust.mkdir()
+    (trust / "A.pem").write_bytes(keys[0][1].read_bytes())
+    incoming = inbox / "A.1.json"
+    incoming.write_bytes(first.read_bytes())
+    assert collect(inbox, trust, store=central)["reports"][0]["status"] == "accepted"
+    assert collect(inbox, trust, store=central)["reports"] == []
+    incoming.write_bytes(second.read_bytes())
+    assert collect(inbox, trust, store=central)["status"] == "review"
+    assert incoming.read_bytes() == second.read_bytes()
     with pytest.raises(ValueError):
         ingest("A", second, keys[1][1], store=central)
     change("rotate", secret, public, "renew", "A", keys[1][1], store=central)

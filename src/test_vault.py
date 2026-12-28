@@ -169,3 +169,24 @@ def test_labelled_placement(package, tmp_path):
         place(run, "cold", root, "LAB1", 0)
     assert dest.read_bytes() == b"partial"
     assert archive.read_bytes() == original
+
+
+def test_deferred_remote(package, tmp_path, monkeypatch):
+    import remote_storage
+    from history import HistoryStore
+    profile = tmp_path / "config"
+    profile.write_text("profile")
+    sends = []
+    monkeypatch.setattr(remote_storage, "client", lambda *args: None)
+    monkeypatch.setattr(remote_storage, "remote_copy", lambda *args: sends.append(args) or {"id": "demo"})
+    args = ["schedule", "remote", "--config", str(profile), "--remote", "lab:bucket",
+            "--run", package[0], "--name"]
+    assert run_cli(args + ["once"]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(sends) == 1
+    assert run_cli(args + ["changed"]) == 0
+    profile.write_text("different")
+    assert run_cli(["schedule", "tick"]) == 1
+    with HistoryStore().connect() as db:
+        assert db.execute("SELECT count(*) FROM local_schedule WHERE state='paused'").fetchone()[0] == 2
+    assert len(sends) == 1

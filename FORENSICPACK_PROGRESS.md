@@ -559,3 +559,11 @@ Storage activity → Operations provides 30 finite CLI forms. Review arguments b
 ### Recovery and NTFS checks
 
 Validate companion paths, stream uniqueness, sizes and ordinary digests even with a matching index pin. Bind signed recovery to retained manifest bytes before and after archive checks and require the same manifest path during reconciliation. Targeted Linux tests 15 passed, five skipped (native NTFS and optional tools). Windows filesystem acceptance remains pending.
+
+### Scheduled storage and optional managed collection
+
+schedule replicate now supports nas with a labelled mounted directory. Existing copies remain intact. schedule remote accepts one --run, --config and --remote. The profile digest is checked before dispatch. Remote attempts pause until explicit resume to avoid duplicate uploads. Protect profile, referenced keys, known_hosts and history against writes. No credential copying into schedule settings.
+
+schedule collect --name lab --inbox DROP --keys TRUST --every 300 accepts STATION.SEQUENCE.json and independently provisioned TRUST/STATION.pem. Use uppercase identifiers, separate access controls, a managed authority and complete atomic file delivery. Each import checks the active enrollment inside the database transaction. Identical prior reports are skipped, conflicts block later files from that station in the pass. Collection leaves files untouched. This is offline consolidation. Live directory services and remote job control are pending.
+
+Linux full regression with virtual display, split archives, 7-Zip, PAR2 and loopback SFTP passed 365, skipped three Windows-only tests. Includes deferred dispatch with synthetic transport, changed profile rejection, managed report intake, replay and conflict handling. Physical NAS, tape and external S3 remain unverified.
