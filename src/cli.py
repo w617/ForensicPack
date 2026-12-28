@@ -129,6 +129,21 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--manifest-sha256", help="Independently trusted manifest SHA-256")
     delivery.add_argument("--trusted-public-key", type=Path, help="Independently provisioned PEM public key")
     delivery.add_argument("--signature", type=Path, help="Detached manifest signature")
+    custody = sub.add_parser("record-signed-custody", help="Append a signed, manifest-bound operator attestation")
+    custody.add_argument("--run", required=True)
+    custody.add_argument("--sender", required=True)
+    custody.add_argument("--recipient", required=True)
+    custody.add_argument("--purpose", required=True)
+    custody.add_argument("--signing-key", type=Path, required=True)
+    custody.add_argument("--trusted-public-key", type=Path, required=True)
+    export = sub.add_parser("export-signed-custody", help="Export verified signed custody events")
+    export.add_argument("--run", required=True)
+    export.add_argument("--output", type=Path, required=True)
+    export.add_argument("--trusted-public-key", type=Path, required=True)
+    verify = sub.add_parser("verify-signed-custody", help="Verify an exported chain offline")
+    verify.add_argument("--input", type=Path, required=True)
+    verify.add_argument("--trusted-public-key", type=Path, required=True)
+    verify.add_argument("--expected-head", help="Separately retained head digest to detect truncation")
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
@@ -146,6 +161,23 @@ def normalize_format(value: str) -> str:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command in {"record-signed-custody", "export-signed-custody", "verify-signed-custody"}:
+        import sqlite3
+        from signed_custody import record_signed, export_signed, verify_export
+        try:
+            if args.command == "record-signed-custody":
+                report = record_signed(args.run, args.sender, args.recipient, args.purpose,
+                                       args.signing_key, args.trusted_public_key)
+            elif args.command == "export-signed-custody":
+                report = export_signed(args.run, args.output, args.trusted_public_key)
+            else:
+                report = verify_export(args.input, args.trusted_public_key, args.expected_head)
+            print(json.dumps(report, indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "storage-plan":
         from storage_topology import assess

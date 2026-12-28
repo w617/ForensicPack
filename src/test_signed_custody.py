@@ -1,0 +1,70 @@
+import hashlib
+import json
+
+import pytest
+
+from history import HistoryStore
+from signed_custody import record_signed, export_signed, verify_export, verify_chain
+from test_hardening_core import config_for
+
+
+@pytest.fixture
+def setup(tmp_path):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    keys = []
+    for i in range(2):
+        private = ec.generate_private_key(ec.SECP256R1())
+        k, pub = tmp_path / f"key{i}.pem", tmp_path / f"pub{i}.pem"
+        k.write_bytes(private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption()))
+        pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,
+                                                          serialization.PublicFormat.SubjectPublicKeyInfo))
+        keys.append((k, pub))
+    store = HistoryStore(tmp_path / "history.db")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_bytes(b'{"synthetic":true}')
+    store.begin("demo", tmp_path, tmp_path / "source", tmp_path / "archive.zip",
+                config_for(tmp_path, tmp_path / "out"))
+    with store.connect() as db:
+        db.execute("UPDATE runs SET finished_utc=started_utc,manifest_path=?,manifest_sha256=? WHERE run_id='demo'",
+                   (str(manifest), hashlib.sha256(manifest.read_bytes()).hexdigest()))
+    return store, manifest, keys
+
+
+def test_chain_export_and_checkpoint(setup, tmp_path):
+    store, manifest, keys = setup
+    original = store.get("demo")
+    first = record_signed("demo", "A", "B", "Intake", *keys[0], store=store)
+    second = record_signed("demo", "B", "C", "Storage", *keys[0], store=store)
+    output = tmp_path / "custody.json"
+    assert export_signed("demo", output, keys[0][1], store=store)["events"] == 2
+    assert verify_export(output, keys[0][1], second["head_sha256"])["completeness"] == "checkpoint_matched"
+    chain = json.loads(output.read_bytes())
+    assert verify_chain(chain[:1], keys[0][1], expected_head=first["head_sha256"])["events"] == 1
+    with pytest.raises(ValueError, match="checkpoint"):
+        verify_chain(chain[:1], keys[0][1], expected_head=second["head_sha256"])
+    with pytest.raises(ValueError):
+        verify_chain(chain[::-1], keys[0][1])
+    with pytest.raises(ValueError, match="signature"):
+        verify_export(output, keys[1][1])
+    chain[0]["event"]["purpose"] = "tampered"
+    with pytest.raises(ValueError, match="signature"):
+        verify_chain(chain, keys[0][1])
+    with pytest.raises(FileExistsError):
+        export_signed("demo", output, keys[0][1], store=store)
+    assert store.get("demo") == original
+    assert manifest.read_bytes() == b'{"synthetic":true}'
+
+
+def test_append_refuses_wrong_key_and_changed_manifest(setup):
+    store, manifest, keys = setup
+    record_signed("demo", "A", "B", "Intake", *keys[0], store=store)
+    with pytest.raises(ValueError, match="signature"):
+        record_signed("demo", "B", "C", "Storage", *keys[1], store=store)
+    manifest.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="manifest"):
+        record_signed("demo", "B", "C", "Storage", *keys[0], store=store)
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM signed_custody").fetchone()[0] == 1
