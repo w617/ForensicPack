@@ -551,3 +551,7 @@ A controlled Tk test blocked the first query while navigating through Packaging 
 Added icon navigation, larger shared table typography, archive health and local application data volume cards, CPU and RAM traces, disk rates, a dedicated evidence details panel and a chronological custody view. Verification separates the original structure and member outcomes from the latest recorded check. Storage capacity refers to the history volume, not every attached evidence drive. The timeline displays local history and unsigned notes. Signed evidence remains in the separate signed custody dialog.
 
 Real Tk screenshots on Linux used five synthetic packages and one deliberately damaged archive. Display-enabled large regression 357 passed, 3 skipped (Windows NTFS and locks), one plugin deprecation warning. Ruff passed. Native appearance, high DPI and smaller displays remain unvalidated.
+
+### Desktop operations
+
+Storage activity → Operations provides 30 finite CLI forms. Review arguments before dispatch to a spawned process. Paths with spaces remain single arguments. Enter paired values with | and repeated values on separate lines. The persistent runner and interactive password prompts stay outside this dialog. Linux Tk rendered all forms and executed a lab-list child. Two targeted tests passed. Frozen worker startup remains a native release gate.

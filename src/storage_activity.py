@@ -52,6 +52,8 @@ def monitor(app):
              bg=theme.BG, fg=theme.FG).pack(side="left")
     ttk.Button(bar, text="Refresh", command=lambda: refresh()).pack(side="right")
     from lab_dialog import lab_dialog
+    from operations import operations
+    ttk.Button(bar, text="Operations", command=lambda: operations(win)).pack(side="right", padx=5)
     ttk.Button(bar, text="Lab administration", command=lambda: lab_dialog(win)).pack(side="right", padx=8)
     ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
     ttk.Label(bar, text="Filter").pack(side="right")
