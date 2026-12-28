@@ -1,0 +1,13 @@
+pytest==9.0.3
+pytest-cov==7.0.0
+pyinstaller==6.16.0
+tkinterdnd2==0.7.0
+psutil==7.2.2
+defusedxml==0.7.1
+reportlab==4.4.4
+cryptography==50.0.1
+ruff==0.14.10
+mypy==1.19.0
+bandit==1.9.2
+pip-audit==2.10.0
+cyclonedx-bom==7.2.1

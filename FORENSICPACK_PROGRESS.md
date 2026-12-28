@@ -393,3 +393,7 @@ Validation: Linux full suite 273 passed, 34 skipped, 6 expected failures; Ruff a
 ### Shared UI theme and broader regression validation — 2026-12-28
 
 Updated shared ttk styles for buttons, entries, readonly selectors, tables, headings, scrollbars, checkboxes and dialogs; default text/listbox colors follow the current theme. Existing packaging controls and navigation remain intact. Virtual-display test now explicitly opens Packaging and maps the withdrawn window before checking queue visibility and filtering, rather than treating the hidden Dashboard's widgets as visible. Added display-dependent style and theme-switch test. Linux actual Tk virtual display with pinned optional codecs and py7zr: 307 passed, 10 skipped, 6 expected failures. Ruff and compileall passed. Native Windows and macOS appearance and physical disk tests remain outstanding. This is shared theme modernization, not a complete redesign of every dialog.
+
+### Branch tree integrity checkpoint
+
+Post-publication comparison revealed that the Git tree connector had created partial trees instead of incorporating the supplied base tree. An additive corrective commit reconstructs the complete original 30e7b8b tree with only the intended tested updates; unchanged files, tracked release artifacts and existing history are retained. The branch is checked against original tree entries before publication. No production merge or deployment. No evidence files are used in testing.
