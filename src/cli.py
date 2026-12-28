@@ -156,6 +156,13 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--watch-root", type=Path, required=True)
     watch.add_argument("--output-root", type=Path, required=True)
     watch.add_argument("--minimum-age", type=int, default=60)
+    for operation in ("vault-store", "vault-restore"):
+        v = sub.add_parser(operation, help="Verified secondary archive storage using retained history")
+        v.add_argument("--run", required=True)
+        v.add_argument("--vault", type=Path, required=True)
+        v.add_argument("--cross-case", action="store_true", help="Use shared object pool")
+        if operation == "vault-restore":
+            v.add_argument("--output", type=Path, required=True)
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
@@ -193,11 +200,14 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"set-case-policy", "storage-catalog", "scrub", "watch-once"}:
+    if args.command in {"vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
-            if args.command == "set-case-policy":
+            if args.command.startswith("vault-"):
+                from vault import vault
+                report = vault(args.run, args.vault, args.cross_case, getattr(args, "output", None))
+            elif args.command == "set-case-policy":
                 report = set_policy(args.case_id, args.hold == "on", args.retain_until, args.reason)
             elif args.command == "storage-catalog":
                 report = catalog(include_cross_case=args.cross_case)

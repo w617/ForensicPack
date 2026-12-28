@@ -81,7 +81,7 @@ def test_workspace_navigation(tmp_path, monkeypatch):
     from gui import ForensicPackApp
     app = ForensicPackApp()
     try:
-        app.update_idletasks()
+        app.update()
         workspace = app.workspace
         assert workspace.active == "Dashboard"
         assert workspace.graph.winfo_ismapped()
@@ -89,7 +89,7 @@ def test_workspace_navigation(tmp_path, monkeypatch):
         app._src_var.set("test-source")
         for page in ("Verification", "Chain of custody", "Dashboard", "Packaging"):
             workspace.buttons[page].invoke()
-            app.update_idletasks()
+            app.update()
             assert workspace.active == page
         assert app._paned.winfo_ismapped()
         assert app._src_var.get() == "test-source"

@@ -397,3 +397,9 @@ Updated shared ttk styles for buttons, entries, readonly selectors, tables, head
 ### Branch tree integrity checkpoint
 
 Post-publication comparison revealed that the Git tree connector had created partial trees instead of incorporating the supplied base tree. An additive corrective commit reconstructs the complete original 30e7b8b tree with only the intended tested updates; unchanged files, tracked release artifacts and existing history are retained. The branch is checked against original tree entries before publication. No production merge or deployment. No evidence files are used in testing.
+
+### Secondary storage and Windows smoke test
+
+Use vault-store --run ID --vault EXISTING_DIRECTORY and vault-restore with the same flags plus --output NEW_DIRECTORY. Add --cross-case to both commands only within an approved shared security domain. Default isolation is by case or missing-case run. Use a trusted dedicated directory outside evidence and local history, with restricted write access. Keep history, manifests, checksums and audit records independently backed up. Only identical whole volumes share space. No deletion, garbage collection, encryption or automatic migration. Rerunning store checks existing objects before reuse. Verify restored archive contents separately with the verification center.
+
+Acceptance tested with synthetic ZIP on Linux including isolated pools, shared reuse, loss of package, independent restoration, no replacement and corruption refusal. Full suite 285 passed, 33 skipped, 6 expected failures. Changed-file Ruff passed. Prior native matrix Linux and macOS succeeded. Windows dashboard mapping assertion failed. Navigation smoke test now pumps Tk events before checking visibility, pending native rerun. NAS hardware and simultaneous writers unvalidated.
