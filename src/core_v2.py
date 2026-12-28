@@ -233,7 +233,7 @@ def _process_single_item(
     result.audit_log_path = str(item_audit_path) if config.audit_log else ""
 
     try:
-        from recovery import mark, fingerprint
+        from recovery import mark, fingerprint, committed
         publication = Publication(expected_archive, item_path, config, metadata_dir)
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
         token.raise_if_requested(job_id)
@@ -426,7 +426,7 @@ def _process_single_item(
         validate_archive_snapshot(expected_archive, config, archive_snapshots)
         token.raise_if_requested(job_id)
         publication.commit()
-        mark(history, result.run_id, "committed")
+        committed(history, result, sidecars)
         result.manifest_path = sidecars["text_manifest"]
         result.external_manifest_json = sidecars["json_manifest"]
         result.checksum_path = sidecars["checksum"]

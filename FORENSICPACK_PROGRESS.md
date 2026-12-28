@@ -475,3 +475,11 @@ New attempts persist local phase checkpoints and a digest of sorted archive path
 No passwords or key paths in checkpoint settings. Encrypted, signed, dry-run, legacy, publication and post-commit jobs require separate review. Use recover-publication for a matching prior generation. No in-place compressor resume, automatic retirement retry or power-loss durability guarantee. Preserve and restrict local history.
 
 Linux subprocess exits during inventory, hashing, compression and verification passed. Verified rejection of changed bound data, refusal of unacknowledged fresh inventory, preserved prior attempts and source retention despite initial deletion option. Full display-enabled suite 326 passed, 12 skipped, 6 expected failures and one plugin warning. Changed code passed Ruff.
+
+### Dashboard recovery and post-commit reconciliation
+
+Dashboard > Recovery lists jobs with unfinished checkpoints, last phase, source and operator action. Stop all writers before proceeding. Restart creates a new subdirectory under the chosen parent and runs off the Tk thread. Fresh inventory explicitly requires operator acceptance. Encrypted, signed and dry-run attempts stay manual. Publication and metadata interruptions require inspection. The dialog does not delete any partials.
+
+After publication commits, history now records retained artifact paths and manifest digest before optional source retirement. Use Reverify package or reconcile-job --run ID --writers-stopped. Only an eligible interrupted committed run passing manifest binding, retained record, volume, structure and member checks is reconciled. Its history stays at warning because original completion and retirement cannot be inferred. No retirement retry. A crash between publication journal commit and database checkpoint still requires manual inspection.
+
+Linux forced-exit test after commit rejected damaged output, accepted restored original bytes, retained source, recorded warning and refused repeat reconciliation. Actual Tk dashboard recovery dialog tested refusal, acceptance, separate output and source preservation. Display-enabled regression 328 passed, 12 skipped, 6 expected failures, one plugin warning. Changed Python files passed Ruff. Native UI and storage power failure validation remain open.

@@ -216,6 +216,9 @@ def build_parser() -> argparse.ArgumentParser:
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
     sub.add_parser("recovery-list", help="Show active or interrupted job checkpoints")
+    reconcile = sub.add_parser("reconcile-job", help="Reverify a committed package after an interruption")
+    reconcile.add_argument("--run", required=True)
+    reconcile.add_argument("--writers-stopped", action="store_true", required=True)
     restart = sub.add_parser("restart-job", help="Restart an interrupted item with fresh verified packaging")
     restart.add_argument("--run", required=True)
     restart.add_argument("--output", type=Path, required=True)
@@ -350,13 +353,18 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[ERROR] {exc}")
             return 1
 
-    if args.command in {"recovery-list", "restart-job"}:
+    if args.command in {"recovery-list", "restart-job", "reconcile-job"}:
         import sqlite3
         from recovery import pending, restart
         try:
             if args.command == "recovery-list":
                 print(json.dumps(pending(), indent=2))
                 return 0
+            if args.command == "reconcile-job":
+                from recovery import reconcile
+                report = reconcile(args.run)
+                print(json.dumps(report, indent=2))
+                return 0 if report["status"] == "pass" else 1
             report = restart(args.run, args.output, _console_callbacks(), accept_unbound=args.accept_fresh_inventory)
             print(json.dumps(report, indent=2))
             return 0 if report["status"] == "success" and report["content"] == "PASS" else 1

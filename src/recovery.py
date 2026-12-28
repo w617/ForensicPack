@@ -78,3 +78,40 @@ def restart(run, output, callbacks, *, accept_unbound=False):
     return {"original": run, "new_run": result.run_id, "status": result.status,
             "content": result.content_verify, "archive": str(result.archive_path),
             "prior_hash_checkpoint": bool(point["binding"]), "warnings": result.warnings}
+
+
+def committed(store, result, sidecars):
+    """Bind retained artifacts before any optional source retirement."""
+    with store.connect() as db:
+        db.execute("UPDATE recovery_points SET phase='committed', updated=? WHERE run=?",
+                   (utc_now(), result.run_id))
+        db.execute("""UPDATE runs SET manifest_path=?, manifest_sha256=?, audit_path=?, checksum_path=?,
+                       archive_path=? WHERE run_id=? AND status='running/incomplete'""",
+                   (str(Path(sidecars["json_manifest"]).absolute()), sidecars["manifest_sha256"],
+                    str(Path(result.audit_log_path).absolute()) if result.audit_log_path else "",
+                    str(Path(sidecars["checksum"]).absolute()), str(Path(result.archive_path).absolute()), result.run_id))
+
+
+def reconcile(run):
+    """Never infer original completion, source disposition or signer identity."""
+    from verification_center import reverify_run, load_record_manifest
+    store = HistoryStore()
+    point = next((p for p in pending(store) if p["run"] == run), None)
+    if not point or point["phase"] != "committed" or point["protected"]:
+        raise ValueError("Requires an interrupted committed run without signing or encryption")
+    row = store.get(run)
+    if load_record_manifest(row).get("run_id") != run:
+        raise ValueError("Manifest does not match interrupted run")
+    report = reverify_run(run, store=store)
+    if report["status"] != "pass":
+        return report
+    warning = "Recovered after interruption. Source retirement outcome unknown. Inspect prior output and leases."
+    with store.connect() as db:
+        changed = db.execute("""UPDATE runs SET status='warning', finished_utc=?, verification='PASS',
+            content_verification='PASS', warnings_json=? WHERE run_id=? AND status='running/incomplete'
+            AND finished_utc='' AND manifest_sha256=? AND archive_path=?""",
+                             (utc_now(), json.dumps([warning]), run, row["manifest_sha256"], row["archive_path"]))
+        if changed.rowcount != 1:
+            raise ValueError("History changed during recovery")
+        db.execute("UPDATE recovery_points SET phase='reconciled',updated=? WHERE run=?", (utc_now(), run))
+    return {**report, "warning": warning}

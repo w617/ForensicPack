@@ -181,6 +181,8 @@ class Workspace:
         tk.Label(top, text=page, font=("Segoe UI", 18, "bold"), fg=theme.WHITE,
                  bg=theme.BG).pack(side="left")
         if page == "Dashboard":
+            from recovery_dialog import open_recovery
+            ttk.Button(top, text="Recovery", command=lambda: open_recovery(self)).pack(side="right", padx=6)
             ttk.Button(top, text="Set case details", command=self.case_details).pack(side="right")
             ttk.Button(top, text="Complete case", command=lambda: case_action(self.app)).pack(side="right", padx=8)
             self.graph = tk.Canvas(self.body, height=104, bg=theme.BG2, highlightthickness=0)
