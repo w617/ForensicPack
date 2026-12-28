@@ -262,7 +262,10 @@ def test_7z_engine_calls_real_runner_without_recursion(evidence, monkeypatch):
     monkeypatch.setattr(archivers, "find_7zip", lambda *_args: "7z")
 
     def popen(command, **_kwargs):
+        import io
         commands.append(command)
+        assert _kwargs["stdin"] == archivers.subprocess.PIPE
+        Process.stdin = io.BytesIO()
         if command[1] == "a":
             target = next(Path(arg) for arg in command[2:] if not arg.startswith("-"))
             target.write_bytes(b"synthetic archive")
@@ -273,7 +276,8 @@ def test_7z_engine_calls_real_runner_without_recursion(evidence, monkeypatch):
     result = run(source, output, archive_fmt="7z", password="secret", verify_member_hashes=False)
     assert result.status == "warning"
     assert [command[1] for command in commands] == ["a", "t"]
-    assert all("-psecret" in command for command in commands)
+    assert all("secret" not in str(command) for command in commands)
+    assert "-p" in commands[0] and "-p" not in commands[1]
     assert archivers._run_7zip is original_runner
 
 
@@ -289,3 +293,25 @@ def test_native_7z_roundtrip(evidence, password, split):
     assert result.content_verify == "PASS"
     assert result.archive_member_count == 1
     assert verify_checksum_file(Path(result.checksum_path))[0]
+
+
+def test_real_7z_password_pipe(evidence, monkeypatch):
+    from verification_center import reverify_run
+    if not archivers.find_7zip():
+        pytest.skip("7-Zip unavailable")
+    source, _, output = evidence
+    secret = "Sÿnthetic 42!"
+    commands = []
+    real = archivers.subprocess.Popen
+
+    def capture(command, *args, **kwargs):
+        commands.append(command)
+        assert secret not in str(command)
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(archivers.subprocess, "Popen", capture)
+    result = run(source, output, archive_fmt="7z", password=secret)
+    assert result.content_verify == "PASS", result.warnings
+    assert reverify_run(result.run_id, password="wrong")["status"] == "failed"
+    assert reverify_run(result.run_id, password=secret)["status"] == "pass"
+    assert {"a", "t", "x"} <= {c[1] for c in commands}

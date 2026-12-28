@@ -68,14 +68,14 @@ class _CancelableReader:
 
 def _run_7zip(
     job_id: int, args: list[str], token: CancellationToken, runtime: RuntimeState,
-    callbacks: JobCallbacks, *, cwd: Path | None = None,
+    callbacks: JobCallbacks, *, cwd: Path | None = None, password: str | None = None,
 ) -> bool:
     from process_runner import run_process
     executable = find_7zip()
     if not executable:
         callbacks.log_cb("  [ERROR] 7-Zip not found. Configure its path or install 7-Zip.", "#f85149")
         return False
-    return run_process([executable, *args], token, job_id, callbacks, runtime, cwd)
+    return run_process([executable, *args], token, job_id, callbacks, runtime, cwd, password=password)
 
 
 def create_archive(
@@ -127,7 +127,7 @@ def create_archive(
             threads = token.performance.child_threads() if token.performance else "on"
             args = ["a", "-t7z", f"-mx={level}", f"-mmt={threads}", "-r-", "-spd", "-scsUTF-8"]
             if config.password:
-                args += [f"-p{config.password}", "-mhe=on"]
+                args += ["-p", "-mhe=on"]
             if split_arg:
                 args.append(f"-v{split_arg}")
             with tempfile.TemporaryDirectory(prefix="ForensicPack_list_", dir=manifest_path.parent) as temporary:
@@ -136,7 +136,7 @@ def create_archive(
                 args += [str(temp_archive.resolve()), f"@{listing.resolve()}"]
                 if config.embed_manifest_in_archive and manifest_path.exists():
                     args.append(str(manifest_path.resolve()))
-                if not runner(job_id, args, token, runtime, callbacks, cwd=parent):
+                if not runner(job_id, args, token, runtime, callbacks, cwd=parent, **({"password": config.password} if config.password else {})):
                     raise RuntimeError("7z archive creation failed.")
             callbacks.emit_progress(ProgressEvent(job_id, "archive", 1, 1, f"Archived {item_path.name}"))
             return temp_archive
@@ -268,9 +268,7 @@ def verify_archive(
             os.environ["FORENSICPACK_7ZIP"] = str(seven_zip_path)
         try:
             args = ["t", str(archive_path)]
-            if password:
-                args.append(f"-p{password}")
-            return runner(job_id, args, token, RuntimeState(), callbacks)
+            return runner(job_id, args, token, RuntimeState(), callbacks, **({"password": password} if password else {}))
         finally:
             if seven_zip_path:
                 if previous_7zip is None:

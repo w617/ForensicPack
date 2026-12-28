@@ -29,6 +29,20 @@ def _console_callbacks() -> JobCallbacks:
     )
 
 
+def prompt_secret(confirm=False):
+    import getpass
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            secret = getpass.getpass("Archive password: ")
+            if not secret or (confirm and secret != getpass.getpass("Confirm archive password: ")):
+                raise ValueError("Missing password or confirmation mismatch")
+            return secret
+        except (EOFError, getpass.GetPassWarning) as exc:
+            raise ValueError("A private terminal is required for password entry") from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forensicpack.py", description="ForensicPack DFIR archiver")
     sub = parser.add_subparsers(dest="command")
@@ -48,7 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument("--hash", dest="hashes", action="append", default=[])
     pack.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 1))
     pack.add_argument("--hash-threads", type=int, default=4)
-    pack.add_argument("--password", default="")
+    secrets = pack.add_mutually_exclusive_group()
+    secrets.add_argument("--password", default="", help="Legacy option visible in process arguments")
+    secrets.add_argument("--ask-password", action="store_true", help="Prompt securely for 7-Zip encryption")
     pack.add_argument("--delete-source", action="store_true")
     pack.add_argument("--skip-existing", action="store_true")
     pack.add_argument("--split-size", default="")
@@ -517,6 +533,11 @@ def run_cli(argv: list[str] | None = None) -> int:
         args.scan_errors = "strict"
         if "SHA256" not in hashes:
             hashes.append("SHA256")
+    if args.ask_password:
+        try:
+            args.password = prompt_secret(confirm=True)
+        except ValueError as exc:
+            parser.error(str(exc))
     config = JobConfig(
         source_dir=args.source,
         stream_7z=args.stream_7z,

@@ -9,16 +9,28 @@ from utils import redact_command
 
 def run_process(command: list[str], token: CancellationToken, job_id: int,
                 callbacks: JobCallbacks, runtime: RuntimeState | None = None,
-                cwd: Path | None = None) -> bool:
+                cwd: Path | None = None, *, password: str | None = None) -> bool:
     token.raise_if_requested(job_id)
+    secret = None
+    if password:
+        if any(c in password for c in ("\r", "\n", "\0")) or len(password.encode("utf-8")) > 1024:
+            raise ValueError("7-Zip requires a single-line password of at most 1024 UTF-8 bytes")
+        command = [*command, "-sccUTF-8"]
+        secret = (password + "\n").encode("utf-8") * (2 if command[1] == "a" else 1)
     callbacks.log_cb(f"  [CMD] {redact_command(command)}", "#8b949e")
     # Disk-backed output avoids pipe deadlocks and unbounded memory consumption.
     with tempfile.TemporaryFile(mode="w+b") as output:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if secret else subprocess.DEVNULL, stdout=output,
                                    stderr=subprocess.STDOUT, cwd=cwd)
         if runtime:
             runtime.set_process(job_id, process)
         try:
+            if secret:
+                try:
+                    with process.stdin as pipe:
+                        pipe.write(secret)
+                except BrokenPipeError:
+                    return False
             previous_mode = None
             while process.poll() is None:
                 token.raise_if_requested(job_id)
@@ -34,6 +46,9 @@ def run_process(command: list[str], token: CancellationToken, job_id: int,
                 except subprocess.TimeoutExpired:
                     pass
             token.raise_if_requested(job_id)
+            if secret:
+                # Never forward tool diagnostics that could echo sensitive input.
+                return process.returncode == 0
             output.seek(max(0, output.tell() - 32768))
             lines = output.read().decode("utf-8", errors="replace").splitlines()
             if process.returncode:

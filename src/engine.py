@@ -45,9 +45,9 @@ def _run_7zip(
     token: CancellationToken,
     runtime: RuntimeState,
     callbacks: JobCallbacks,
-    *, cwd: Path | None = None,
+    *, cwd: Path | None = None, password: str | None = None,
 ) -> bool:
-    return _archivers._run_7zip(job_id, args, token, runtime, callbacks, cwd=cwd)
+    return _archivers._run_7zip(job_id, args, token, runtime, callbacks, cwd=cwd, password=password)
 
 
 def _redact_command(command: list[str]) -> str:

@@ -211,10 +211,8 @@ def verify_archive_member_hashes(
         command = [executable, "x", str(archive_path.resolve()), f"-o{extraction_root}", "-y"]
         if token.performance:
             command.append(f"-mmt={token.performance.child_threads()}")
-        if config.password:
-            command.append(f"-p{config.password}")
         callbacks.emit_progress(ProgressEvent(job_id, "verify_extract", 0, 1, "Extracting archive for verification"))
-        if not run_process(command, token, job_id, callbacks):
+        if not run_process(command, token, job_id, callbacks, **({"password": config.password} if config.password else {})):
             return False, "7-Zip extraction verification failed.", 0
         callbacks.emit_progress(ProgressEvent(job_id, "verify_extract", 1, 1, "Verification extraction complete"))
         root_resolved = extraction_root.resolve()
