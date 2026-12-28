@@ -50,8 +50,17 @@ jobs:
           --add-data assets:assets --add-data release_version.txt:.
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           forensicpack.py
+      - name: Build standard-user single-file Windows application
+        if: runner.os == 'Windows'
+        run: >-
+          python -m PyInstaller --noconfirm --onefile --windowed --name ForensicPackPortable
+          --icon assets/forensicpack_icon.ico --add-data assets:assets --add-data release_version.txt:.
+          --collect-all cryptography --collect-all py7zr --collect-all zstandard
+          --collect-all tkinterdnd2 --collect-all reportlab forensicpack.py
+      - name: Assemble native bundle and SHA-256
+        run: python scripts/package_native.py dist bundles
       - uses: actions/upload-artifact@v4
         with:
           name: ForensicPack-development-${{ runner.os }}
-          path: src/dist/
+          path: src/bundles/
           if-no-files-found: error

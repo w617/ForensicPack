@@ -567,3 +567,11 @@ schedule replicate now supports nas with a labelled mounted directory. Existing 
 schedule collect --name lab --inbox DROP --keys TRUST --every 300 accepts STATION.SEQUENCE.json and independently provisioned TRUST/STATION.pem. Use uppercase identifiers, separate access controls, a managed authority and complete atomic file delivery. Each import checks the active enrollment inside the database transaction. Identical prior reports are skipped, conflicts block later files from that station in the pass. Collection leaves files untouched. This is offline consolidation. Live directory services and remote job control are pending.
 
 Linux full regression with virtual display, split archives, 7-Zip, PAR2 and loopback SFTP passed 365, skipped three Windows-only tests. Includes deferred dispatch with synthetic transport, changed profile rejection, managed report intake, replay and conflict handling. Physical NAS, tape and external S3 remain unverified.
+
+### Native bundles and opt-in background jobs
+
+Development CI assembles Windows ZIP (including a separate standard-user portable EXE and existing elevated folder build), macOS ZIP via ditto, and Linux tar.gz. Each includes the independent verifier and receives a separate SHA-256 file. Checksums are unsigned. No installer or deployment runs.
+
+Generate a per-user definition with python src/scripts/schedule_service.py ABSOLUTE_EXECUTABLE NEW_FILE on the target host. Select the actual binary inside the macOS app, the standard-user Windows executable or Linux desktop binary. Review the .plist, Task Scheduler .xml or systemd .service before provisioning. Use the same user and app-data directory as the GUI, trusted executable paths and a single scheduler. Windows/macOS poll each minute. Linux runs schedule serve. Stop all runners before acknowledging interrupted claims. No services were installed.
+
+Linux virtual-display suite 366 passed, three skipped (Windows NTFS and locks). systemd-analyze verify passed. Task XML and plist structure tested only. Linux x86_64 PyInstaller desktop opened under Xvfb. Packaged verifier accepted an intact synthetic ZIP and rejected an altered archive. Remaining gates include Windows and macOS execution, packaged worker validation, native background execution, signing, notarization and external hardware tests.
