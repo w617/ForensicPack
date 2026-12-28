@@ -179,6 +179,17 @@ def build_parser() -> argparse.ArgumentParser:
         v.add_argument("--cross-case", action="store_true", help="Use shared object pool")
         if operation == "vault-restore":
             v.add_argument("--output", type=Path, required=True)
+    sub.add_parser("lab-list", help="Latest accepted workstation reports per run")
+    for operation in ("lab-export", "lab-import"):
+        lab = sub.add_parser(operation, help="Offline signed workstation rollup")
+        lab.add_argument("--station", required=True)
+        lab.add_argument("--trusted-public-key", type=Path, required=True)
+        if operation == "lab-export":
+            lab.add_argument("--run", action="append", required=True)
+            lab.add_argument("--signing-key", type=Path, required=True)
+            lab.add_argument("--output", type=Path, required=True)
+        else:
+            lab.add_argument("--input", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
     timer.add_argument("action", choices=["watch", "scrub", "replicate", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs"])
@@ -227,6 +238,22 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"lab-list", "lab-import", "lab-export"}:
+        import sqlite3
+        from lab_registry import export_report, ingest, register
+        try:
+            if args.command == "lab-list":
+                report = register()
+            elif args.command == "lab-import":
+                report = ingest(args.station, args.input, args.trusted_public_key)
+            else:
+                report = export_report(args.station, args.run, args.signing_key, args.trusted_public_key, args.output)
+            print(json.dumps(report, indent=2))
+            return 0
+        except (ValueError, TypeError, OSError, RuntimeError, KeyError, sqlite3.Error, RecursionError) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

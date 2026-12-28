@@ -68,3 +68,38 @@ def test_append_refuses_wrong_key_and_changed_manifest(setup):
         record_signed("demo", "B", "C", "Storage", *keys[0], store=store)
     with store.connect() as db:
         assert db.execute("SELECT count(*) FROM signed_custody").fetchone()[0] == 1
+
+
+def test_offline_lab_registry(setup, tmp_path, monkeypatch):
+    from lab_registry import export_report, ingest, register
+    from test_integrity_safeguards import run
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "station"))
+    central, _, keys = setup
+    source = tmp_path / "input"
+    source.mkdir()
+    (source / "secret.txt").write_bytes(b"private synthetic sample")
+    result = run(source, tmp_path / "out")
+    one, two = tmp_path / "first", tmp_path / "second"
+    export_report("desk1", [result.run_id], *keys[0], one)
+    export_report("desk1", [result.run_id], *keys[0], two)
+    assert b"secret.txt" not in one.read_bytes() and b"private synthetic" not in one.read_bytes()
+    with pytest.raises(ValueError):
+        ingest("desk2", one, keys[0][1], store=central)
+    with pytest.raises(ValueError):
+        ingest("desk1", one, keys[1][1], store=central)
+    assert register(store=central) == []
+    ingest("desk1", two, keys[0][1], store=central)
+    for path in (one, two):
+        with pytest.raises(ValueError):
+            ingest("desk1", path, keys[0][1], store=central)
+    third = tmp_path / "third"
+    export_report("desk1", [result.run_id], *keys[1], third)
+    with pytest.raises(ValueError):
+        ingest("desk1", third, keys[1][1], store=central)
+    two.write_bytes(two.read_bytes().replace(b"DESK1", b"DESK2"))
+    with pytest.raises(ValueError):
+        ingest("desk2", two, keys[0][1], store=central)
+    rows = register(store=central)
+    from storage_activity import activity
+    assert activity(central)[0][1:4] == ("Lab report", "DESK1", "accepted")
+    assert len(rows) == 1 and rows[0]["sequence"] == 2 and rows[0]["run"] == result.run_id

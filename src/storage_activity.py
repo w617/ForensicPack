@@ -27,6 +27,11 @@ def activity(store):
             for r in db.execute("SELECT * FROM remote_attempts ORDER BY updated DESC LIMIT 200"):
                 data = json.loads(r["details"])
                 rows.append((r["updated"], data["operation"].title(), data["run"], r["status"], data))
+        if "lab_reports" in tables:
+            for r in db.execute("SELECT * FROM lab_reports ORDER BY received DESC LIMIT 200"):
+                report = json.loads(r["envelope"])["report"]
+                rows.append((r["received"], "Lab report", r["station"], "accepted",
+                             {"key": r["fingerprint"], "reported_by_station": report}))
         if "placements" in tables:
             for r in db.execute("SELECT * FROM placements ORDER BY checked DESC LIMIT 200"):
                 data = json.loads(r["receipt"])
