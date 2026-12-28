@@ -64,3 +64,62 @@ def test_preview_does_not_create_destination(tmp_path, capsys):
     assert result["topology"] == "shared-volume"
     assert result["storage_job_cap"] == 1
     assert not dest.exists()
+
+
+@pytest.mark.parametrize("hint,workers", [
+    ("shared-disk", 1), ("unknown", 1), ("distinct-os-disks", 2),
+])
+def test_auto_matches_serial_member_digests(tmp_path, monkeypatch, hint, workers):
+    import hashlib
+    import threading
+    import zipfile
+
+    import core_v2
+    from test_hardening_core import callbacks, config_for
+    from utils import ADAPTIVE_ZIP_LABEL
+
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    source = tmp_path / "input"
+    expected = {}
+    for case in ("A", "B"):
+        (source / case).mkdir(parents=True)
+        for name, data in [("same.bin", case.encode() * 120000), ("empty", b"")]:
+            (source / case / name).write_bytes(data)
+            expected[f"{case}/{name}"] = hashlib.sha256(data).digest()
+
+    def package(strategy, count):
+        config = config_for(source, tmp_path / strategy, thread_strategy=strategy,
+                            threads=4 if strategy == "auto" else count, embed_manifest_in_archive=False,
+                            compress_level_label=ADAPTIVE_ZIP_LABEL)
+        log = []
+        cb = callbacks()
+        cb.log_cb = lambda message, *_: log.append(message)
+        results = core_v2.run_session(config, cb)
+        assert len(results) == 2
+        assert any(f"Parallel Threads: {count} ({strategy})" in line for line in log)
+        observed = {}
+        for result in results:
+            assert result.content_verify == "PASS"
+            with zipfile.ZipFile(result.archive_path) as archive:
+                for member in archive.infolist():
+                    if member.is_dir():
+                        continue
+                    assert member.filename not in observed
+                    observed[member.filename] = hashlib.sha256(archive.read(member)).digest()
+        return observed
+
+    assert package("fixed", 1) == expected
+    monkeypatch.setattr(storage, "assess", lambda *_: hint)
+    if workers == 2:
+        original = core_v2._process_single_item
+        barrier = threading.Barrier(2, timeout=10)
+
+        def concurrent(*args, **kwargs):
+            barrier.wait()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(core_v2, "_process_single_item", concurrent)
+    assert package("auto", workers) == expected
+    assert {p.relative_to(source).as_posix(): hashlib.sha256(p.read_bytes()).digest()
+            for p in source.rglob("*") if p.is_file()} == expected
