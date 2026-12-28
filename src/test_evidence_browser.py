@@ -93,3 +93,58 @@ def test_click_is_not_a_drop(tmp_path):
     browser.target.assert_not_called()
     intake.add_paths.assert_not_called()
     intake.drop_destination.assert_not_called()
+
+
+def test_filter_before_limit(tmp_path):
+    for name in ("one.txt", "two.txt", "three.txt"):
+        (tmp_path / name).touch()
+    last = list(tmp_path.iterdir())[-1]
+    rows, truncated = list_directory(tmp_path, limit=1, name_filter=last.name.upper())
+    assert [r.path for r in rows] == [last] and not truncated
+
+
+def test_browser_selection_and_filter(tmp_path):
+    import time
+    import tkinter as tk
+    try:
+        app = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        (tmp_path / "capture.E01").write_bytes(b"1234567890")
+        (tmp_path / "clip.mp4").write_bytes(b"abcd")
+        (tmp_path / "directory").mkdir()
+        intake = Mock()
+        intake.busy.return_value = False
+        browser = EvidenceBrowser(app, intake, str(tmp_path))
+        browser.pack()
+
+        def wait():
+            end = time.monotonic() + 5
+            while browser.pending and time.monotonic() < end:
+                app.update()
+                time.sleep(.01)
+            app.update()
+            assert not browser.pending
+
+        wait()
+        browser.tree.selection_set(browser.tree.get_children())
+        app.update()
+        assert "File bytes 14" in browser.totals.get() and "Folders 1" in browser.totals.get()
+        paths = set(browser.selected_paths())
+        browser.sort("size")
+        browser.sort("size")
+        assert browser.rows[browser.tree.get_children()[0]].size == 10
+        assert set(browser.selected_paths()) == paths
+        browser.filter_text.set(".e01")
+        browser.filter_button.invoke()
+        wait()
+        assert not browser.selected_paths()
+        assert len(browser.rows) == 1
+        browser.tree.selection_set(browser.tree.get_children())
+        assert browser.selected_paths() == [tmp_path / "capture.E01"]
+        browser.clear_button.invoke()
+        wait()
+        assert len(browser.rows) == 3 and not browser.selected_paths()
+    finally:
+        app.destroy()

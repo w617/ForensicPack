@@ -27,7 +27,7 @@ def available_locations():
     return [Path(f"{chr(65 + i)}:\\") for i in range(26) if mask & (1 << i)]
 
 
-def list_directory(path, limit=MAX_ENTRIES):
+def list_directory(path, limit=MAX_ENTRIES, *, name_filter=""):
     path = Path(path).expanduser()
     if not path.is_absolute():
         raise ValueError("Enter an absolute folder, drive or UNC share path.")
@@ -40,8 +40,11 @@ def list_directory(path, limit=MAX_ENTRIES):
         raise ValueError("Select a directory.")
     rows = []
     truncated = False
+    needle = name_filter.casefold()
     with os.scandir(path) as entries:
         for entry in entries:
+            if needle and needle not in entry.name.casefold():
+                continue
             if len(rows) >= limit:
                 truncated = True
                 break

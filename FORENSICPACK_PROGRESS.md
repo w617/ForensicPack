@@ -521,3 +521,9 @@ Synthetic tests exercised enrollment, role separation, revocation, rotation, sta
 Storage activity > Lab administration displays the current administrator fingerprint, policy head, enrolled count and signed change history with station and reason filtering. Initialize, enroll, rotate, revoke and import use the same checks as the CLI. Review fingerprints independently before confirming. Selected key and previous policy head are checked again during the write transaction. If signature verification fails, refreshing clears the view and disables operations. Private keys are selected per change.
 
 Tk test used synthetic keys and injected choices, exercising cancellation, initialization, enrollment, filtering, stale policy refusal and controls disabled after tampering. Linux display-enabled large regression 350 passed, 3 Windows-only skips and one plugin warning. Ruff and whitespace checks passed. No live lab configuration changed.
+
+### Evidence browser selection review
+
+Find performs a case-insensitive name search in the current directory on a worker thread. Matching precedes the 5,000-result limit. Clear restores the unfiltered listing. Column headings sort by name, type or numeric bytes. The selection summary counts files, file bytes, folders and excluded entries separately. It never estimates nested folder size. Sorting retains selected identities. Replacing a listing clears selection to prevent accidentally queueing hidden items.
+
+Tk acceptance covered filtered results, selection clearing, size sorting, selected paths and byte totals. A bounded listing test confirmed that matches after the normal cutoff are found. Linux display-enabled large suite 352 passed, 3 Windows-only skips and one plugin warning. Ruff and whitespace checks passed.

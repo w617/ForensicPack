@@ -38,18 +38,33 @@ class EvidenceBrowser(ttk.Frame):
         self.entry.bind("<Return>", lambda _e: self.navigate(self.address.get()))
         self.go = ttk.Button(nav, text="Go", width=5, command=lambda: self.navigate(self.address.get()))
         self.go.pack(side="right", padx=4)
-        ttk.Label(self, text="Double-click folders. Ctrl/Shift-select, then drag to queue.",
-                  wraplength=360).pack(anchor="w", pady=5)
+        filters = ttk.Frame(self)
+        filters.pack(fill="x", pady=4)
+        self.filter_text = tk.StringVar(self)
+        self.applied = ""
+        self.order = None
+        self.descending = False
+        ttk.Label(filters, text="Name").pack(side="left")
+        self.filter_entry = ttk.Entry(filters, textvariable=self.filter_text, width=14)
+        self.filter_entry.pack(side="left", fill="x", expand=True, padx=4)
+        self.filter_entry.bind("<Return>", lambda _: self.filter_names())
+        self.filter_button = ttk.Button(filters, text="Find", width=6, command=self.filter_names)
+        self.filter_button.pack(side="left")
+        self.clear_button = ttk.Button(filters, text="Clear", width=6, command=lambda: self.filter_names(True))
+        self.clear_button.pack(side="left", padx=3)
+        self.totals = tk.StringVar(self, "Select items to add or drag to the queue.")
+        ttk.Label(self, textvariable=self.totals, wraplength=350).pack(anchor="w")
         panel = ttk.Frame(self)
         panel.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(panel, columns=("name", "kind", "size"), show="headings", selectmode="extended")
         for col, title, width in [("name", "Name", 190), ("kind", "Type", 85), ("size", "Bytes", 85)]:
-            self.tree.heading(col, text=title)
+            self.tree.heading(col, text=title, command=lambda c=col: self.sort(c))
             self.tree.column(col, width=width, minwidth=50)
         bar = ttk.Scrollbar(panel, orient="vertical", command=self.tree.yview)
         bar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=bar.set)
         self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", self.summary)
         self.tree.bind("<Double-1>", self.open_selected)
         self.tree.bind("<ButtonPress-1>", self.press)
         self.tree.bind("<B1-Motion>", self.motion)
@@ -64,7 +79,7 @@ class EvidenceBrowser(ttk.Frame):
         self.add_current = ttk.Button(self, text="Add current folder", command=self.add_folder)
         self.add_current.pack(anchor="w")
         ttk.Label(self, textvariable=self.status, wraplength=360).pack(fill="x", pady=4)
-        self.controls = [self.up, self.refresh_button, self.go, self.add, self.use_dest, self.add_current]
+        self.controls = [self.filter_entry, self.filter_button, self.clear_button, self.up, self.refresh_button, self.go, self.add, self.use_dest, self.add_current]
         self.poll_id = self.after(80, self.poll)
         self.bind("<Destroy>", self.on_destroy, add="+")
         self.navigate(self.address.get())
@@ -97,32 +112,36 @@ class EvidenceBrowser(ttk.Frame):
         except (RuntimeError, ValueError) as exc:
             self.status.set(str(exc))
             return
+        term = self.filter_text.get() if path == self.current else ""
         self.pending = True
         self.update_controls()
         self.status.set(f"Listing {path} …")
 
         def work():
             try:
-                rows, truncated = list_directory(path)
-                self.messages.put((path, rows, truncated, None))
+                rows, truncated = list_directory(path, name_filter=term)
+                self.messages.put((path, rows, truncated, None, term))
             except (OSError, ValueError) as exc:
-                self.messages.put((path, [], False, str(exc)))
+                self.messages.put((path, [], False, str(exc), term))
 
         threading.Thread(target=work, daemon=True).start()
 
     def poll(self):
         try:
-            path, entries, truncated, error = self.messages.get_nowait()
+            path, entries, truncated, error, term = self.messages.get_nowait()
         except queue.Empty:
             pass
         else:
             self.pending = False
             self.update_controls()
             if error:
+                self.filter_text.set(self.applied)
                 self.status.set(f"Cannot open {path}: {error}")
                 if self.current is not None:
                     self.address.set(str(self.current))
             else:
+                self.applied = term
+                self.filter_text.set(term)
                 self.current = path
                 self.address.set(str(path))
                 self.tree.delete(*self.tree.get_children())
@@ -130,8 +149,54 @@ class EvidenceBrowser(ttk.Frame):
                 for iid, entry in self.rows.items():
                     self.tree.insert("", "end", iid=iid, values=(entry.path.name, entry.kind,
                                      "" if entry.size is None else f"{entry.size:,}"))
-                self.status.set(f"{len(entries):,} entries." + (" Listing limited to 5,000 entries." if truncated else ""))
+                if self.order:
+                    self.sort(self.order, toggle=False)
+                self.summary()
+                scope = f" matching ‘{term}’" if term else ""
+                self.status.set(f"{len(entries):,} entries{scope}." +
+                                (" More results available. Narrow the name filter." if truncated else ""))
         self.poll_id = self.after(80, self.poll)
+
+    def filter_names(self, clear=False):
+        if self.current is not None and self.enabled and not self.pending:
+            if clear:
+                self.filter_text.set("")
+            self.navigate(str(self.current))
+
+    def sort(self, column, toggle=True):
+        if self.pending or not self.enabled:
+            return
+        self.cancel_drag()
+        if toggle:
+            self.descending = not self.descending if column == self.order else False
+        self.order = column
+        for key, title in (("name", "Name"), ("kind", "Type"), ("size", "Bytes")):
+            arrow = (" ↓" if self.descending else " ↑") if key == column else ""
+            self.tree.heading(key, text=title + arrow)
+
+        def value(iid):
+            row = self.rows[iid]
+            name = row.path.name.casefold()
+            if column == "size":
+                return (row.size if row.size is not None else -1, name)
+            if column == "kind":
+                return (row.kind, name)
+            return (name,)
+
+        self.tree.set_children("", *sorted(self.rows, key=value, reverse=self.descending))
+
+    def summary(self, *_):
+        selected = [self.rows[i] for i in self.tree.selection() if i in self.rows]
+        files = [r for r in selected if r.kind == "File"]
+        folders = sum(r.kind == "Folder" for r in selected)
+        skipped = len(selected) - len(files) - folders
+        if not selected:
+            self.totals.set("Select items to add or drag to the queue.")
+            return
+        text = f"Files {len(files)} • File bytes {sum(r.size or 0 for r in files):,} • Folders {folders}"
+        if skipped:
+            text += f" • {skipped} excluded"
+        self.totals.set(text)
 
     def go_up(self):
         if self.current is not None:
