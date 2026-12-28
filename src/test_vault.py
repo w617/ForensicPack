@@ -80,3 +80,65 @@ def test_scheduled_scrub(package, tmp_path):
     assert run_cli(["schedule", "resume", *name]) == 0
     archive.write_bytes(b"damage")
     assert run_cli(["schedule", "tick"]) == 1
+
+
+def test_remote_guards(tmp_path):
+    import shutil
+    from remote_storage import client
+    if not shutil.which("rclone"):
+        pytest.skip("optional rclone unavailable")
+    cfg = tmp_path / "profile"
+    cfg.write_text("[lab]\ntype = s3\nendpoint = http://example.invalid\n")
+    with pytest.raises(ValueError, match="HTTPS"):
+        client(cfg, "lab:bucket")
+    cfg.write_text("[lab]\ntype = sftp\n")
+    with pytest.raises(ValueError, match="known_hosts"):
+        client(cfg, "lab:folder")
+    with pytest.raises(ValueError):
+        client(cfg, "lab:folder/../other")
+
+
+def test_loopback_sftp(package, tmp_path):
+    import shutil
+    import socket
+    import subprocess
+    import time
+    from remote_storage import remote_copy
+    if not all(shutil.which(tool) for tool in ("rclone", "ssh-keygen")):
+        pytest.skip("optional SFTP tools unavailable")
+    run, archive = package
+    root = tmp_path / "server"
+    root.mkdir()
+    for key in ("client", "host"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / key)], check=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    addr = f"127.0.0.1:{port}"
+    cfg = tmp_path / "profile"
+    known = tmp_path / "known"
+    cfg.write_text(f"[lab]\ntype = sftp\nhost = 127.0.0.1\nport = {port}\nuser = demo\n"
+                   f"key_file = {tmp_path / 'client'}\nknown_hosts_file = {known}\ndisable_hashcheck = true\n")
+    with subprocess.Popen(["rclone", "serve", "sftp", str(root), "--addr", addr, "--key", str(tmp_path / "host"),
+                           "--authorized-keys", str(tmp_path / "client.pub"), "--config", str(cfg)]) as server:
+        try:
+            for _ in range(100):
+                with socket.socket() as probe:
+                    if probe.connect_ex(("127.0.0.1", port)) == 0:
+                        break
+                time.sleep(.03)
+            known.write_text(f"[127.0.0.1]:{port} " + (tmp_path / "client.pub").read_text())
+            with pytest.raises(RuntimeError):
+                remote_copy(run, cfg, "lab:pool")
+            assert not list(root.iterdir())
+            known.write_text(f"[127.0.0.1]:{port} " + (tmp_path / "host.pub").read_text())
+            receipt = remote_copy(run, cfg, "lab:pool")
+            out = tmp_path / "restore"
+            remote_copy(run, cfg, "lab:pool", out, receipt["id"])
+            assert (out / archive.name).read_bytes() == archive.read_bytes()
+            (root / "pool" / receipt["id"] / "000000").write_bytes(b"X" * archive.stat().st_size)
+            with pytest.raises(ValueError, match="mismatch"):
+                remote_copy(run, cfg, "lab:pool", tmp_path / "bad", receipt["id"])
+            assert not (tmp_path / "bad").exists()
+        finally:
+            server.terminate()
