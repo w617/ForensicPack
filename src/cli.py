@@ -131,6 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
+    storage = sub.add_parser("storage-plan", help="Inspect storage concurrency without writing files")
+    storage.add_argument("--source", type=Path, action="append", required=True)
+    storage.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -141,6 +144,13 @@ def normalize_format(value: str) -> str:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "storage-plan":
+        from storage_topology import assess
+        hint = assess(args.source, args.output)
+        print(json.dumps({"topology": hint, "storage_job_cap": 2 if hint == "distinct-os-disks" else 1,
+                          "scope": "OS disk hints only. CPU, pending jobs and live limits may reduce concurrency."}))
+        return 0
 
     if args.command == "profile-zip":
         from adaptive_zip import profile
