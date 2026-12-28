@@ -401,8 +401,9 @@ def test_offline_zip_integrity_layers(evidence, tmp_path, change, reason):
 
 
 @pytest.mark.parametrize("scheme", ["RSA", "ECDSA"])
-@pytest.mark.parametrize("scenario", ["original", "wrong_key", "changed_manifest", "changed_signature"])
-def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario):
+@pytest.mark.parametrize("scenario", ["original", "wrong_key", "changed_manifest", "changed_signature",
+                                      "changed_archive", "missing_archive", "missing_signature"])
+def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario, capsys, monkeypatch):
     """External interoperability check. verify_delivery itself checks a trusted digest."""
     import hashlib
 
@@ -435,6 +436,7 @@ def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario):
     manifest = Path(result.external_manifest_json)
     raw = manifest.read_bytes()
     signature = Path(result.signature_path).read_bytes()
+    original_raw = raw
     digest = hashlib.sha256(raw).hexdigest()
     if scenario == "changed_manifest":
         raw = raw.replace(b'"case_name":"case"', b'"case_name":"else"')
@@ -454,10 +456,39 @@ def test_independent_manifest_signature(evidence, tmp_path, scheme, scenario):
         else:
             public.verify(signature, raw, ec.ECDSA(hashes.SHA256()))
 
-    if scenario == "original":
-        check()
-        verified = verify_delivery(manifest, Path(result.archive_path).parent, digest)
-        assert verified["status"] == "content_verified" and verified["members"] == 1
-    else:
-        with pytest.raises(InvalidSignature):
+    # Give the recipient a fresh application data directory and separate delivery copies.
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "recipient-state"))
+    delivery = tmp_path / "recipient"
+    delivery.mkdir()
+    supplied = delivery / manifest.name
+    supplied.write_bytes(raw)
+    archive = delivery / Path(result.archive_path).name
+    if scenario != "missing_archive":
+        shutil.copyfile(result.archive_path, archive)
+    if scenario == "changed_archive":
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr("unlisted.txt", b"unexpected")
+        with zipfile.ZipFile(archive) as bundle:
+            assert bundle.testzip() is None
+    if scenario != "missing_signature":
+        (delivery / Path(result.signature_path).name).write_bytes(signature)
+        if scenario in {"changed_manifest", "changed_signature", "wrong_key"}:
+            with pytest.raises(InvalidSignature):
+                check()
+        else:
             check()
+
+    capsys.readouterr()
+    code = cli.run_cli(["verify-delivery", "--manifest", str(supplied),
+                        "--archive-dir", str(delivery), "--manifest-sha256", digest])
+    output = capsys.readouterr().out
+    if scenario in {"changed_archive", "missing_archive", "changed_manifest"}:
+        assert code == 1
+        reason = "trusted SHA-256" if scenario == "changed_manifest" else "Missing or mismatched archive"
+        assert reason in output
+    else:
+        # Digest-only compatibility never establishes the identity of the signer.
+        assert code == 0
+        verified = json.loads(output)
+        assert verified["status"] == "content_verified" and verified["members"] == 1
+    assert manifest.read_bytes() == original_raw
