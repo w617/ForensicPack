@@ -233,6 +233,7 @@ def _process_single_item(
     result.audit_log_path = str(item_audit_path) if config.audit_log else ""
 
     try:
+        from recovery import mark, fingerprint
         publication = Publication(expected_archive, item_path, config, metadata_dir)
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
         token.raise_if_requested(job_id)
@@ -245,6 +246,7 @@ def _process_single_item(
             scan_mode=config.scan_mode,
             scan_error_mode=config.scan_error_mode,
         )
+        mark(history, result.run_id, "hashing")
         result.scan_issues = scan_issues
         audit.record("inventory_completed", file_count=len(records), scan_issue_count=len(scan_issues))
 
@@ -263,6 +265,12 @@ def _process_single_item(
             config.hash_threads,
             scan_issues,
         )
+        binding = fingerprint(records, file_hashes) if not scan_issues else None
+        if config.recovery_parent:
+            if not binding or (config.recovery_binding and config.recovery_binding != binding):
+                raise ValueError("Source differs from the interrupted job checkpoint")
+            audit.record("restarted_from", parent=config.recovery_parent, prior_hash=bool(config.recovery_binding))
+        mark(history, result.run_id, "compression", binding)
         result.file_count = file_count
         result.source_size = source_size
         audit.record("source_hashed", algorithms=config.hash_algorithms, bytes=source_size)
@@ -315,6 +323,7 @@ def _process_single_item(
             callbacks,
             temp_archive,
         )
+        mark(history, result.run_id, "verification")
         audit.record("archive_created", temporary_archive=str(temp_verify_path))
         callbacks.emit_progress(ProgressEvent(job_id, "verify", 0, 1, f"Verifying {item_path.name}"))
         elapsed = max(time.monotonic() - phase_started, 0.001)
@@ -360,6 +369,7 @@ def _process_single_item(
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
         token.raise_if_requested(job_id)
+        mark(history, result.run_id, "publication")
         publication.start(temp_archive, publish_new)
         owns_partial = False
         if state_store and session_key:
@@ -396,6 +406,7 @@ def _process_single_item(
                 result.warnings.append(f"Source retained: {deletion_block}")
 
         audit.record("package_completed", scan_issue_count=len(scan_issues))
+        mark(history, result.run_id, "metadata")
         publication.protect_metadata()
         sidecars = write_package_sidecars(
             item_path,
@@ -415,6 +426,7 @@ def _process_single_item(
         validate_archive_snapshot(expected_archive, config, archive_snapshots)
         token.raise_if_requested(job_id)
         publication.commit()
+        mark(history, result.run_id, "committed")
         result.manifest_path = sidecars["text_manifest"]
         result.external_manifest_json = sidecars["json_manifest"]
         result.checksum_path = sidecars["checksum"]

@@ -132,6 +132,8 @@ class JobConfig:
     hash_threads: int = 4
     excluded_generated_items: list[str] = field(default_factory=list)
     preflight_warnings: list[str] = field(default_factory=list)
+    recovery_parent: str | None = None
+    recovery_binding: str | None = None
 
 
 @dataclass

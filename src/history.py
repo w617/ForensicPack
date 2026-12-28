@@ -63,6 +63,9 @@ class HistoryStore:
                  metadata.get("Evidence ID", ""), str(item_path), str(archive_path), str(run_dir),
                  config.archive_fmt, "running/incomplete"))
 
+            from recovery import begin
+            begin(conn, run_id, item_path, archive_path, config)
+
     def finish(self, result):
         digest = file_digest(Path(result.external_manifest_json)) if result.external_manifest_json else ""
         with self.connect() as conn:

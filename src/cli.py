@@ -215,6 +215,12 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
+    sub.add_parser("recovery-list", help="Show active or interrupted job checkpoints")
+    restart = sub.add_parser("restart-job", help="Restart an interrupted item with fresh verified packaging")
+    restart.add_argument("--run", required=True)
+    restart.add_argument("--output", type=Path, required=True)
+    restart.add_argument("--writers-stopped", action="store_true", required=True)
+    restart.add_argument("--accept-fresh-inventory", action="store_true")
     recover = sub.add_parser("recover-publication", help="Copy a retained generation from an interrupted publication")
     recover.add_argument("--run", required=True)
     recover.add_argument("--output", type=Path, required=True)
@@ -342,6 +348,20 @@ def run_cli(argv: list[str] | None = None) -> int:
             return 0
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"[ERROR] {exc}")
+            return 1
+
+    if args.command in {"recovery-list", "restart-job"}:
+        import sqlite3
+        from recovery import pending, restart
+        try:
+            if args.command == "recovery-list":
+                print(json.dumps(pending(), indent=2))
+                return 0
+            report = restart(args.run, args.output, _console_callbacks(), accept_unbound=args.accept_fresh_inventory)
+            print(json.dumps(report, indent=2))
+            return 0 if report["status"] == "success" and report["content"] == "PASS" else 1
+        except (ValueError, OSError, sqlite3.Error, RuntimeError, KeyError, TypeError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
     if args.command == "recover-publication":

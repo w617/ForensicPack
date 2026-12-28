@@ -1,0 +1,80 @@
+"""Durable phase checkpoints and conservative restarts into fresh destinations."""
+import hashlib
+import json
+from pathlib import Path
+
+from history import HistoryStore, utc_now
+from models import JobConfig
+from transfer import _identity
+
+OPTIONS = ("archive_fmt", "compress_level_label", "split_enabled", "split_size_str", "hash_algorithms",
+           "case_metadata", "scan_mode", "embed_manifest_in_archive", "report_json", "report_pdf", "stream_7z")
+RESTARTABLE = {"inventory", "hashing", "compression", "verification"}
+
+
+def begin(db, run, item, archive, config):
+    db.execute("""CREATE TABLE IF NOT EXISTS recovery_points(
+        run TEXT PRIMARY KEY, parent TEXT, source TEXT, output TEXT, phase TEXT, updated TEXT,
+        settings TEXT, binding TEXT, protected INTEGER, dry INTEGER)""")
+    settings = {k: getattr(config, k) for k in OPTIONS}
+    db.execute("INSERT INTO recovery_points VALUES(?,?,?,?,?,?,?,?,?,?)",
+               (run, config.recovery_parent, str(item.absolute()), str(archive.absolute().parent),
+                "inventory", utc_now(), json.dumps(settings), config.recovery_binding,
+                bool(config.password or config.signing_key_path or config.signing_certificate_path), config.dry_run))
+
+
+def mark(store, run, phase, binding=None):
+    with store.connect() as db:
+        db.execute("UPDATE recovery_points SET phase=?,updated=?,binding=COALESCE(?,binding) WHERE run=?",
+                   (phase, utc_now(), binding, run))
+
+
+def fingerprint(records, hashes):
+    if any(not hashes.get(r.path, {}).get("SHA256") for r in records):
+        return None
+    items = sorted((r.archive_rel, r.size, hashes[r.path]["SHA256"]) for r in records)
+    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode()).hexdigest()
+
+
+def pending(store=None):
+    with (store or HistoryStore()).connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='recovery_points'").fetchone():
+            return []
+        return [dict(r) for r in db.execute("""SELECT p.run,p.parent,p.source,p.output,p.phase,p.updated,
+            p.binding,p.protected,p.dry FROM recovery_points p JOIN runs r ON p.run=r.run_id
+            WHERE r.status='running/incomplete' AND r.finished_utc='' ORDER BY p.updated DESC""")]
+
+
+def restart(run, output, callbacks, *, accept_unbound=False):
+    from engine import run_session
+    store = HistoryStore()
+    point = next((p for p in pending(store) if p["run"] == run), None)
+    if not point or point["phase"] not in RESTARTABLE or point["dry"] or point["protected"]:
+        raise ValueError("Requires an incomplete pre-publication job without encryption or signing")
+    if not point["binding"] and not accept_unbound:
+        raise ValueError("No completed source hash checkpoint. Review inputs before accepting a fresh inventory.")
+    source = Path(point["source"])
+    output = output.absolute()
+    for root in (source, output.parent):
+        for path in (root, *root.parents):
+            _identity(path)
+    for root in (source, Path(point["output"]), store.path.parent):
+        if output.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Choose a new, separate output directory")
+    with store.connect() as db:
+        settings = json.loads(db.execute("SELECT settings FROM recovery_points WHERE run=?", (run,)).fetchone()[0])
+    if set(settings) != set(OPTIONS):
+        raise ValueError("Invalid recovery settings")
+    if "SHA256" not in settings["hash_algorithms"]:
+        settings["hash_algorithms"].append("SHA256")
+    config = JobConfig(source_dir=source.parent, output_dir=output, selected_item_names=[source.name],
+                       delete_source=False, skip_existing=False, password=None, scan_error_mode="strict",
+                       recovery_parent=run, recovery_binding=point["binding"], **settings)
+    output.mkdir(mode=0o700)
+    results = run_session(config, callbacks)
+    if len(results) != 1:
+        raise ValueError("Expected exactly one recovered package")
+    result = results[0]
+    return {"original": run, "new_run": result.run_id, "status": result.status,
+            "content": result.content_verify, "archive": str(result.archive_path),
+            "prior_hash_checkpoint": bool(point["binding"]), "warnings": result.warnings}
