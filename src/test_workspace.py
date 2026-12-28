@@ -1,0 +1,122 @@
+"""Local dashboard behavior and display-dependent navigation smoke test."""
+import tkinter as tk
+
+import pytest
+
+from gui_components.workspace import disposition, rates, timeline, transfer
+from history import HistoryStore
+from test_hardening_core import config_for
+
+
+@pytest.mark.parametrize("status,structure,member,latest,expected", [
+    ("success", "PASS", "PASS", None, "Verified"),
+    ("success", "PASS", "", None, "Unchecked"),
+    ("success", "PASS", "PASS", "failed", "Failed"),
+    ("success", "PASS", "PASS", "cancelled", "Review"),
+    ("success", "PASS", "PASS", "warning", "Review"),
+    ("warning", "PASS", "PASS", "pass", "Review"),
+    ("failed", "FAILED", "PASS", "pass", "Failed"),
+    ("running/incomplete", "", "", None, "Review"),
+])
+def test_dashboard_status(status, structure, member, latest, expected):
+    assert disposition(dict(status=status, verification=structure, content_verification=member,
+                            last_check=latest)) == expected
+
+
+def test_disk_rates_ignore_reset_and_missing_samples():
+    current = (3, 3 * 1048576, 5 * 1048576)
+    assert rates(None, current) == (None, None)
+    assert rates(current, current) == (None, None)
+    assert rates((1, 1048576, 1048576), current) == (1, 2)
+    assert rates((1, 4000000, 1048576), current) == (None, 2)
+
+
+@pytest.fixture
+def store(tmp_path):
+    db = HistoryStore(tmp_path / "history.db")
+    for rid in ("alpha", "beta"):
+        db.begin(rid, tmp_path, tmp_path / "demo", tmp_path / "archive.zip",
+                 config_for(tmp_path, tmp_path / "out"))
+    with db.connect() as conn:
+        conn.execute("UPDATE runs SET manifest_sha256=?,finished_utc=started_utc,status='success' WHERE run_id='alpha'",
+                     ("a" * 64,))
+    return db
+
+
+def test_custody_retains_original_and_scopes_by_run(store):
+    original = store.get("alpha")
+    store.record_verification("alpha", "failed", {})
+    transfer(store, "alpha", "First", "Second", "Intake")
+    transfer(store, "alpha", "Second", "Third", "Storage")
+    reopened = HistoryStore(store.path)
+    assert reopened.get("alpha") == original
+    entries = timeline(reopened, original)
+    assert len(entries) == 5
+    assert [e[0] for e in entries] == sorted(e[0] for e in entries)
+    assert [e[2] for e in entries if e[1] == "Reverification"] == ["failed"]
+    notes = [e[2] for e in entries if e[1] == "Manual transfer"]
+    assert "Intake" in notes[0] and "Storage" in notes[1]
+    assert all("a" * 64 in note for note in notes)
+    assert len(timeline(reopened, reopened.get("beta"))) == 1
+
+
+@pytest.mark.parametrize("rid,sender,recipient,purpose", [
+    ("beta", "A", "B", "Intake"), ("unknown", "A", "B", "Intake"),
+    ("alpha", "A", " a ", "Intake"), ("alpha", "A", "B", " "),
+    ("alpha", "A", "B", "line\nbreak"), ("alpha", "A", "B", "x" * 251),
+])
+def test_transfer_rejects_incomplete_records(store, rid, sender, recipient, purpose):
+    with pytest.raises(ValueError):
+        transfer(store, rid, sender, recipient, purpose)
+    assert len(timeline(store, store.get("alpha"))) == 2
+
+
+def test_workspace_navigation(tmp_path, monkeypatch):
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display required")
+    root.destroy()
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path))
+    from gui import ForensicPackApp
+    app = ForensicPackApp()
+    try:
+        app.update_idletasks()
+        workspace = app.workspace
+        assert workspace.active == "Dashboard"
+        assert workspace.graph.winfo_ismapped()
+        workspace.buttons["Packaging"].invoke()
+        app._src_var.set("test-source")
+        for page in ("Verification", "Chain of custody", "Dashboard", "Packaging"):
+            workspace.buttons[page].invoke()
+            app.update_idletasks()
+            assert workspace.active == page
+        assert app._paned.winfo_ismapped()
+        assert app._src_var.get() == "test-source"
+    finally:
+        app.destroy()
+
+
+def test_workspace_shared_theme(tmp_path, monkeypatch):
+    from gui import ForensicPackApp
+    from gui_components.themes import theme
+    from tkinter import ttk
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    try:
+        app = ForensicPackApp()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    initial = theme.current_theme_name
+    try:
+        style = ttk.Style(app)
+        assert style.lookup("Treeview", "fieldbackground") == theme.BG2
+        assert style.lookup("TButton", "foreground") == theme.WHITE
+        app._toggle_theme()
+        assert theme.current_theme_name != initial
+        assert style.lookup("Treeview", "fieldbackground") == theme.BG2
+        assert style.lookup("TCombobox", "fieldbackground", state=("readonly",)) == theme.BG2
+        app.workspace.show("Packaging")
+        app.update_idletasks()
+    finally:
+        theme.current_theme_name = initial
+        app.destroy()
