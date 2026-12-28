@@ -156,6 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--watch-root", type=Path, required=True)
     watch.add_argument("--output-root", type=Path, required=True)
     watch.add_argument("--minimum-age", type=int, default=60)
+    for operation in ("par2-create", "par2-recover"):
+        parity_parser = sub.add_parser(operation, help="Optional external PAR2 on isolated copies")
+        parity_parser.add_argument("--run", required=True)
+        parity_parser.add_argument("--parity", type=Path, required=True)
+        if operation == "par2-recover":
+            parity_parser.add_argument("--output", type=Path, required=True)
+            parity_parser.add_argument("--index-sha256", required=True)
+            parity_parser.add_argument("--damaged", type=Path)
     for operation in ("vault-store", "vault-restore"):
         v = sub.add_parser(operation, help="Verified secondary archive storage using retained history")
         v.add_argument("--run", required=True)
@@ -197,6 +205,19 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"par2-create", "par2-recover"}:
+        import sqlite3
+        import subprocess
+        from parity import parity
+        try:
+            report = parity(args.run, args.parity, getattr(args, "output", None),
+                            getattr(args, "index_sha256", None), getattr(args, "damaged", None))
+            print(json.dumps(report, indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error, subprocess.CalledProcessError) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

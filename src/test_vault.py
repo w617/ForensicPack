@@ -37,3 +37,27 @@ def test_vault(package, tmp_path):
     assert run_cli(args + ["--output", str(tmp_path / "failed")]) == 1
     assert not (tmp_path / "failed").exists()
     assert (output / archive.name).read_bytes() == original
+
+
+def test_recovery(package, tmp_path):
+    import shutil
+    from parity import parity
+    if not shutil.which("par2"):
+        pytest.skip("optional par2cmdline unavailable")
+    run, archive = package
+    original = archive.read_bytes()
+    directory = tmp_path / "parity"
+    output = tmp_path / "repaired"
+    pin = parity(run, directory)["index_sha256"]
+    archive.write_bytes(b"!" + original[1:])
+    parity(run, directory, output, pin)
+    assert (output / archive.name).read_bytes() == original
+    assert archive.read_bytes() == b"!" + original[1:]
+    failed = tmp_path / "failed"
+    args = ["par2-recover", "--run", run, "--parity", str(directory), "--output", str(failed)]
+    assert run_cli(args + ["--index-sha256", "bad"]) == 1
+    archive.write_bytes(b"damaged beyond repair")
+    assert run_cli(args + ["--index-sha256", pin]) == 1
+    (directory / "repair.par2").write_bytes(b"bad parity")
+    assert run_cli(args + ["--index-sha256", pin]) == 1
+    assert not failed.exists()
