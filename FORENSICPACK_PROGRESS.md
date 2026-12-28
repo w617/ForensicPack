@@ -322,3 +322,26 @@ Eight Linux tests exercised actual detached signatures from signed ZIP runs. A s
 **Next milestone** — Add an explicit offline verification option accepting a detached signature and an independently provisioned PEM public key. Verify exact manifest bytes before parsing and bind subsequent archive checks to those same bytes. Report key fingerprint, signature status and content status separately. Preserve digest-only workflows. Never infer trust from an accompanying certificate. Require failure without fallback for missing, malformed, unsupported or mismatched credentials when signature verification is requested. Test both algorithms, unavailable dependency, changed archive with valid signature, and nonzero CLI exits for all failures. Keep all verification offline.
 
 Run `python -m pytest -q src/test_verification_center.py -k independent_manifest_signature` with cryptography installed. All eight ran. Full suite passed 251 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Tests and documentation only.
+
+### Recipient verification contract — 2026-12-28
+
+Six new cases extend the RSA and ECDSA matrix to 14 tests. Each uses a separate delivery directory, fresh application data location and unavailable source path. The test harness checks signatures independently. The existing CLI receives only the original trusted SHA-256 value as a trust input.
+
+| Delivery condition | Independent signature check | Current digest-only CLI | Proposed signature-required mode |
+|---|---|---|---|
+| Original | Valid | 0, content_verified | Valid signature, verified content, exit 0 |
+| Missing or changed ZIP | Valid | 1, archive rejected | Valid signature, failed content, exit 1 |
+| Changed manifest | Invalid | 1, digest rejected | Invalid signature, content unchecked, exit 1 |
+| Wrong public key or changed signature | Invalid | 0, content_verified | Invalid signature, content unchecked, exit 1 |
+| Missing signature | Unavailable | 0, content_verified | Missing signature, content unchecked, exit 1 |
+
+The changed ZIP contains an additional file and still passes ZIP CRC validation. A valid signature covers the manifest bytes. Archive verification must still run. An independently trusted digest can establish content integrity without identifying the signer.
+
+**Implementation acceptance criteria, pending application changes**
+
+1. In src/cli.py retain --manifest-sha256. Add paired --trusted-public-key and --signature arguments. Require a digest or the complete pair. Reject incomplete options with exit 2. When all are supplied require both checks. Never select a key from delivery contents automatically.
+2. In src/case_workflow.py read manifest bytes once. Authenticate those bytes before parsing, then reuse existing archive and member checks including final readback. Keep the original Python digest API compatible. Use the signing formats in src/sidecars.py and load the optional cryptography dependency only for signature mode.
+3. Report signature_status, content_status and SHA-256 fingerprint of the DER SubjectPublicKeyInfo separately. Distinguish not_requested from verified. No identity or certificate-chain claims. Return exit 1 on unavailable crypto support, unreadable credentials or verification failure. Never fall back silently.
+4. Repeat this matrix through the proposed CLI with both algorithms. Add conflicting digest and signature, malformed PEM, missing dependency and offline-only execution. Preserve the existing digest regression cases. Require no writes to recipient inputs.
+
+Linux full suite passed 257 tests with 31 skipped and 6 expected failures. Ruff and compileall passed. Run python -m pytest -q src/test_verification_center.py -k independent_manifest_signature with cryptography installed. This checkpoint updates tests and planning only. Native signature-required mode remains open.
