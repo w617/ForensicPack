@@ -179,6 +179,12 @@ def build_parser() -> argparse.ArgumentParser:
         v.add_argument("--cross-case", action="store_true", help="Use shared object pool")
         if operation == "vault-restore":
             v.add_argument("--output", type=Path, required=True)
+    ntfs = sub.add_parser("ntfs-capture", help="Windows NTFS owner, group, DACL and alternate streams")
+    ntfs.add_argument("--source", type=Path, required=True)
+    ntfs.add_argument("--output", type=Path, required=True)
+    check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
+    check.add_argument("--input", type=Path, required=True)
+    check.add_argument("--index-sha256", required=True)
     sub.add_parser("lab-list", help="Latest accepted workstation reports per run")
     for operation in ("lab-export", "lab-import"):
         lab = sub.add_parser(operation, help="Offline signed workstation rollup")
@@ -238,6 +244,17 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"ntfs-capture", "ntfs-verify"}:
+        from ntfs_capture import capture, verify
+        try:
+            report = capture(args.source, args.output) if args.command == "ntfs-capture" else verify(
+                args.input, args.index_sha256)
+            print(json.dumps(report, indent=2))
+            return 0
+        except (ValueError, TypeError, OSError, RuntimeError, KeyError) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

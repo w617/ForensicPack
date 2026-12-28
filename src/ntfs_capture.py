@@ -1,0 +1,160 @@
+"""Read-only NTFS companion acquisition. No restoration of access rights in place."""
+import base64
+import ctypes
+import hashlib
+import json
+import os
+import stat
+import tempfile
+from pathlib import Path
+
+from transfer import _identity, _inventory, publish_new
+from vault import digest
+
+SCHEMA = "org.forensicpack.ntfs-companion/v1"
+
+
+class WindowsReader:
+    def __init__(self, root):
+        if os.name != "nt":
+            raise RuntimeError("Capture requires Windows and NTFS")
+        from ctypes import wintypes as w
+
+        class Stream(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_longlong), ("name", w.WCHAR * 296)]
+
+        self.stream = Stream
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.security = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+        self.security.argtypes = [w.LPCWSTR, w.DWORD, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
+        self.security.restype = w.BOOL
+        self.kernel.FindFirstStreamW.argtypes = [w.LPCWSTR, w.DWORD, ctypes.POINTER(Stream), w.DWORD]
+        self.kernel.FindFirstStreamW.restype = w.HANDLE
+        self.kernel.FindNextStreamW.argtypes = [w.HANDLE, ctypes.POINTER(Stream)]
+        self.kernel.FindNextStreamW.restype = w.BOOL
+        self.kernel.FindClose.argtypes = [w.HANDLE]
+        mount = ctypes.create_unicode_buffer(32768)
+        fs = ctypes.create_unicode_buffer(256)
+        if not self.kernel.GetVolumePathNameW(str(root), mount, len(mount)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not self.kernel.GetVolumeInformationW(mount.value, None, 0, None, None, None, fs, len(fs)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if fs.value.upper() != "NTFS":
+            raise ValueError("Expected NTFS")
+
+    def descriptor(self, path):
+        size = ctypes.c_ulong()
+        # OWNER | GROUP | DACL, deliberately no audit privilege request.
+        self.security(str(path), 7, None, 0, ctypes.byref(size))
+        if ctypes.get_last_error() != 122 or not size.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        buf = ctypes.create_string_buffer(size.value)
+        if not self.security(str(path), 7, buf, len(buf), ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return buf.raw[:size.value]
+
+    def streams(self, path):
+        info = self.stream()
+        handle = self.kernel.FindFirstStreamW(str(path), 0, ctypes.byref(info), 0)
+        if handle == ctypes.c_void_p(-1).value:
+            if ctypes.get_last_error() == 38:
+                return []
+            raise ctypes.WinError(ctypes.get_last_error())
+        result = []
+        try:
+            while True:
+                if info.name != "::$DATA":
+                    result.append((info.name, info.size))
+                if not self.kernel.FindNextStreamW(handle, ctypes.byref(info)):
+                    if ctypes.get_last_error() != 38:
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    return sorted(result)
+        finally:
+            self.kernel.FindClose(handle)
+
+    def open_stream(self, path, name):
+        return open(str(path) + name, "rb")
+
+
+def read_stream(reader, path, name, size, out=None):
+    if not name.startswith(":") or not name.endswith(":$DATA") or len(name) <= 7 or any(
+            c in name[1:-6] for c in ("/", "\\", ":", "\0")):
+        raise ValueError("Unexpected stream syntax")
+    h = hashlib.sha256()
+    count = 0
+    with reader.open_stream(path, name) as src:
+        for block in iter(lambda: src.read(1024 * 1024), b""):
+            count += len(block)
+            h.update(block)
+            if out is not None:
+                out.write(block)
+    if count != size:
+        raise ValueError("Stream size changed")
+    return h.hexdigest()
+
+
+def capture(source, output, reader_factory=WindowsReader):
+    source, output = source.absolute(), output.absolute()
+    for path in (source, output.parent):
+        for node in (path, *path.parents):
+            _identity(node)
+    if output.resolve().is_relative_to(source.resolve()) or output.exists() or output.is_symlink():
+        raise ValueError("Choose a new destination outside the source")
+    reader = reader_factory(source)
+    before = _inventory(source)
+    records = []
+    count = 0
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "companion"
+        stage.mkdir()
+        for path, ident in sorted(before.items()):
+            acl = reader.descriptor(path)
+            streams = reader.streams(path)
+            record = {"path": path.relative_to(source).as_posix(), "owner_group_dacl": base64.b64encode(acl).decode(),
+                      "file_sha256": digest(path) if stat.S_ISREG(ident[2]) else None, "streams": []}
+            for name, size in streams:
+                target = stage / f"{count:08d}.bin"
+                with target.open("xb") as out:
+                    sha = read_stream(reader, path, name, size, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if digest(target) != sha or read_stream(reader, path, name, size) != sha:
+                    raise ValueError("Alternate stream verification failed")
+                record["streams"].append({"name": name, "size": size, "sha256": sha})
+                count += 1
+            if reader.descriptor(path) != acl or reader.streams(path) != streams:
+                raise ValueError("Security or stream metadata changed")
+            records.append(record)
+        if _inventory(source) != before:
+            raise ValueError("Source inventory changed")
+        index = stage / "index.json"
+        index.write_text(json.dumps({"schema": SCHEMA, "root": source.name, "entries": records},
+                                    sort_keys=True), encoding="utf-8")
+        pin = digest(index)
+        verify(stage, pin)
+        publish_new(stage, output)
+    return {"entries": len(records), "streams": count, "index_sha256": pin}
+
+
+def verify(folder, pin):
+    _identity(folder)
+    index = folder / "index.json"
+    _identity(index)
+    data = index.read_bytes()
+    if hashlib.sha256(data).hexdigest() != pin:
+        raise ValueError("Index does not match trusted digest")
+    payload = json.loads(data)
+    if payload["schema"] != SCHEMA or not payload["entries"]:
+        raise ValueError("Invalid companion index")
+    count = 0
+    for record in payload["entries"]:
+        if not base64.b64decode(record["owner_group_dacl"], validate=True):
+            raise ValueError("Missing security descriptor")
+        for stream in record["streams"]:
+            path = folder / f"{count:08d}.bin"
+            if digest(path) != stream["sha256"] or path.stat().st_size != stream["size"]:
+                raise ValueError("Companion stream mismatch")
+            count += 1
+    if sum(1 for _ in folder.iterdir()) != count + 1:
+        raise ValueError("Unexpected companion file")
+    return {"streams": count, "status": "companion hashes verified"}
