@@ -76,10 +76,14 @@ class WindowsReader:
         return open(str(path) + name, "rb")
 
 
-def read_stream(reader, path, name, size, out=None):
+def validate_name(name):
     if not name.startswith(":") or not name.endswith(":$DATA") or len(name) <= 7 or any(
             c in name[1:-6] for c in ("/", "\\", ":", "\0")):
         raise ValueError("Unexpected stream syntax")
+
+
+def read_stream(reader, path, name, size, out=None):
+    validate_name(name)
     h = hashlib.sha256()
     count = 0
     with reader.open_stream(path, name) as src:
@@ -136,7 +140,7 @@ def capture(source, output, reader_factory=WindowsReader):
     return {"entries": len(records), "streams": count, "index_sha256": pin}
 
 
-def verify(folder, pin):
+def verified_index(folder, pin):
     _identity(folder)
     index = folder / "index.json"
     _identity(index)
@@ -151,10 +155,16 @@ def verify(folder, pin):
         if not base64.b64decode(record["owner_group_dacl"], validate=True):
             raise ValueError("Missing security descriptor")
         for stream in record["streams"]:
+            validate_name(stream["name"])
             path = folder / f"{count:08d}.bin"
             if digest(path) != stream["sha256"] or path.stat().st_size != stream["size"]:
                 raise ValueError("Companion stream mismatch")
             count += 1
     if sum(1 for _ in folder.iterdir()) != count + 1:
         raise ValueError("Unexpected companion file")
+    return payload, count
+
+
+def verify(folder, pin):
+    _, count = verified_index(folder, pin)
     return {"streams": count, "status": "companion hashes verified"}

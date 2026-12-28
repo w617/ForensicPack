@@ -182,6 +182,12 @@ def build_parser() -> argparse.ArgumentParser:
     ntfs = sub.add_parser("ntfs-capture", help="Windows NTFS owner, group, DACL and alternate streams")
     ntfs.add_argument("--source", type=Path, required=True)
     ntfs.add_argument("--output", type=Path, required=True)
+    restore = sub.add_parser("ntfs-restore", help="Build a new NTFS copy from ordinary data and a pinned companion")
+    restore.add_argument("--source", type=Path, required=True)
+    restore.add_argument("--input", type=Path, required=True)
+    restore.add_argument("--index-sha256", required=True)
+    restore.add_argument("--output", type=Path, required=True)
+    restore.add_argument("--security-reference", type=Path, help="Opt in to matching live owner, group and DACL")
     check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--index-sha256", required=True)
@@ -247,11 +253,16 @@ def run_cli(argv: list[str] | None = None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"ntfs-capture", "ntfs-verify"}:
+    if args.command in {"ntfs-capture", "ntfs-verify", "ntfs-restore"}:
         from ntfs_capture import capture, verify
         try:
-            report = capture(args.source, args.output) if args.command == "ntfs-capture" else verify(
-                args.input, args.index_sha256)
+            if args.command == "ntfs-restore":
+                from ntfs_restore import restore
+                report = restore(args.source, args.input, args.index_sha256, args.output, args.security_reference)
+            elif args.command == "ntfs-capture":
+                report = capture(args.source, args.output)
+            else:
+                report = verify(args.input, args.index_sha256)
             print(json.dumps(report, indent=2))
             return 0
         except (ValueError, TypeError, OSError, RuntimeError, KeyError) as exc:

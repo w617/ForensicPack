@@ -69,3 +69,61 @@ def test_windows_real_ads(tmp_path):
     i = names.index(":forensicpack:$DATA")
     assert (output / f"{i:08d}.bin").read_bytes() == b"named"
     assert entry["owner_group_dacl"] and source.read_bytes() == b"ordinary"
+
+
+def test_restore_isolated(tmp_path):
+    import tempfile
+    from ntfs_restore import restore
+
+    class Writer(Reader):
+        def __init__(self, root):
+            self.blobs = {}
+            self.applied = {}
+
+        def create_stream(self, path, name):
+            blob = tempfile.NamedTemporaryFile(dir=tmp_path, delete=False)
+            self.blobs[path, name] = blob.name
+            return blob
+
+        def open_stream(self, path, name):
+            return open(self.blobs[path, name], "rb")
+
+        def apply(self, path, descriptor):
+            self.applied[path] = descriptor
+
+    src = tmp_path / "original"
+    src.mkdir()
+    data = src / "sample"
+    data.write_bytes(b"ordinary")
+    companion = tmp_path / "companion"
+    pin = capture(src, companion, Reader)["index_sha256"]
+    output = tmp_path / "new"
+    writer = Writer(tmp_path)
+    report = restore(src, companion, pin, output, src, lambda _: writer)
+    assert report["security_applied"] and len(writer.applied) == 2
+    assert report["streams"] == 2 and (output / "sample").read_bytes() == data.read_bytes()
+    with pytest.raises(FileExistsError):
+        restore(src, companion, pin, output, factory=Writer)
+    with pytest.raises(ValueError, match="overlaps"):
+        restore(src, companion, pin, src / "inside", factory=Writer)
+    data.write_bytes(b"modified")
+    with pytest.raises(ValueError):
+        restore(src, companion, pin, tmp_path / "failed", factory=Writer)
+    assert not (tmp_path / "failed").exists()
+    assert data.read_bytes() == b"modified"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows NTFS required")
+def test_windows_restore(tmp_path):
+    from ntfs_restore import restore
+    source = tmp_path / "original"
+    source.write_bytes(b"main")
+    with open(str(source) + ":named", "wb") as stream:
+        stream.write(b"alternate")
+    folder = tmp_path / "metadata"
+    pin = capture(source, folder)["index_sha256"]
+    output = tmp_path / "restored"
+    restore(source, folder, pin, output, source)
+    assert output.read_bytes() == b"main"
+    with open(str(output) + ":named", "rb") as stream:
+        assert stream.read() == b"alternate"
