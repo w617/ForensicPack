@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from history import HistoryStore
-from transfer import _identity, publish_new
+from transfer import _identity, native_path, publish_new
 from verification_center import load_record_manifest, validate_record_metadata, _part_name
 
 
@@ -45,7 +45,7 @@ def copy(src, dst, expected=None):
 
 def isolated_destination(row, destination, *, storage=None, require_new=True):
     """Refuse writes into original evidence, package, managed records or storage."""
-    destination = Path(destination).absolute()
+    destination = native_path(destination)
     parent = destination.parent if require_new else destination
     for node in (parent, *parent.parents):
         _identity(node)

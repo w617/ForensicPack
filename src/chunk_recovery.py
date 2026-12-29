@@ -9,7 +9,7 @@ from pathlib import Path, PureWindowsPath
 import remote_chunks
 from history import HistoryStore
 from remote_storage import client, validate_transfer_id
-from transfer import _identity, publish_new
+from transfer import _identity, native_path, publish_new
 from utils import application_data_dir
 from vault import copy, digest, isolated_destination, parts
 from verification_center import _part_name
@@ -98,7 +98,7 @@ def recover(index_path, pin, output, *, chunks=None, config=None, remote=None,
     _validate(index)
     if manifest is not None and len(index["volumes"]) != 1:
         raise ValueError("Member verification requires a single volume")
-    output = output.absolute()
+    output = native_path(output)
     for path in (output.parent, *output.parent.parents):
         _identity(path)
     if output.exists() or output.is_symlink() or output.resolve().is_relative_to(application_data_dir().resolve()):

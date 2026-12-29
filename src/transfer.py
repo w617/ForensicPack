@@ -28,6 +28,17 @@ def _identity(path):
     return s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
+def native_path(path):
+    """Expand only the two fixed Darwin system aliases, never user links."""
+    path = Path(path).absolute()
+    if sys.platform == "darwin" and path.parts[1:2] in (("var",), ("tmp",)):
+        alias = Path("/") / path.parts[1]
+        target = Path("/private") / alias.name
+        if alias.is_symlink() and os.readlink(alias) in (str(target), f"private/{alias.name}"):
+            path = target.joinpath(*path.parts[2:])
+    return path
+
+
 def _inventory(root):
     result = {}
     pending = [root]
@@ -63,7 +74,7 @@ def publish_new(stage, target):
 
 
 def copy_with_verification(source: Path, destination: Path, algorithms=None):
-    source, destination = Path(source).absolute(), Path(destination).absolute()
+    source, destination = native_path(source), native_path(destination)
     _identity(source)
     for base in (source, destination):
         for node in (base, *base.parents):

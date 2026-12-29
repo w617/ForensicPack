@@ -175,3 +175,18 @@ def test_zstandard_frame_must_be_complete(tmp_path, damage):
     path.write_bytes({"truncate": data[:-1], "trailing": data + b"other",
                       "checksum": data[:-1] + bytes([data[-1] ^ 1])}[damage])
     assert not verify_archive(path, "TAR.ZST", callbacks())
+
+
+def test_macos_system_aliases(monkeypatch):
+    import transfer
+    monkeypatch.setattr(transfer.sys, "platform", "darwin")
+    if transfer.os.name == "nt":
+        pytest.skip("POSIX path semantics")
+    monkeypatch.setattr(Path, "is_symlink", lambda p: True)
+    for name in ("var", "tmp"):
+        for prefix in ("", "/"):
+            monkeypatch.setattr(transfer.os, "readlink", lambda p: prefix + "private/" + name)
+            assert transfer.native_path(f"/{name}/folder/link") == Path(f"/private/{name}/folder/link")
+            assert transfer.native_path("/other/var/folder") == Path("/other/var/folder")
+        monkeypatch.setattr(transfer.os, "readlink", lambda p: "/arbitrary")
+        assert transfer.native_path(f"/{name}/case") == Path(f"/{name}/case")

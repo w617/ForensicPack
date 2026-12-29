@@ -685,3 +685,7 @@ In Operations → chunk-recover, the CLI or the standalone verifier, select --ma
 Acceptance requires the restored bytes to match and all requested checks to pass in staging. A wrong signature or member hash must leave no destination. Omitting --manifest preserves volume-only recovery including split volumes. The native build check now also exercises offline chunk recovery and refuses an altered manifest before publication.
 
 Linux regression passed 384 tests with four Windows-only skips. Targeted ECDSA recovery passed and rejected a wrong signature and a wrong member hash with matching index and manifest digests. Packaged Linux desktop and verifier passed the synthetic native round trip, altered manifest and damaged archive checks. Ruff and whitespace checks passed. Windows and macOS execution of these new checks remains pending.
+
+### macOS recovery paths
+
+Run 52510063859 passed Windows and Linux but the macOS packaged verifier rejected /var during the native round trip. Translate only Darwin's exact /var and /tmp system symlink targets to their /private equivalents before checking the destination ancestors. Other targets and nested symlinks remain subject to link rejection. No change to exclusive publication. Acceptance requires passing the unmodified native round trip. Local delivery and vault suites passed 42 with one skip. Ruff and diff checks passed. Native result pending.
