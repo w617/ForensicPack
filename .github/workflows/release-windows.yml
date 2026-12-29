@@ -23,6 +23,8 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: windows-latest
+    env:
+      RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
 
     steps:
       - name: Checkout
@@ -85,10 +87,8 @@ jobs:
           "SBOM_PATH=ForensicPack-${{ env.RELEASE_TAG }}-sbom.cdx.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Sign release checksum
-        if: ${{ secrets.RELEASE_SIGNING_KEY_B64 != '' }}
+        if: env.RELEASE_SIGNING_KEY_B64 != ''
         shell: pwsh
-        env:
-          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
         run: |
           $keyPath = Join-Path $env:RUNNER_TEMP "release-signing.key"
           [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
@@ -124,7 +124,7 @@ jobs:
             release-keys/release-signing.pem
 
       - name: Publish signed release checksum
-        if: ${{ secrets.RELEASE_SIGNING_KEY_B64 != '' }}
+        if: env.RELEASE_SIGNING_KEY_B64 != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
