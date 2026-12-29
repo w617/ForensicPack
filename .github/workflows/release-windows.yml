@@ -94,7 +94,7 @@ jobs:
           [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
           Push-Location src
           try {
-            python forensicpack.py sign-release --archive "../${{ env.ARTIFACT_PATH }}" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
+            .\.venv-build\Scripts\python.exe forensicpack.py sign-release --archive "../${{ env.ARTIFACT_PATH }}" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
             if ($LASTEXITCODE -ne 0) { throw "Release checksum signing failed" }
           } finally { Pop-Location }
           "SIGNATURE_PATH=${{ env.ARTIFACT_PATH }}.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
