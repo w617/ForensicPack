@@ -24,3 +24,15 @@ Generate the report with lab-export. A repeated report sequence is rejected. Fro
 Schedule → check-in accepts a protected JSON file with host, port (integer), station and absolute file paths for ca, cert and tls_key. For one signed scrub per poll also supply admin (independently pinned administrator public key), private and public (station signing pair) and explicitly select Allow scrub. The scheduler stores configuration and file digests. Changed keys, an unavailable server or a failed check pause the schedule. Register a fresh schedule after rotating trust material. Check-ins require a running scheduler. No private key bytes are sent. Do not store keys in JSON.
 
 A server-reported policy head is informational. Distribute pins through an independently authenticated process. This release does not automatically replace trust roots, provide a directory server, or deploy a production service.
+
+## Distribute policy checkpoints and export audits
+
+Use lab-snapshot with --admin-key, --admin-public, --expected-head and a new --output. The default snapshot contains signed policy events, including station identifiers, reasons and public keys. Protect it as administrative data. Select Include reports or use Fleet → Export audit to include sensitive historical package summaries, latest contacts and assignment records. Store the returned file digest independently to distinguish exports signed at the same policy head.
+
+Recipients run lab-verify-snapshot with --input, --initial-public, --admin-public and --expected-head. Supply both keys and the current head independently. The verifier checks the outer administrator signature and replays policy signatures, rotation and recovery proofs against an in-memory database. Audit counts are administrator-attested. Independent review of the original workstation signatures still requires the corresponding station keys. This operation does not replace workstation trust, execute work or contact a directory.
+
+## Windows directory roles
+
+Operations → lab-directory resolves explicit Windows domain groups using LookupAccountNameW. Provide one entry per line such as `View|LAB\Examiners`. The CLI equivalent is `lab-directory --group View "LAB\Examiners"`. Supply additional groups with repeated --group. Compare returned SIDs and active membership against an independent domain administration record. Windows can also resolve machine-local groups through this API. Use the intended domain's NetBIOS name and verify the SID prefix.
+
+The output previews HKLM 64-bit REG_MULTI_SZ entries for the existing Windows group policy. It does not edit the registry, provision accounts, or grant domain access. Have the authorized administrator deploy approved mappings through normal group policy. Empty roles deny access once managed. Ensure a valid Administer group is provided before deployment. Membership is evaluated from the effective Windows access token. Existing logins may require renewal. Protect the underlying SQLite database and service credentials with OS access controls.

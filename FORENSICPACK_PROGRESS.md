@@ -739,3 +739,13 @@ Operations → tape-library or CLI uses external mtx (GPLv2, separately installe
 A movement journal precedes dispatch. An unconfirmed movement remains pending in Storage activity. Stop all controllers before reconcile. Reconciliation inspects the barcode and slot without another move. Use a single stable device path per changer. Unsupported inventory formats, ambiguous status or absent tags require operator inspection.
 
 Local mtx 1.3.12 version check and eight simulated inventory, load, failure and locking tests passed. No commands issued to physical devices. Windows, macOS and Linux all passed build and packaged recovery checks at 39ffa07 (run 52516068054), confirming the macOS path correction on that revision.
+
+### Portable policy replay, fleet audit and Windows directory preview
+
+Lab administration → Fleet can export an administrator-signed audit. lab-snapshot defaults to policy only. lab-verify-snapshot in Operations, the CLI and standalone verifier checks independent original and current administrator keys plus the expected policy head. Verifies succession in memory without changing local trust. Audit contents are administrator-attested, not independently reverified workstation claims. Protect checkpoints and snapshot digests separately. See docs/LAB_NETWORK.md.
+
+Windows lab-directory translates explicit domain-qualified group names to a preview for existing SID-based GPO enforcement. No account or group changes. Synthetic lookup tests reject unknown roles, incomplete names and well-known universal groups. Live Windows domain and controller testing remain pending. Snapshot tests cover wrong trust roots, old head, modified records and inactive signer refusal.
+
+Desktop smoke testing caught an initialization error when opening the tiering and lab check-in schedule shortcuts. Fixed and covered both paths. The recovery and lab sync forms now use two columns. Verified that the report pane remains visible on a 1366 × 768 Linux virtual display. A mutual TLS loopback test exported and verified a snapshot after a signed scrub and checked the report, contact and job counts.
+
+Local regression on Linux passed 410 with four Windows-specific skips (logon token, two NTFS checks and Windows locking). Included native split 7z, PAR2, emulated S3, loopback SFTP, SoftHSM and desktop tests. Ruff and whitespace checks passed. Live end points, physical devices and production credentials remain outside these tests.

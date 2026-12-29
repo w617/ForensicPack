@@ -176,5 +176,13 @@ def test_health_and_wizard(tmp_path, monkeypatch):
             click(wizard, label)
         assert not wizard.winfo_exists()
         assert any(isinstance(w, ttk.Entry) and w.get() == "index.json" for w in widgets(root))
+        recovery = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
+                        and any(isinstance(e, ttk.Entry) and e.get() == "index.json" for e in widgets(w)))
+        recovery.geometry("900x678")
+        root.update()
+        panel, = recovery.winfo_children()
+        assert panel.winfo_children()[-1].winfo_height() > 60
+        assert {w.grid_info()["column"] for w in panel.winfo_children()[2].winfo_children()
+                if isinstance(w, ttk.Entry)} == {1, 4}
     finally:
         root.destroy()

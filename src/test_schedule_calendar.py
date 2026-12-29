@@ -68,6 +68,13 @@ def test_calendar_controls(tmp_path, monkeypatch):
             root.update()
         labels = [w.cget("text") for w in area.winfo_children() if isinstance(w, ttk.Label)]
         assert "Watch folder | output *" in labels and "Remote *" not in labels
+        for preset in ("tiering", "check-in"):
+            direct = operations(root, initial="schedule", preset={"action": preset})
+            root.update()
+            dropdown = next(w for w in direct.winfo_children()[0].winfo_children()[2].winfo_children()
+                            if isinstance(w, ttk.Combobox))
+            assert dropdown.get() == preset
+            direct.destroy()
         assert not errors
     finally:
         root.destroy()

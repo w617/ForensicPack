@@ -177,6 +177,8 @@ def fleet_window(parent, store):
     ttk.Button(bar, text="Check in", command=lambda: operations(win, "lab-sync")).pack(side="left")
     ttk.Button(bar, text="Schedule contact", command=lambda: operations(
         win, "schedule", preset={"action": "check-in"})).pack(side="left", padx=6)
+    ttk.Button(bar, text="Export audit", command=lambda: operations(
+        win, "lab-snapshot", preset={"include_reports": True})).pack(side="left")
     tabs = ttk.Notebook(panel)
     tabs.pack(fill="both", expand=True)
     trees = []

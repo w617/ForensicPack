@@ -322,3 +322,29 @@ def test_release_pair(setup, tmp_path):
     assert main(["check-release", *args]) == 1
     checksum(bundle).write_text(f"{hashlib.sha256(bundle.read_bytes()).hexdigest()}  {bundle.name}\n")
     assert main(["check-release", *args]) == 1
+
+
+def test_signed_audit_snapshot(setup, tmp_path):
+    from lab_policy import change, succession, status
+    from lab_snapshot import export_snapshot, verify_snapshot
+    from recipient_verify import main
+    store, _, (old, new) = setup
+    head = change("initialize", *old, "first", store=store)["head"]
+    next_head = succession("rotate-admin", old[0], new[1], head, "approved", new[0], store=store)["head"]
+    path = tmp_path / "audit.json"
+    with pytest.raises(ValueError):
+        export_snapshot(path, *old, next_head, store=store)
+    assert not path.exists()
+    exported = export_snapshot(path, *new, next_head, True, store=store)
+    result = verify_snapshot(path, old[1], new[1], next_head)
+    assert result["events"] == 2 and result["sha256"] == exported["sha256"]
+    assert result["administrator_attested_counts"]["lab_dispatch"] == 0
+    for initial, current, checkpoint in ((new[1], new[1], next_head), (old[1], old[1], next_head),
+                                         (old[1], new[1], head)):
+        with pytest.raises(ValueError):
+            verify_snapshot(path, initial, current, checkpoint)
+    args = ["lab-verify-snapshot", "--input", str(path), "--initial-public", str(old[1]),
+            "--admin-public", str(new[1]), "--expected-head", next_head]
+    assert main(args) == 0
+    path.write_bytes(path.read_bytes().replace(b"approved", b"altered"))
+    assert main(args) == 1 and status(store)["head"] == next_head

@@ -8,6 +8,17 @@ from pathlib import Path
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "lab-verify-snapshot":
+        import sqlite3
+        from lab_snapshot import arguments, check
+        parser = argparse.ArgumentParser(description="Verify an offline lab policy and audit snapshot")
+        arguments(parser)
+        try:
+            print(json.dumps(check(parser.parse_args(argv[1:])), indent=2))
+            return 0
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
     if argv and argv[0] == "check-release":
         from release_integrity import arguments, release
         parser = argparse.ArgumentParser(description="Authenticate a bundle and its signed checksum")
@@ -31,7 +42,7 @@ def main(argv=None):
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
     parser = argparse.ArgumentParser(description="ForensicPack offline recipient verification",
-                                     epilog="Use chunk-recover --help or check-release --help for other commands")
+                                     epilog="Use chunk-recover --help, check-release --help or lab-verify-snapshot --help for other commands")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--archive-dir", type=Path, required=True)
     parser.add_argument("--manifest-sha256")

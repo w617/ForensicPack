@@ -249,6 +249,16 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--index-sha256", required=True)
+    from lab_snapshot import arguments as snapshot_args
+    snapshot_args(sub.add_parser("lab-verify-snapshot", help="Replay an exported policy without modifying local trust"))
+    snapshot = sub.add_parser("lab-snapshot", help="Sign a policy export with optional fleet audit records")
+    snapshot.add_argument("--output", type=Path, required=True)
+    snapshot.add_argument("--admin-key", type=Path, required=True)
+    snapshot.add_argument("--admin-public", type=Path, required=True)
+    snapshot.add_argument("--expected-head", required=True)
+    snapshot.add_argument("--include-reports", action="store_true", help="Include sensitive signed reports and assignment records")
+    directory = sub.add_parser("lab-directory", help="Preview Windows group SID policy without writing the registry")
+    directory.add_argument("--group", nargs=2, action="append", required=True, metavar=("ROLE", "DOMAIN_GROUP"))
     sub.add_parser("lab-fleet", help="Enrolled contacts and latest 500 integrity requests")
     for op in ("lab-serve", "lab-sync"):
         net = sub.add_parser(op, help="Opt-in mutual TLS transport for managed labs")
@@ -456,11 +466,21 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"lab-serve", "lab-sync", "lab-fleet", "lab-queue"}:
+    if args.command in {"lab-directory", "lab-serve", "lab-sync", "lab-fleet", "lab-queue", "lab-snapshot", "lab-verify-snapshot"}:
         import sqlite3
         import lab_network
         try:
-            if args.command == "lab-fleet":
+            if args.command == "lab-directory":
+                from lab_roles import directory_preview
+                report = directory_preview(args.group)
+            elif args.command == "lab-snapshot":
+                from lab_snapshot import export_snapshot
+                report = export_snapshot(args.output, args.admin_key, args.admin_public, args.expected_head,
+                                         args.include_reports)
+            elif args.command == "lab-verify-snapshot":
+                from lab_snapshot import check
+                report = check(args)
+            elif args.command == "lab-fleet":
                 report = lab_network.fleet()
             elif args.command == "lab-queue":
                 report = lab_network.enqueue(args.station, args.run, args.admin_key, args.admin_public)

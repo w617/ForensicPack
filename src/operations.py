@@ -14,7 +14,7 @@ COMMANDS = """storage-catalog media-inventory media-check media-restore tape-lib
 chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
-lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-fleet token-sign check-release sign-release""".split()
+lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-directory lab-fleet lab-snapshot lab-verify-snapshot token-sign check-release sign-release""".split()
 
 
 def forms():
@@ -123,6 +123,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         parser = choices[selector.get()]
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
+        if selector.get() == "lab-directory":
+            description.configure(text="Windows preview only. Enter one role | DOMAIN-qualified group per line. "
+                                  "Roles are View, Administer, Import, Export, Assign and Execute. No group policy changes.")
         if selector.get() == "lab-sync":
             description.configure(text="Contact a trusted server over mutual TLS. To authorize one signed scrub, supply "
                                   "the pinned administrator public key and station signing key pair. Omit all three for contact only.")
@@ -166,15 +169,30 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             if action == "tiering":
                 description.configure(text="Copies current and future successful packages for this case. Enter folder | media ID. "
                                       "Ages are measured from completion. Earlier copies and held originals remain intact.")
-        for row, a in enumerate(parser._actions):
+        # Leave room for the verification report on smaller desktop displays.
+        second_column = {
+            "chunk-recover": {"manifest", "ask_password", "trusted_public_key", "signature",
+                              "signer_chain", "trust_roots", "crls"},
+            "lab-sync": {"station", "report", "admin_public", "station_key", "station_public"},
+        }.get(selector.get(), set())
+        form.columnconfigure(4, weight=int(bool(second_column)))
+        rows = [0, 0]
+        for a in parser._actions:
             if scheduled and a.dest not in visible:
                 continue
             if a.dest == "help":
                 continue
+            side = int(a.dest in second_column)
+            offset = 3 * side
+            row = rows[side]
+            rows[side] += 1
             label = LABELS.get(a.dest, a.dest.replace("_", " ").capitalize())
+            if selector.get() == "chunk-recover":
+                label = {"input": "Index file", "index_sha256": "Index SHA-256", "output": "New folder",
+                         "crls": "CRLs", "config": "Remote profile"}.get(a.dest, label)
             if a.required or a.dest in required:
                 label += " *"
-            ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=5)
+            ttk.Label(form, text=label).grid(row=row, column=offset, sticky="w", padx=(16 if side else 5, 5))
             if a.nargs == 0:
                 var = tk.BooleanVar(form)
                 widget = ttk.Checkbutton(form, variable=var)
@@ -200,22 +218,27 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                 widget = ttk.Entry(form, textvariable=var)
                 getter = var.get
                 if a.type is Path:
-                    for col, (title, picker) in enumerate([
-                            ("File", filedialog.askopenfilename), ("Folder", filedialog.askdirectory)], 2):
-                        def choose(p=picker, v=var):
+                    pickers = [("File", filedialog.askopenfilename), ("Folder", filedialog.askdirectory)]
+                    if selector.get() == "lab-snapshot" and a.dest == "output":
+                        pickers = [("Save as", filedialog.asksaveasfilename)]
+                    elif second_column:
+                        pickers = [pickers[int(a.dest in {"chunks", "output"})]]
+                    for col, (title, picker) in enumerate(pickers, 2 + offset):
+                        def choose(p=picker, v=var, new=bool(second_column) and a.dest == "output"):
                             path = p(parent=win)
                             if path:
-                                v.set(path)
-                        ttk.Button(form, text=title, command=choose).grid(row=row, column=col)
+                                v.set(str(Path(path) / "Recovered") if new else path)
+                        ttk.Button(form, text=title, command=choose, width=6 if second_column else 9).grid(
+                            row=row, column=col)
             if selector.get() == initial and preset and a.dest in preset:
                 proposed = preset[a.dest]
                 if isinstance(widget, ttk.Checkbutton):
                     var.set(bool(proposed))
                 elif isinstance(widget, tk.Text):
                     widget.insert("1.0", proposed)
-                elif isinstance(widget, ttk.Entry):
+                elif isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox):
                     var.set(proposed)
-            widget.grid(row=row, column=1, sticky="ew", pady=2)
+            widget.grid(row=row, column=1 + offset, sticky="ew", pady=2)
             fields.append((a, getter))
 
     def start():

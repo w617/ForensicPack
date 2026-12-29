@@ -34,3 +34,18 @@ def test_windows_token():
     assert lab_roles.member("S-1-1-0")
     with pytest.raises(OSError):
         lab_roles.member("invalid")
+
+
+def test_directory_role_preview():
+    group = r"LAB\Examiner group"
+    sid = "S-1-5-21-10-20-30-404"
+    values = lab_roles.directory_preview([("View", group), ("View", group), ("Execute", group)],
+                                         resolve=lambda _: sid, check=lambda x: x == sid)
+    assert values["REG_MULTI_SZ"]["View"] == [sid]
+    assert values["REG_MULTI_SZ"]["Administer"] == []
+    assert values["enabled_in_current_token"] == ["View", "Execute"]
+    for item in (("Admin", group), ("Execute", "Everyone")):
+        with pytest.raises(ValueError):
+            lab_roles.directory_preview([item], resolve=lambda _: sid)
+    with pytest.raises(ValueError):
+        lab_roles.directory_preview([("View", group)], resolve=lambda _: "S-1-1-0")

@@ -12,6 +12,7 @@ from history import HistoryStore
 from lab_network import enqueue, fleet, listener, sync, tls
 from lab_policy import change
 from lab_registry import export_report
+from lab_snapshot import export_snapshot, verify_snapshot
 from test_integrity_safeguards import run
 
 
@@ -102,6 +103,13 @@ def test_lab_tls(tmp_path, monkeypatch):
             assert fleet(store)["jobs"][0]["status"] == "pass"
             assert fleet(store)["stations"][0]["last_contact"]
             assert len(HistoryStore().events(result.run_id)) == 1
+            head = fleet(store)["policy_head"]
+            audit = tmp_path / "audit.json"
+            exported = export_snapshot(audit, admin, trusted, head, True, store=store)
+            verified = verify_snapshot(audit, trusted, trusted, head)
+            assert exported["sha256"] == verified["sha256"]
+            assert verified["administrator_attested_counts"] == {
+                "lab_contacts": 1, "lab_reports": 1, "lab_dispatch": 1}
             change("revoke", admin, trusted, "suspended", "EXAM1", store=store)
             with pytest.raises(ValueError):
                 sync(*args)
