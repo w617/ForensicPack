@@ -348,3 +348,21 @@ def test_signed_audit_snapshot(setup, tmp_path):
     assert main(args) == 0
     path.write_bytes(path.read_bytes().replace(b"approved", b"altered"))
     assert main(args) == 1 and status(store)["head"] == next_head
+
+
+def test_station_key_cli(tmp_path, monkeypatch):
+    from lab_snapshot import export_snapshot
+    from recipient_verify import main
+    from test_lab_network import _snapshot_fixture
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    station = tmp_path / "station-key"
+    station.mkdir()
+    (station / "EXAM1.pem").write_bytes(public.read_bytes())
+    args = ["lab-verify-snapshot", "--input", str(audit), "--initial-public", str(trusted),
+            "--admin-public", str(trusted), "--expected-head", head]
+    assert main(args) == 0
+    assert main(args + ["--station-keys", str(station)]) == 0
+    assert main(args + ["--station-keys", str(station), "--station-keys", str(keys / "admin.pem")]) == 0
+    assert main(args + ["--station-keys", str(keys / "admin.pem")]) == 1

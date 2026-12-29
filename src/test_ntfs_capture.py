@@ -126,7 +126,8 @@ def test_windows_restore(tmp_path):
     result = restore(source, folder, pin, output, source)
     assert result["timestamps_applied"] == 1
     assert output.stat().st_mtime_ns == source.stat().st_mtime_ns
-    assert output.stat().st_birthtime_ns == source.stat().st_birthtime_ns
+    created = lambda path: getattr(path.stat(), "st_birthtime_ns", path.stat().st_ctime_ns)
+    assert created(output) == created(source)
     assert output.read_bytes() == b"main"
     with open(str(output) + ":named", "rb") as stream:
         assert stream.read() == b"alternate"

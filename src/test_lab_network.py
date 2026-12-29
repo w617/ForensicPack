@@ -11,7 +11,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from history import HistoryStore
 from lab_network import enqueue, fleet, listener, sync, tls
 from lab_policy import change
-from lab_registry import export_report
+from lab_registry import export_report, ingest, register
 from lab_snapshot import export_snapshot, verify_snapshot
 from test_integrity_safeguards import run
 
@@ -140,3 +140,231 @@ def test_fleet_screen(tmp_path):
         assert len(tabs.tabs()) == 3
     finally:
         root.destroy()
+
+
+def test_snapshot_station_keys(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    from lab_network import RESULT, enqueue, fleet
+    from lab_registry import ingest
+    from lab_snapshot import export_snapshot, verify_snapshot
+    from provenance import sign_bytes
+    from signed_custody import canonical
+    from history import utc_now
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "station"))
+    store = HistoryStore(tmp_path / "central.db")
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    _, private, public = keypair(keys, "EXAM1")
+    _, admin, trusted = keypair(keys, "admin")
+    source = tmp_path / "case"
+    source.mkdir()
+    (source / "test").write_bytes(b"synthetic")
+    result = run(source, tmp_path / "output")
+    report = tmp_path / "report.json"
+    export_report("EXAM1", [result.run_id], private, public, report)
+    change("initialize", admin, trusted, "local test", store=store)
+    change("enroll", admin, trusted, "test", "EXAM1", public, store=store)
+    assert ingest("EXAM1", report, public, store=store)["accepted"] == 1
+    request = enqueue("EXAM1", result.run_id, admin, trusted, store=store)
+    with store.connect() as db:
+        raw = db.execute("SELECT envelope FROM lab_dispatch WHERE job=?", (request["job"],)).fetchone()[0]
+        receipt = dict(schema=RESULT, station="EXAM1", job=request["job"], status="pass",
+                       request_sha256=hashlib.sha256(raw).hexdigest())
+        signature = sign_bytes(canonical(receipt), private)
+        db.execute("UPDATE lab_dispatch SET outcome='pass',completed=?,receipt=? WHERE job=?",
+                   (utc_now(), canonical(dict(result=receipt, signature=base64.b64encode(signature).decode())),
+                    request["job"]))
+    head = fleet(store)["policy_head"]
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    station_keys = tmp_path / "station-keys"
+    station_keys.mkdir()
+    (station_keys / "EXAM1.pem").write_bytes(public.read_bytes())
+    verified = verify_snapshot(audit, trusted, trusted, head, [station_keys])
+    counts = verified["workstation_verification"]
+    assert counts["reports_verified"] == 1 and counts["receipts_verified"] == 1
+    assert counts["assignments_verified"] == 1 and counts["assignments_without_administrator_key"] == 0
+    assert counts["stations"]["EXAM1"]["supplied_keys"] == 1
+    assert counts["stations"]["EXAM1"]["reports"] == 1
+    assert "reverified" in verified["scope"]
+
+def _snapshot_fixture(tmp_path, monkeypatch):
+    """Build one signed report and one receipt for workstation EXAM1."""
+    import base64
+    import hashlib
+    from lab_network import RESULT, enqueue, fleet
+    from lab_registry import ingest
+    from provenance import sign_bytes
+    from signed_custody import canonical
+    from history import utc_now
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "station"))
+    store = HistoryStore(tmp_path / "central.db")
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    _, private, public = keypair(keys, "EXAM1")
+    _, admin, trusted = keypair(keys, "admin")
+    source = tmp_path / "case"
+    source.mkdir()
+    (source / "test").write_bytes(b"synthetic")
+    result = run(source, tmp_path / "output")
+    report = tmp_path / "report.json"
+    export_report("EXAM1", [result.run_id], private, public, report)
+    change("initialize", admin, trusted, "local test", store=store)
+    change("enroll", admin, trusted, "test", "EXAM1", public, store=store)
+    assert ingest("EXAM1", report, public, store=store)["accepted"] == 1
+    request = enqueue("EXAM1", result.run_id, admin, trusted, store=store)
+    with store.connect() as db:
+        raw = db.execute("SELECT envelope FROM lab_dispatch WHERE job=?", (request["job"],)).fetchone()[0]
+        receipt = dict(schema=RESULT, station="EXAM1", job=request["job"], status="pass",
+                       request_sha256=hashlib.sha256(raw).hexdigest())
+        signature = sign_bytes(canonical(receipt), private)
+        db.execute("UPDATE lab_dispatch SET outcome='pass',completed=?,receipt=? WHERE job=?",
+                   (utc_now(), canonical(dict(result=receipt, signature=base64.b64encode(signature).decode())),
+                    request["job"]))
+    return store, keys, admin, trusted, public, private, fleet(store)["policy_head"]
+
+def test_snapshot_station_key_rotation(tmp_path, monkeypatch):
+    from lab_snapshot import export_snapshot, verify_snapshot
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    second = tmp_path / "second"
+    second.mkdir()
+    _, second_private, second_public = keypair(keys, "EXAM1-new")
+    change("rotate", admin, trusted, "rotated key", "EXAM1", second_public, store=store)
+    runs = [r["run"] for r in register(store=store)]
+    rotated = tmp_path / "rotated.json"
+    export_report("EXAM1", runs[:1], second_private, second_public, rotated)
+    ingest("EXAM1", rotated, second_public, store=store)
+    head = fleet(store)["policy_head"]
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "EXAM1.pem").write_bytes(public.read_bytes())
+    with pytest.raises(ValueError, match="recorded public key"):
+        verify_snapshot(audit, trusted, trusted, head, [first])
+    (second / "EXAM1.pem").write_bytes(second_public.read_bytes())
+    result = verify_snapshot(audit, trusted, trusted, head, [first, second])
+    assert result["workstation_verification"]["reports_verified"] == 2
+    assert result["workstation_verification"]["stations"]["EXAM1"]["recorded_keys"] == 2
+    assert result["workstation_verification"]["stations"]["EXAM1"]["supplied_keys"] == 2
+
+
+def test_snapshot_dispatch_administrator_key_unavailable(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    from lab_network import RESULT, enqueue, fleet
+    from lab_policy import succession
+    from lab_snapshot import export_snapshot, verify_snapshot
+    from provenance import sign_bytes
+    from signed_custody import canonical
+    from history import utc_now
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "station"))
+    store = HistoryStore(tmp_path / "central.db")
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    _, private, public = keypair(keys, "EXAM1")
+    _, admin, trusted = keypair(keys, "admin")
+    source = tmp_path / "case"
+    source.mkdir()
+    (source / "test").write_bytes(b"synthetic")
+    result = run(source, tmp_path / "output")
+    report = tmp_path / "report.json"
+    export_report("EXAM1", [result.run_id], private, public, report)
+    head = change("initialize", admin, trusted, "local test", store=store)["head"]
+    head = change("enroll", admin, trusted, "test", "EXAM1", public, store=store, expected_head=head)["head"]
+    assert ingest("EXAM1", report, public, store=store)["accepted"] == 1
+    middle = tmp_path / "middle"
+    middle.mkdir()
+    _, middle_private, middle_public = keypair(middle, "admin2")
+    head = succession("rotate-admin", admin, middle_public, head, "first", middle_private, store=store)["head"]
+    request = enqueue("EXAM1", result.run_id, middle_private, middle_public, store=store)
+    with store.connect() as db:
+        raw = db.execute("SELECT envelope FROM lab_dispatch WHERE job=?", (request["job"],)).fetchone()[0]
+        receipt = dict(schema=RESULT, station="EXAM1", job=request["job"], status="pass",
+                       request_sha256=hashlib.sha256(raw).hexdigest())
+        signature = sign_bytes(canonical(receipt), private)
+        db.execute("UPDATE lab_dispatch SET outcome='pass',completed=?,receipt=? WHERE job=?",
+                   (utc_now(), canonical(dict(result=receipt, signature=base64.b64encode(signature).decode())),
+                    request["job"]))
+    final = tmp_path / "final"
+    final.mkdir()
+    _, final_private, final_public = keypair(final, "admin3")
+    head = succession("rotate-admin", middle_private, final_public, head, "second", final_private,
+                      store=store)["head"]
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, final_private, final_public, head, True, store=store)
+    station = tmp_path / "station-key"
+    station.mkdir()
+    (station / "EXAM1.pem").write_bytes(public.read_bytes())
+    result = verify_snapshot(audit, trusted, final_public, head, [station])
+    counts = result["workstation_verification"]
+    assert counts["assignments_verified"] == 0
+    assert counts["assignments_without_administrator_key"] == 1
+    assert counts["receipts_verified"] == 1
+
+
+def test_snapshot_station_key_checks(tmp_path, monkeypatch):
+    import json
+    from lab_snapshot import export_snapshot, verify_snapshot
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "EXAM1.pem").write_bytes(public.read_bytes())
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="workstation"):
+        verify_snapshot(audit, trusted, trusted, head, [empty])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _, _, other = keypair(elsewhere, "EXAM1")
+    wrong = tmp_path / "wrong"
+    wrong.mkdir()
+    (wrong / "EXAM1.pem").write_bytes(other.read_bytes())
+    with pytest.raises(ValueError, match="recorded public key"):
+        verify_snapshot(audit, trusted, trusted, head, [wrong])
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "EXAM1.pem").write_bytes(public.read_bytes())
+    (mixed / "notes.txt").write_text("synthetic")
+    with pytest.raises(ValueError, match="key folder"):
+        verify_snapshot(audit, trusted, trusted, head, [mixed])
+
+def test_snapshot_station_signature_tamper(tmp_path, monkeypatch):
+    import base64
+    import json
+    from lab_snapshot import export_snapshot, verify_snapshot
+    from provenance import sign_bytes
+    from signed_custody import canonical
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    audit = tmp_path / "audit.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "EXAM1.pem").write_bytes(public.read_bytes())
+    assert verify_snapshot(audit, trusted, trusted, head, [good])["status"] == "verified"
+
+    def resign(body, name):
+        data = canonical(dict(body=body, signature=base64.b64encode(sign_bytes(canonical(body), admin)).decode("ascii")))
+        target = tmp_path / name
+        target.write_bytes(data)
+        return target
+
+    original = json.loads(audit.read_bytes())["body"]
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_reports"][0]["envelope"]["report"]["runs"][0]["status"] = "altered"
+    with pytest.raises(ValueError, match="report signature"):
+        verify_snapshot(resign(body, "report-tamper.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_dispatch"][0]["receipt"]["result"]["status"] = "review"
+    with pytest.raises(ValueError, match="receipt"):
+        verify_snapshot(resign(body, "receipt-tamper.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_dispatch"][0]["envelope"]["request"]["expires"] += 1
+    with pytest.raises(ValueError, match="registry row"):
+        verify_snapshot(resign(body, "request-tamper.json"), trusted, trusted, head, [good])

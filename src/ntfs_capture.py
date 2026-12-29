@@ -44,8 +44,10 @@ class WindowsReader:
 
     def timestamps(self, path):
         # Exact 100 ns FILETIME ticks. Do not promise access or metadata change times.
+        # Python 3.12+ exposes st_birthtime_ns; older Windows builds use st_ctime_ns (creation time).
         info = path.stat(follow_symlinks=False)
-        return [value // 100 + 116444736000000000 for value in (info.st_birthtime_ns, info.st_mtime_ns)]
+        created = getattr(info, "st_birthtime_ns", info.st_ctime_ns)
+        return [value // 100 + 116444736000000000 for value in (created, info.st_mtime_ns)]
 
     def descriptor(self, path):
         size = ctypes.c_ulong()
