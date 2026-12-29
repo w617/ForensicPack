@@ -202,13 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
             parity_parser.add_argument("--output", type=Path, required=True)
             parity_parser.add_argument("--index-sha256", required=True)
             parity_parser.add_argument("--damaged", type=Path)
-    for operation in ("remote-send", "remote-restore"):
+    for operation in ("remote-send", "remote-restore", "remote-check"):
         remote = sub.add_parser(operation, help="Verified rclone SFTP/S3 archive transfer")
         remote.add_argument("--run", required=True)
         remote.add_argument("--config", type=Path, required=True)
         remote.add_argument("--remote", required=True)
         if operation == "remote-restore":
             remote.add_argument("--output", type=Path, required=True)
+        if operation != "remote-send":
             remote.add_argument("--transfer-id", required=True)
     for operation in ("vault-store", "vault-restore"):
         v = sub.add_parser(operation, help="Verified secondary archive storage using retained history")
@@ -261,9 +262,10 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             lab.add_argument("--input", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "scrub", "media-check", "replicate", "remote", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs", "nas"])
     timer.add_argument("--config", type=Path, help="Remote profile. Remote schedules pause after each attempt.")
+    timer.add_argument("--transfer-id", help="Existing remote transfer to verify without uploading")
     timer.add_argument("--remote", help="SFTP or S3 profile:prefix")
     timer.add_argument("--inbox", type=Path, help="Managed lab STATION.SEQUENCE.json directory")
     timer.add_argument("--keys", type=Path, help="Independent STATION.pem public keys")
@@ -421,14 +423,14 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"remote-send", "remote-restore", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
+    if args.command in {"remote-send", "remote-restore", "remote-check", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
             if args.command.startswith("remote-"):
                 from remote_storage import remote_copy
                 report = remote_copy(args.run, args.config, args.remote, getattr(args, "output", None),
-                                     getattr(args, "transfer_id", None))
+                                     getattr(args, "transfer_id", None), check_only=args.command == "remote-check")
             elif args.command == "schedule":
                 from local_schedule import schedule
                 report = schedule(args)

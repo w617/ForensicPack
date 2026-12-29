@@ -633,3 +633,11 @@ Vault, mounted tier and remote recovery now share destination checks. Reject exi
 Added optional loopback HTTPS S3 integration test with Moto 5.1.17, Flask 3.1.3, flask-cors 6.0.5, OpenSSL and rclone. Untrusted TLS failed. Trusting the temporary certificate allowed upload, readback and independent restore with matching bytes. Dependencies are test-only. No live bucket or production credentials used.
 
 Full Linux Xvfb regression 377 passed, four Windows-only cases skipped. Ruff and diff checks passed. External S3 service policies, physical media and Windows/macOS path behavior still require validation.
+
+### Read-only remote integrity checks
+
+Operations → remote-check or CLI remote-check --run ID --config PROFILE --remote PROFILE:PREFIX --transfer-id ID checks an existing SFTP or S3 transfer against retained local records. Use the original transfer ID from Storage activity. The check requests downloads only, one volume at a time. It needs local scratch space and may incur provider read and data transfer charges. It checks expected volume bytes, not bucket contents, provider retention, or signer identity.
+
+Schedule calendar → New schedule → remote-check repeats on success and pauses for review on failure. The scheduler checks the saved configuration digest before dispatch. Existing remote sends still pause after one attempt. A failed transfer records review, while a hard exit can leave an incomplete receipt. A check never publishes a restore folder.
+
+Linux Xvfb suite 378 passed, four Windows-only skips. Tests covered loopback SFTP corruption without repair, HTTPS S3 emulator readback, verification without a local archive, invalid IDs, scratch cleanup, result history and pause on failure. Ruff and diff checks passed. Live S3 and offsite SFTP remain untested. The retried 6ea267a native workflow passed on all three platforms. The 8b9241e Windows and Linux jobs passed with macOS still queued at last check.

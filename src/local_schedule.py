@@ -35,7 +35,7 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "scrub", "media-check", "replicate", "remote", "collect"):
+        if action in ("watch", "scrub", "media-check", "replicate", "remote", "remote-check", "collect"):
             due = first_due(args)
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
@@ -61,8 +61,13 @@ def schedule(args):
                         raise ValueError("Supply --root and --media for replica checks")
                     medium(args.root, args.media)
                     config.update(check_root=str(args.root.absolute()), media=args.media)
-                if action == "remote":
-                    from remote_storage import client
+                if action in ("remote", "remote-check"):
+                    from remote_storage import client, validate_transfer_id
+                    if action == "remote-check":
+                        validate_transfer_id(args.transfer_id)
+                        config.update(transfer_id=args.transfer_id)
+                    elif args.transfer_id is not None:
+                        raise ValueError("Use remote-check for an existing transfer")
                     if not args.config or not args.remote or len(args.run) != 1:
                         raise ValueError("Supply --config, --remote and one --run")
                     client(args.config, args.remote)
@@ -114,7 +119,13 @@ def tick(store):
                 profile = Path(config["profile"])
                 if digest(profile) != config["pin"]:
                     raise ValueError("Remote configuration changed. Register a new schedule.")
-                result = {"status": "pass", "receipt": remote_copy(config["run"][0], profile, config["remote"])}
+                if "transfer_id" in config:
+                    receipt = remote_copy(config["run"][0], profile, config["remote"],
+                                          transfer_id=config["transfer_id"], check_only=True)
+                    state = "enabled"
+                else:
+                    receipt = remote_copy(config["run"][0], profile, config["remote"])
+                result = {"status": "pass", "receipt": receipt}
             elif "inbox" in config:
                 from lab_registry import collect
                 result = collect(config["inbox"], config["keys"], store=store)

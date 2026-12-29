@@ -133,10 +133,15 @@ def test_loopback_sftp(package, tmp_path):
             assert not list(root.iterdir())
             known.write_text(f"[127.0.0.1]:{port} " + (tmp_path / "host.pub").read_text())
             receipt = remote_copy(run, cfg, "lab:pool")
+            check_args = ["--run", run, "--config", str(cfg), "--remote", "lab:pool",
+                          "--transfer-id", receipt["id"]]
+            assert run_cli(["remote-check", *check_args]) == 0
             out = tmp_path / "restore"
             remote_copy(run, cfg, "lab:pool", out, receipt["id"])
             assert (out / archive.name).read_bytes() == archive.read_bytes()
             (root / "pool" / receipt["id"] / "000000").write_bytes(b"X" * archive.stat().st_size)
+            assert run_cli(["remote-check", *check_args]) == 1
+            assert (root / "pool" / receipt["id"] / "000000").read_bytes() == b"X" * archive.stat().st_size
             with pytest.raises(ValueError, match="mismatch"):
                 remote_copy(run, cfg, "lab:pool", tmp_path / "bad", receipt["id"])
             assert not (tmp_path / "bad").exists()
@@ -316,6 +321,8 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
             remote_copy(run, profile, remote)
         monkeypatch.setenv("SSL_CERT_FILE", str(cert))
         receipt = remote_copy(run, profile, remote)
+        assert run_cli(["remote-check", "--run", run, "--config", str(profile),
+                        "--remote", remote, "--transfer-id", receipt["id"]]) == 0
         restored = tmp_path / "restored"
         remote_copy(run, profile, remote, restored, receipt["id"])
         assert (restored / archive.name).read_bytes() == archive.read_bytes()
@@ -323,3 +330,43 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_scheduled_remote_check(package, tmp_path, monkeypatch):
+    import remote_storage
+    from history import HistoryStore
+    from storage_activity import activity
+    run, archive = package
+    profile = tmp_path / "profile"
+    profile.write_text("synthetic")
+    stored = archive.read_bytes()
+    archive.unlink()
+    transfer_id = "a" * 32
+    downloads = []
+
+    def download(source, destination):
+        assert source == f"lab:bucket/{transfer_id}/000000"
+        assert isinstance(destination, Path)
+        downloads.append(destination)
+        destination.write_bytes(stored)
+
+    monkeypatch.setattr(remote_storage, "client", lambda *_: download)
+    args = ["--run", run, "--config", str(profile), "--remote", "lab:bucket"]
+    schedule = ["schedule", "remote-check", "--name", "daily", *args]
+    assert run_cli(schedule) == 1
+    assert run_cli(schedule + ["--transfer-id", "invalid"]) == 1
+    assert run_cli(["schedule", "remote", "--name", "send", *args, "--transfer-id", transfer_id]) == 1
+    assert run_cli(schedule + ["--transfer-id", transfer_id]) == 0
+    assert not downloads
+    assert run_cli(["schedule", "tick"]) == 0
+    store = HistoryStore()
+    with store.connect() as db:
+        assert db.execute("SELECT state FROM local_schedule").fetchone()[0] == "enabled"
+        db.execute("UPDATE local_schedule SET due=0")
+    stored = b"corruption"
+    assert run_cli(["schedule", "tick"]) == 1
+    with store.connect() as db:
+        assert db.execute("SELECT state FROM local_schedule").fetchone()[0] == "paused"
+    assert run_cli(["schedule", "tick"]) == 0
+    assert len(downloads) == 2 and not any(path.exists() for path in downloads)
+    assert {r[3] for r in activity(store) if r[1] == "Remote Check"} == {"verified", "review"}

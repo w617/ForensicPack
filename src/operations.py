@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 from cli import build_parser, run_cli
 
 COMMANDS = """storage-catalog media-inventory media-check media-restore schedule watch-once scrub set-case-policy vault-store vault-restore
-remote-send remote-restore replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
+remote-send remote-restore remote-check replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
 lab-import lab-list lab-policy lab-assign lab-check token-sign""".split()
@@ -75,6 +75,7 @@ def worker(args, pipe, secret=None):
 SCHEDULE_FIELDS = {
     "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
     "media-check": {"run", "root", "media"},
+    "remote-check": {"run", "config", "remote", "transfer_id"},
     "remote": {"run", "config", "remote"}, "replicate": {"run", "root", "media", "tier", "days"},
 }
 LABELS = {"at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
@@ -131,7 +132,7 @@ def operations(parent, initial="storage-catalog", first_run=""):
                 required.add("name")
             description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
                                   "Leave both empty for the next scheduler poll. One run ID per line. "
-                                  "Remote transfers pause after one attempt. Stop all runners before acknowledging a crash.")
+                                  "Uploads pause after one attempt. Remote checks pause on failure. Stop all runners before acknowledging a crash.")
         for row, a in enumerate(parser._actions):
             if scheduled and a.dest not in visible:
                 continue

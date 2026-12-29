@@ -56,17 +56,27 @@ def client(config, remote):
     return transfer
 
 
-def remote_copy(run, config, remote, output=None, transfer_id=None):
+def validate_transfer_id(transfer_id):
+    if not re.fullmatch("[0-9a-f]{32}", transfer_id or ""):
+        raise ValueError("Invalid transfer ID")
+
+
+def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False):
     row, volumes = parts(run)
-    if output:
-        if not re.fullmatch("[0-9a-f]{32}", transfer_id or ""):
-            raise ValueError("Invalid transfer ID")
+    if check_only:
+        validate_transfer_id(transfer_id)
+        if output is not None:
+            raise ValueError("Remote checks cannot publish output")
+    elif output:
+        validate_transfer_id(transfer_id)
         output = isolated_destination(row, output)
+    elif transfer_id is not None:
+        raise ValueError("Transfer ID requires check or restore")
     else:
         transfer_id = uuid.uuid4().hex
     transfer = client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
-              "operation": "restore" if output else "send", "volumes": len(volumes)}
+              "operation": "remote check" if check_only else "restore" if output else "send", "volumes": len(volumes)}
     store = HistoryStore()
     attempt = uuid.uuid4().hex
     with store.connect() as db:
@@ -74,25 +84,30 @@ def remote_copy(run, config, remote, output=None, transfer_id=None):
             attempt TEXT PRIMARY KEY, updated TEXT, status TEXT, details TEXT)""")
         db.execute("INSERT INTO remote_attempts VALUES(?,?,?,?)",
                    (attempt, utc_now(), "incomplete", json.dumps(record)))
-    with tempfile.TemporaryDirectory(dir=output.parent if output else None) as temp:
-        scratch = Path(temp).absolute()
-        stage = scratch / "verified"
-        stage.mkdir()
-        for i, (name, sha) in enumerate(volumes):
-            key = f"{remote}/{transfer_id}/{i:06d}"
-            if not output:
-                local = scratch / "upload"
-                copy(Path(row["archive_path"]).parent / name, local, sha)
-                transfer(local, key)
-                local.unlink()
-            target = stage / name
-            transfer(key, target)
-            if digest(target) != sha:
-                raise ValueError("Remote readback mismatch")
-            if not output:
-                target.unlink()
-        if output:
-            publish_new(stage, output)
+    try:
+        with tempfile.TemporaryDirectory(dir=output.parent if output else None) as temp:
+            scratch = Path(temp).absolute()
+            stage = scratch / "verified"
+            stage.mkdir()
+            for i, (name, sha) in enumerate(volumes):
+                key = f"{remote}/{transfer_id}/{i:06d}"
+                if not output and not check_only:
+                    local = scratch / "upload"
+                    copy(Path(row["archive_path"]).parent / name, local, sha)
+                    transfer(local, key)
+                    local.unlink()
+                target = stage / name
+                transfer(key, target)
+                if digest(target) != sha:
+                    raise ValueError("Remote readback mismatch")
+                if not output:
+                    target.unlink()
+            if output:
+                publish_new(stage, output)
+    except (OSError, ValueError, RuntimeError):
+        with store.connect() as db:
+            db.execute("UPDATE remote_attempts SET status='review', updated=? WHERE attempt=?", (utc_now(), attempt))
+        raise
     with store.connect() as db:
         db.execute("UPDATE remote_attempts SET status='verified', updated=? WHERE attempt=?", (utc_now(), attempt))
     return record
