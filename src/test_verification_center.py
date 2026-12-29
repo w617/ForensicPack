@@ -337,6 +337,10 @@ def test_large_native_split_archive_roundtrip(evidence):
                      split_size_str="0.1", compress_level_label="Store (0)")
     assert result.status == "success", result.warnings
     assert len(list(evidence[2].glob("*.7z.*"))) >= 2
+    from case_workflow import verify_delivery
+    from hashlib import sha256
+    retained = Path(result.external_manifest_json)
+    assert verify_delivery(retained, evidence[2], sha256(retained.read_bytes()).hexdigest())["members"] == 2
     assert reverify_run(result.run_id)["status"] == "pass"
 
 

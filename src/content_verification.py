@@ -97,6 +97,7 @@ def verify_archive_member_hashes(
     job_id: int,
     algorithm: str = "SHA256",
     embedded=None,
+    volumes=None,
 ) -> tuple[bool, str, int]:
     expected = _expected_hashes(records, file_hashes, algorithm)
     if len(expected) != len(records):
@@ -185,10 +186,15 @@ def verify_archive_member_hashes(
         return False, "Invalid or unsupported 7-Zip signature; member verification was not performed.", 0
 
     if config.stream_7z:
-        if config.split_enabled or algorithm != "SHA256" or embedded == "legacy":
-            return False, "Streaming requires one volume and explicit SHA256 metadata.", 0
+        if (config.split_enabled and not volumes) or algorithm != "SHA256" or embedded == "legacy":
+            return False, "Streaming requires a verified volume list and explicit SHA256 metadata.", 0
         from stream_7z import verify_stream
         try:
+            if volumes:
+                import io
+                from delivery_volumes import VolumeStream
+                with io.BufferedReader(VolumeStream(volumes)) as reader:
+                    return verify_stream(reader, expected, sizes, check_name, config.password, token, job_id)
             return verify_stream(archive_path, expected, sizes, check_name, config.password, token, job_id)
         except ValueError as exc:
             return False, str(exc), 0

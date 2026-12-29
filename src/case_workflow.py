@@ -6,18 +6,18 @@ from pathlib import Path
 
 from content_verification import verify_archive_member_hashes
 from engine import run_session
-from hashing import hash_file
+from delivery_volumes import verified_parts
 from history import HistoryStore, utc_now
 from lab_tools import replicate_run
 from models import JobConfig, FileRecord, CancellationToken
 from package_validation import source_snapshot_error
 from transfer import _inventory
 from utils import application_data_dir
-from verification_center import _part_name, quiet_callbacks, load_record_manifest, validate_record_metadata
+from verification_center import quiet_callbacks, load_record_manifest, validate_record_metadata
 
 
 def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *,
-                    trusted_public_key=None, signature=None, signer_chain=None, trust_roots=None, crls=None):
+                    trusted_public_key=None, signature=None, signer_chain=None, trust_roots=None, crls=None, expected_parts=None):
     """Verify exact manifest bytes with an independent digest or pinned public key."""
     if (trusted_public_key is None) != (signature is None):
         raise ValueError("Signature verification requires both a trusted public key and detached signature")
@@ -42,12 +42,14 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
             or "embedded_manifest" not in data):
         raise ValueError("Requires a complete verified package with explicit embedded manifest information")
     fmt = data["archive_format"]
-    if fmt not in ("ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST", "7z") or len(data["archive_parts"]) != 1:
-        raise ValueError("Recipient checks support single ZIP, compressed TAR or 7z packages")
-    name, digest = next(iter(data["archive_parts"].items()))
-    archive = Path(archive_dir) / _part_name(name)
-    if archive.is_symlink() or not archive.is_file() or hash_file(archive, ["SHA256"])["SHA256"] != digest.upper():
-        raise ValueError("Missing or mismatched archive")
+    if fmt not in ("ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST", "7z"):
+        raise ValueError("Unsupported recipient archive format")
+    parts = data["archive_parts"]
+    if expected_parts is not None and expected_parts != {n: d.lower() for n, d in parts.items()}:
+        raise ValueError("Recovery index does not match manifest volumes")
+    paths = verified_parts(archive_dir, parts, fmt)
+    archive = paths[0]
+    name, digest = archive.name, parts[archive.name]
     records, hashes = [], {}
     for entry in data["files"]:
         key = Path(entry["archive_path"])
@@ -55,12 +57,14 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
         hashes[key] = entry["hashes"]
     cfg = JobConfig(Path("."), archive.parent, fmt, "Normal (5)", False, "", ["SHA256"], password, False, False, stream_7z=fmt == "7z")
     ok, detail, count = verify_archive_member_hashes(
-        archive, records, hashes, cfg, CancellationToken(), quiet_callbacks(), 0, embedded=data["embedded_manifest"])
+        archive, records, hashes, cfg, CancellationToken(), quiet_callbacks(), 0, embedded=data["embedded_manifest"],
+        volumes=paths if len(paths) > 1 else None)
     if not ok or count != len(records) or not records:
         raise ValueError(detail)
-    if hash_file(archive, ["SHA256"])["SHA256"] != digest.upper():
+    if verified_parts(archive_dir, parts, fmt) != paths:
         raise ValueError("Archive changed during readback")
     return {"status": "content_verified", "members": count, "archive": name, "sha256": digest,
+            "archive_parts": parts,
             "checked_utc": utc_now(), "content_status": "verified",
             "signature_status": "verified" if fingerprint else "not_requested",
             "trusted_key_sha256": fingerprint,

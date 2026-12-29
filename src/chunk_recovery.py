@@ -96,8 +96,6 @@ def recover(index_path, pin, output, *, chunks=None, config=None, remote=None,
         raise ValueError("Recovery index does not match independent SHA-256")
     index = json.loads(raw)
     _validate(index)
-    if manifest is not None and len(index["volumes"]) != 1:
-        raise ValueError("Member verification requires a single volume")
     output = native_path(output)
     for path in (output.parent, *output.parent.parents):
         _identity(path)
@@ -130,14 +128,16 @@ def recover(index_path, pin, output, *, chunks=None, config=None, remote=None,
         extra = {}
         if manifest is not None:
             from case_workflow import verify_delivery
-            extra["delivery"] = verify_delivery(manifest, stage, index["manifest_sha256"], password, **trust)
+            expected = {v["name"]: v["sha"] for v in index["volumes"]}
+            extra["delivery"] = verify_delivery(manifest, stage, index["manifest_sha256"], password,
+                                                expected_parts=expected, **trust)
         publish_new(stage, output)
     return {**extra, "status": "volume_hashes_verified", "bytes": record["checked_bytes"],
             "manifest_sha256": index["manifest_sha256"], "volumes": len(index["volumes"])}
 
 
 def recovery_arguments(parser):
-    parser.add_argument("--manifest", type=Path, help="Verify single-volume contents before publishing")
+    parser.add_argument("--manifest", type=Path, help="Verify members across all volumes before publishing")
     parser.add_argument("--ask-password", action="store_true")
     parser.add_argument("--trusted-public-key", type=Path, help="Independent signer PEM public key")
     parser.add_argument("--signature", type=Path, help="Detached manifest signature")

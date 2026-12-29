@@ -689,3 +689,9 @@ Linux regression passed 384 tests with four Windows-only skips. Targeted ECDSA r
 ### macOS recovery paths
 
 Run 52510063859 passed Windows and Linux but the macOS packaged verifier rejected /var during the native round trip. Translate only Darwin's exact /var and /tmp system symlink targets to their /private equivalents before checking the destination ancestors. Other targets and nested symlinks remain subject to link rejection. No change to exclusive publication. Acceptance requires passing the unmodified native round trip. Local delivery and vault suites passed 42 with one skip. Ruff and diff checks passed. Native result pending.
+
+### Multi-volume recipient verification
+
+Verify-delivery and chunk-recover with --manifest now check numbered 7z sets with no temporary combined archive. Require a contiguous sequence, exact volume inventory and matching digests on both sides of member verification. For staged recovery the index must declare precisely the manifest volumes. The existing sha256 field refers to the first part. Use archive_parts for the entire set. Single archive workflows remain supported.
+
+Acceptance passed for a native 128 MiB split package, encrypted and unencrypted portable readback, wrong password, missing, altered, extra and gapped volumes, and incomplete index refusal before publication. Linux display-enabled regression 388 passed and four Windows-only skips with PAR2, native 7-Zip, SFTP loopback, S3 emulator and a disposable software token. Ruff passed. No live device validation.

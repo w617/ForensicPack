@@ -1,4 +1,4 @@
-"""Optional single-volume 7z verification using a hash-only writer factory."""
+"""Optional 7z verification using a hash-only writer factory."""
 import hashlib
 from threading import Lock
 
