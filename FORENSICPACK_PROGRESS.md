@@ -653,3 +653,7 @@ Linux Xvfb regression 379 passed, four Windows-only skips. Ruff and diff checks 
 Selecting a remote receipt offers Check copy and Restore copy. Resume upload appears for the current interrupted upload attempt with an available checkpoint. The form fills only the run, destination and transfer ID. Choose the trusted profile manually, confirm stopped writers for resume, and review before dispatch. Closing the operation refreshes Storage activity. The backend independently checks eligibility before writing.
 
 Linux display-enabled regression passed 380, with four Windows-only skips. The new Tk test verified the prefilled values, blank profile, unchecked confirmation and suppression of the shortcut on a superseded attempt. Ruff and whitespace checks passed.
+
+### Native test teardown
+
+At 35ad250 Windows and Linux passed, while macOS job 162164300191 aborted during garbage collection on a packaging worker. Release cycles after Tk tests on the main thread to reduce the chance of deferred interpreter destruction on a worker. This is a test harness mitigation. The log does not establish a definitive cause. No tests disabled. Linux display-enabled suite 380 passed and four Windows-only cases skipped. macOS confirmation pending.
