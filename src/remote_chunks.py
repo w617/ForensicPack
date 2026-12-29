@@ -53,14 +53,19 @@ def _write_part(source, path, offset, length):
     return digest(path)
 
 
-def process_volume(store, transfer, record, volume, size, source, target, expected, scratch, *, upload, restore):
+def process_volume(store, transfer, record, volume, size, source, target, expected, scratch, *, upload, restore, mapping=None):
     """Retry only uncommitted blocks, re-reading every committed object."""
     transfer_id = record["id"]
     whole = hashlib.sha256()
     part = scratch / "chunk"
-    with store.connect() as db:
-        known = {r["part"]: r for r in db.execute(
-            "SELECT * FROM remote_chunks WHERE id=? AND volume=?", (transfer_id, volume))}
+    if mapping is not None:
+        if upload:
+            raise ValueError("Portable recovery is read-only")
+        known = dict(enumerate(mapping))
+    else:
+        with store.connect() as db:
+            known = {r["part"]: r for r in db.execute(
+                "SELECT * FROM remote_chunks WHERE id=? AND volume=?", (transfer_id, volume))}
     if upload and len(known) < (size + BLOCK - 1) // BLOCK:
         if _identity(source)[3] != size or digest(source) != expected:
             raise ValueError("Local source changed before chunk upload")

@@ -2,11 +2,25 @@
 import argparse
 import getpass
 import json
+import sys
 from pathlib import Path
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="ForensicPack offline recipient verification")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "chunk-recover":
+        from chunk_recovery import recovery_arguments, recover_args
+        parser = argparse.ArgumentParser(description="Recover archive volumes using a pinned index")
+        recovery_arguments(parser)
+        args = parser.parse_args(argv[1:])
+        try:
+            print(json.dumps(recover_args(args), indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+    parser = argparse.ArgumentParser(description="ForensicPack offline recipient verification",
+                                     epilog="For portable restore use chunk-recover --help")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--archive-dir", type=Path, required=True)
     parser.add_argument("--manifest-sha256")

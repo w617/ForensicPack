@@ -665,3 +665,15 @@ Select 64 MiB chunks in Operations → remote-send or schedule → remote, or su
 Keep a protected backup of the sender history database and sidecars. The transfer ID alone is insufficient to restore chunked objects. An interruption before a checkpoint may leave orphaned objects or temporary files. No automatic cleanup of remote evidence. Recovery operates at chunk boundaries. Reverification consumes bandwidth and may incur provider costs.
 
 Linux display-enabled full regression 383 passed and four Windows-only cases skipped. Tests cover SFTP loopback, HTTPS S3 emulator, scheduled chunking, corrupt blocks, changed source, and forced process exit after a real 64 MiB block using synthetic local transport. Resume skipped retransmission of that block and the restored archive matched SHA-256. Ruff and whitespace checks passed. Live providers and native builds of this revision remain pending.
+
+### Portable recovery for completed chunk transfers
+
+The preceding revision 7b31118 passed Windows, Linux and macOS CI after retrying the cancelled macOS job.
+
+Before retiring the sender database, use Export index or chunk-export --run RUN --remote PROFILE:PREFIX --transfer-id ID --output portable.json for a verified upload. Protect the index as case data because it contains volume names. Keep its SHA-256 separately in a trusted record. A transfer ID alone cannot reconstruct the map.
+
+On a fresh workstation use chunk-recover --input portable.json --index-sha256 DIGEST --chunks OBJECT_FOLDER --output NEW_FOLDER in the verifier or CLI. For remote recovery substitute --config TRUSTED_CONFIG --remote PROFILE:PREFIX for --chunks OBJECT_FOLDER. Both actions are also available in desktop Operations. Acceptance requires matching chunk and volume hashes before publication, with no replacement of existing output. Verify manifest signatures and archive contents separately.
+
+Linux display-enabled regression with large tests passed 384 tests. Four Windows-only tests skipped. Covered disconnected history, incorrect digest, missing and damaged chunks, unsafe names, destination conflicts, SFTP loopback and HTTPS S3 emulator. Ruff passed. Live providers and native CI for this change remain pending.
+
+Local Linux PyInstaller directory build restored a synthetic archive byte for byte without sender history, rejected a wrong pin and refused an existing output. The initial test used a reduced block size that the packaged verifier correctly rejected. The successful run used the production 64 MiB setting.

@@ -202,6 +202,13 @@ def build_parser() -> argparse.ArgumentParser:
             parity_parser.add_argument("--output", type=Path, required=True)
             parity_parser.add_argument("--index-sha256", required=True)
             parity_parser.add_argument("--damaged", type=Path)
+    from chunk_recovery import recovery_arguments
+    index = sub.add_parser("chunk-export", help="Export a portable index for a verified chunk upload")
+    index.add_argument("--run", required=True)
+    index.add_argument("--remote", required=True)
+    index.add_argument("--transfer-id", required=True)
+    index.add_argument("--output", type=Path, required=True)
+    recovery_arguments(sub.add_parser("chunk-recover", help="Recover archive volumes without sender history"))
     for operation in ("remote-send", "remote-restore", "remote-check", "remote-resume"):
         remote = sub.add_parser(operation, help="Verified rclone SFTP/S3 archive transfer")
         remote.add_argument("--run", required=True)
@@ -427,6 +434,18 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(json.dumps(report, indent=2))
             return 1 if report["status"] == "review" else 0
         except (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"chunk-export", "chunk-recover"}:
+        import sqlite3
+        from chunk_recovery import export_index, recover_args
+        try:
+            report = (export_index(args.run, args.remote, args.transfer_id, args.output)
+                      if args.command == "chunk-export" else recover_args(args))
+            print(json.dumps(report, indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

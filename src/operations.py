@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 from cli import build_parser, run_cli
 
 COMMANDS = """storage-catalog media-inventory media-check media-restore schedule watch-once scrub set-case-policy vault-store vault-restore
-remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
+chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
 lab-import lab-list lab-policy lab-assign lab-check token-sign""".split()
@@ -120,6 +120,12 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
         parser = choices[selector.get()]
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
+        if selector.get() == "chunk-export":
+            description.configure(text="Export the verified chunk map to a new file. Protect the archive names and "
+                                  "retain the reported SHA-256 separately from the index.")
+        if selector.get() == "chunk-recover":
+            description.configure(text="Use an independently trusted index digest. Select either the offline chunks "
+                                  "folder or a trusted profile and remote prefix. Choose a new isolated output folder.")
         if selector.get() == "remote-resume":
             description.configure(text="Select the original trusted profile. Confirm all previous writers and rclone "
                                   "processes have stopped. Existing volumes must pass SHA-256 readback.")

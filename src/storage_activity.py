@@ -100,7 +100,7 @@ def monitor(app):
 
     shortcuts = {}
     for command, label in (("remote-resume", "Resume upload"), ("remote-check", "Check copy"),
-                           ("remote-restore", "Restore copy")):
+                           ("remote-restore", "Restore copy"), ("chunk-export", "Export index")):
         button = ttk.Button(tools, text=label, command=lambda cmd=command: open_remote(cmd))
         shortcuts[command] = button
 
@@ -115,8 +115,11 @@ def monitor(app):
             data = record[4]
             if "resume_available" in data:
                 for command, button in shortcuts.items():
-                    if command != "remote-resume" or data["resume_available"]:
-                        button.pack(side="right", padx=2)
+                    if command == "remote-resume" and not data["resume_available"]:
+                        continue
+                    if command == "chunk-export" and (record[3] != "verified" or data.get("layout") != "chunks-v1"):
+                        continue
+                    button.pack(side="right", padx=2)
             detail.insert("end", json.dumps(record[4], indent=2, ensure_ascii=False))
         detail.configure(state="disabled")
 

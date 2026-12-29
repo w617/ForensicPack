@@ -175,6 +175,14 @@ def test_loopback_sftp(package, tmp_path, monkeypatch):
             chunked = remote_copy(run, cfg, "lab:pool", chunked=True)
             remote_copy(run, cfg, "lab:pool", tmp_path / "blocks", chunked["id"])
             assert (tmp_path / "blocks" / archive.name).read_bytes() == archive.read_bytes()
+            from chunk_recovery import export_index, recover
+            index = tmp_path / "sftp-index"
+            receipt = export_index(run, "lab:pool", chunked["id"], index)
+            with monkeypatch.context() as patch:
+                patch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "fresh"))
+                recover(index, receipt["index_sha256"], tmp_path / "portable", config=cfg, remote="lab:pool")
+                assert (tmp_path / "portable" / archive.name).read_bytes() == archive.read_bytes()
+                assert not (tmp_path / "fresh").exists()
         finally:
             server.terminate()
 
@@ -375,6 +383,13 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         chunked = remote_copy(run, profile, remote, chunked=True)
         check = remote_copy(run, profile, remote, transfer_id=chunked["id"], check_only=True)
         assert check["checked_bytes"] == archive.stat().st_size
+        from chunk_recovery import export_index, recover
+        index = tmp_path / "s3-index"
+        receipt = export_index(run, remote, chunked["id"], index)
+        monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "new-state"))
+        recover(index, receipt["index_sha256"], tmp_path / "portable", config=profile, remote=remote)
+        assert (tmp_path / "portable" / archive.name).read_bytes() == archive.read_bytes()
+        assert not (tmp_path / "new-state").exists()
     finally:
         server.shutdown()
         server.server_close()
@@ -611,3 +626,65 @@ remote_storage.remote_copy(sys.argv[2], None, "lab:bucket", chunked=True)
     out = tmp_path / "restored"
     remote_storage.remote_copy(*args, transfer_id=transfer_id, output=out)
     assert digest(out / archive.name) == digest(archive)
+
+
+def test_portable_chunk_index(package, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import shutil
+    import remote_chunks
+    import remote_storage
+    from chunk_recovery import export_index, recover
+    from recipient_verify import main
+
+    run, archive = package
+    original = archive.read_bytes()
+    monkeypatch.setattr(remote_chunks, "BLOCK", len(original) // 2 - 1)
+    objects = tmp_path / "objects"
+    objects.mkdir()
+
+    def transfer(src, dst):
+        if isinstance(dst, str):
+            shutil.copyfile(src, objects / Path(dst).name)
+        else:
+            shutil.copyfile(objects / Path(src).name, dst)
+
+    transfer.pins = ["sensitive-profile"]
+    monkeypatch.setattr(remote_storage, "client", lambda *_: transfer)
+    upload = remote_storage.remote_copy(run, None, "lab:bucket", chunked=True)
+    index = tmp_path / "portable.json"
+    with pytest.raises(ValueError):
+        export_index(run, "lab:other", upload["id"], index)
+    args = ["chunk-export", "--run", run, "--remote", "lab:bucket", "--transfer-id", upload["id"],
+            "--output", str(index)]
+    assert run_cli(args) == 0
+    assert run_cli(args) == 1
+    raw = index.read_bytes()
+    pin = hashlib.sha256(raw).hexdigest()
+    assert b"sensitive-profile" not in raw and b"lab:bucket" not in raw and str(tmp_path).encode() not in raw
+    archive.unlink()
+    (tmp_path / "appdata").rename(tmp_path / "disconnected")
+    fresh = tmp_path / "recipient"
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(fresh))
+    dest = tmp_path / "verified"
+    command = ["chunk-recover", "--input", str(index), "--index-sha256", pin,
+               "--chunks", str(objects), "--output", str(dest)]
+    assert main(command) == 0
+    assert (dest / archive.name).read_bytes() == original
+    assert main(command) == 1
+    bad = tmp_path / "bad"
+    with pytest.raises(ValueError, match="independent"):
+        recover(index, "0" * 64, bad, chunks=objects)
+    record = json.loads(raw)
+    record["volumes"][0]["name"] = "../escape"
+    index.write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        recover(index, hashlib.sha256(index.read_bytes()).hexdigest(), bad, chunks=objects)
+    index.write_bytes(raw)
+    part = objects / record["volumes"][0]["chunks"][-1]["object_id"]
+    part.write_bytes(bytes(b ^ 1 for b in part.read_bytes()))
+    assert run_cli(command[:-1] + [str(bad)]) == 1
+    part.unlink()
+    assert main(command[:-1] + [str(bad)]) == 1
+    assert not bad.exists() and not fresh.exists()
+    assert (dest / archive.name).read_bytes() == original
