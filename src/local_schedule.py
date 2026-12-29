@@ -38,11 +38,19 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect"):
+        if action in ("watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect"):
             due = first_due(args)
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
-            if action == "tiering":
+            if action == "check-in":
+                from lab_network import profile
+                if not args.config or args.run or args.watch:
+                    raise ValueError("Select a trusted lab configuration only")
+                values, pins = profile(args.config)
+                if ("admin" in values) != bool(args.allow_scrub):
+                    raise ValueError("A managed profile and --allow-scrub must be used together")
+                config = {"lab_profile": str(args.config.absolute()), "pins": pins, "allow_scrub": args.allow_scrub}
+            elif action == "tiering":
                 from tier_storage import tier_plan
                 config = tier_plan(args)
             elif action == "collect":
@@ -121,7 +129,13 @@ def tick(store):
         state = "enabled"
         try:
             config = json.loads(row["settings"])
-            if "tiers" in config:
+            if "lab_profile" in config:
+                from lab_network import scheduled
+                state = "paused"
+                result = scheduled(config, store)
+                if result["status"] != "review":
+                    state = "enabled"
+            elif "tiers" in config:
                 from tier_storage import advance
                 state = "paused"
                 result = advance(config, store)

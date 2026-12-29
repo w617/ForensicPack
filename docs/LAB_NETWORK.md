@@ -1,0 +1,26 @@
+# Optional managed lab
+
+Standalone workstations never open a listener by default. Run the development service only in an isolated managed network. The collector stores signed package summaries and assignment receipts. It does not receive archives, keys, passwords, evidence files or paths from standard reports. Reports identify packages, so restrict access to the registry and backups. The collector is a development service, pending load, revocation and independent security review.
+
+## Provisioning
+
+1. Initialize the registry from Lab administration. Enroll a distinct public signing key per station. Protect the administration key separately from the service. Retain the policy head outside the database.
+2. Use an independent lab CA with a hostname-valid TLS server certificate and separate client certificates. Use restricted service accounts and filesystem permissions for the TLS keys and database. No discovery, automatic CA enrollment or OS account changes occur. Configure the optional Windows LabRoles policy on each host where group enforcement is needed.
+3. In a protected directory on the central host place each uppercase station's signing public key as EXAM1.pem and the corresponding TLS client certificate as EXAM1.crt, one PEM certificate per file. Revoke an enrollment to block further contacts. Replace client pins when rotating TLS certificates. Use dedicated CAs and server names. Live OCSP and automatic TLS revocation lists are not configured.
+4. Run the following commands on lab systems only after supplying your own credentials and approving access. Paths below are illustrative. Keep all trust material outside evidence and untrusted shares.
+
+```sh
+# Central host. Use a specific private interface. Localhost is for testing.
+python forensicpack.py lab-serve --host 127.0.0.1 --port 9743 --ca lab-ca.pem --cert server.crt --tls-key server.key --keys trusted-stations
+
+# Workstation. In this local example the server certificate covers localhost.
+python forensicpack.py lab-sync --host localhost --port 9743 --station EXAM1 --ca lab-ca.pem --cert EXAM1.crt --tls-key station-tls.key --report signed-report.json
+```
+
+Generate the report with lab-export. A repeated report sequence is rejected. From Lab administration → Fleet select a reported package, queue a signed integrity job, and supply the current administrator pair. This console displays recorded contacts and the last 500 assignments. An ordinary contact cannot execute a job. For a single scrub, use lab-sync without --report and add --admin-public, --station-key and --station-public. The agent checks the separately provisioned administrator key, current local manifest, station identity and 24-hour validity. The only supported assignment runs a local readback. A completed claim can resend its signed result after a lost response. An interrupted claim needs manual review. There is no arbitrary command channel.
+
+## Periodic check-in
+
+Schedule → check-in accepts a protected JSON file with host, port (integer), station and absolute file paths for ca, cert and tls_key. For one signed scrub per poll also supply admin (independently pinned administrator public key), private and public (station signing pair) and explicitly select Allow scrub. The scheduler stores configuration and file digests. Changed keys, an unavailable server or a failed check pause the schedule. Register a fresh schedule after rotating trust material. Check-ins require a running scheduler. No private key bytes are sent. Do not store keys in JSON.
+
+A server-reported policy head is informational. Distribute pins through an independently authenticated process. This release does not automatically replace trust roots, provide a directory server, or deploy a production service.

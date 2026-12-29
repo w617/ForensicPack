@@ -243,6 +243,22 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--index-sha256", required=True)
+    sub.add_parser("lab-fleet", help="Enrolled contacts and latest 500 integrity requests")
+    for op in ("lab-serve", "lab-sync"):
+        net = sub.add_parser(op, help="Opt-in mutual TLS transport for managed labs")
+        net.add_argument("--host", required=True, help="Explicit listener address or trusted server hostname")
+        net.add_argument("--port", type=int, default=9743)
+        net.add_argument("--ca", type=Path, required=True, help="Independent lab TLS CA")
+        net.add_argument("--cert", type=Path, required=True)
+        net.add_argument("--tls-key", type=Path, required=True)
+        if op == "lab-serve":
+            net.add_argument("--keys", type=Path, required=True, help="Trusted STATION.crt and STATION.pem directory")
+        else:
+            net.add_argument("--station", required=True)
+            net.add_argument("--report", type=Path, help="Optional signed lab-export report")
+            net.add_argument("--admin-public", type=Path, help="Opt in to one signed integrity assignment")
+            net.add_argument("--station-key", type=Path)
+            net.add_argument("--station-public", type=Path)
     succession = sub.add_parser("lab-succession", help="Enroll an offline recovery key or replace the lab administrator")
     succession.add_argument("action", choices=["reserve", "rotate-admin", "recover-admin"])
     succession.add_argument("--signing-key", type=Path, required=True, help="Current admin key or reserved key for recovery")
@@ -258,14 +274,15 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_argument("--station-key", type=Path, help="Workstation public key")
     policy.add_argument("--reason", default="")
     policy.add_argument("--expected-head")
-    for operation in ("lab-assign", "lab-check"):
+    for operation in ("lab-assign", "lab-queue", "lab-check"):
         job = sub.add_parser(operation, help="Issue or accept one signed, 24-hour integrity check")
         job.add_argument("--station", required=True)
         job.add_argument("--admin-public", type=Path, required=True, help="Independently trusted administrator PEM")
-        if operation == "lab-assign":
+        if operation in ("lab-assign", "lab-queue"):
             job.add_argument("--run", required=True)
             job.add_argument("--admin-key", type=Path, required=True)
-            job.add_argument("--output", type=Path, required=True)
+            if operation == "lab-assign":
+                job.add_argument("--output", type=Path, required=True)
         else:
             job.add_argument("--input", type=Path, required=True)
             job.add_argument("--station-key", type=Path, required=True, help="Station private PEM")
@@ -282,13 +299,14 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             lab.add_argument("--input", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--case-id", help="Include current and future verified runs with this exact case ID")
     for tier in ("hot", "warm", "cold"):
         timer.add_argument("--" + tier, nargs=2, metavar=("ROOT", "MEDIA"))
     timer.add_argument("--warm-after", type=int, help="Days since completion")
     timer.add_argument("--cold-after", type=int, help="Days since completion")
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs", "nas"])
+    timer.add_argument("--allow-scrub", action="store_true", help="Authorize one signed lab check per scheduled contact")
     timer.add_argument("--config", type=Path, help="Remote profile. Remote schedules pause after each attempt.")
     timer.add_argument("--chunked", action="store_true", help="Use 64 MiB checkpoints for a new remote upload")
     timer.add_argument("--transfer-id", help="Existing remote transfer to verify without uploading")
@@ -384,6 +402,30 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (ValueError, TypeError, OSError, RuntimeError, KeyError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"lab-serve", "lab-sync", "lab-fleet", "lab-queue"}:
+        import sqlite3
+        import lab_network
+        try:
+            if args.command == "lab-fleet":
+                report = lab_network.fleet()
+            elif args.command == "lab-queue":
+                report = lab_network.enqueue(args.station, args.run, args.admin_key, args.admin_public)
+            else:
+                if not 1 <= args.port <= 65535:
+                    raise ValueError("Invalid lab port")
+                context = lab_network.tls(args.ca, args.cert, args.tls_key, args.command == "lab-serve")
+                if args.command == "lab-serve":
+                    with lab_network.listener(args.host, args.port, context, args.keys) as server:
+                        server.serve_forever()
+                    return 0
+                report = lab_network.sync(args.host, args.port, context, args.station, report=args.report,
+                                          admin=args.admin_public, private=args.station_key, public=args.station_public)
+            print(json.dumps(report, indent=2))
+            return 1 if report.get("status") == "review" else 0
+        except (OSError, ValueError, KeyError, AttributeError, RuntimeError, TypeError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

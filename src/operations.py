@@ -14,7 +14,7 @@ COMMANDS = """storage-catalog media-inventory media-check media-restore schedule
 chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
-lab-import lab-list lab-policy lab-succession lab-assign lab-check token-sign""".split()
+lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-fleet token-sign""".split()
 
 
 def forms():
@@ -75,6 +75,7 @@ def worker(args, pipe, secret=None):
 
 
 SCHEDULE_FIELDS = {
+    "check-in": {"config", "allow_scrub"},
     "tiering": {"case_id", "hot", "warm", "cold", "warm_after", "cold_after"},
     "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
     "media-check": {"run", "root", "media"},
@@ -122,6 +123,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         parser = choices[selector.get()]
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
+        if selector.get() == "lab-sync":
+            description.configure(text="Contact a trusted server over mutual TLS. To authorize one signed scrub, supply "
+                                  "the pinned administrator public key and station signing key pair. Omit all three for contact only.")
         if selector.get() == "lab-succession":
             description.configure(text="Reserve a separate offline recovery public key. Rotation requires the current "
                                   "administrator. Recovery requires the reserve. Both require a new key pair and clear "
@@ -142,7 +146,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         visible = {"action"}
         if scheduled:
             if action in SCHEDULE_FIELDS:
-                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days", "chunked"})
+                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days", "chunked", "allow_scrub"})
                 visible |= SCHEDULE_FIELDS[action] | {"name", "at_utc", "delay", "every"}
             elif action in {"pause", "resume", "acknowledge"}:
                 visible.add("name")
@@ -150,6 +154,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
                                   "Leave both empty for the next scheduler poll. One run ID per line. "
                                   "Uploads pause after one attempt. Remote checks pause on failure. Stop all runners before acknowledging a crash.")
+            if action == "check-in":
+                description.configure(text="Select a protected JSON lab profile. Allow scrub opts in to one "
+                                      "administrator-signed integrity check per contact. Failures pause the job.")
             if action == "tiering":
                 description.configure(text="Copies current and future successful packages for this case. Enter folder | media ID. "
                                       "Ages are measured from completion. Earlier copies and held originals remain intact.")
@@ -210,7 +217,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             values = [(a, get()) for a, get in fields]
             if selector.get() == "schedule":
                 action = dict((a.dest, v) for a, v in values)["action"]
-                required = SCHEDULE_FIELDS.get(action, set()) - {"days", "chunked"}
+                required = SCHEDULE_FIELDS.get(action, set()) - {"days", "chunked", "allow_scrub"}
                 for a, value in values:
                     if a.dest in required | {"name"} and not value.strip():
                         raise ValueError(f"Enter {a.dest}")

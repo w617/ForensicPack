@@ -153,7 +153,83 @@ def lab_dialog(parent, store=None):
         buttons[action].pack(side="left", padx=(0, 8))
     from operations import operations
     ttk.Button(bar, text="Admin keys", command=lambda: operations(win, initial="lab-succession")).pack(side="left")
+    ttk.Button(filter_bar, text="Fleet", command=lambda: fleet_window(win, store)).pack(side="right", padx=6)
     query.trace_add("write", render)
     tree.bind("<<TreeviewSelect>>", show)
     refresh()
+    return win
+
+
+def fleet_window(parent, store):
+    from lab_network import fleet
+    from lab_registry import register
+    from operations import operations
+    win = tk.Toplevel(parent)
+    win.title("ForensicPack • Lab fleet")
+    win.geometry("1000x630")
+    panel = ttk.Frame(win, padding=16)
+    panel.pack(fill="both", expand=True)
+    summary = tk.StringVar(win)
+    ttk.Label(panel, text="Lab fleet", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+    ttk.Label(panel, textvariable=summary, wraplength=900).pack(anchor="w", pady=6)
+    bar = ttk.Frame(panel)
+    bar.pack(fill="x", pady=6)
+    ttk.Button(bar, text="Check in", command=lambda: operations(win, "lab-sync")).pack(side="left")
+    ttk.Button(bar, text="Schedule contact", command=lambda: operations(
+        win, "schedule", preset={"action": "check-in"})).pack(side="left", padx=6)
+    tabs = ttk.Notebook(panel)
+    tabs.pack(fill="both", expand=True)
+    trees = []
+    for label, columns in (("Workstations", ("Station", "Last contact UTC", "Active key SHA-256")),
+                           ("Reported packages", ("Station", "Run", "Status", "Content", "Received UTC")),
+                           ("Integrity jobs", ("Station", "Run", "Job", "Result", "Completed UTC"))):
+        tree = ttk.Treeview(tabs, columns=columns, show="headings", selectmode="browse", style="Runs.Treeview")
+        for name in columns:
+            tree.heading(name, text=name, anchor="w")
+            width = 500 if name.startswith("Active") else 220 if name in ("Run", "Job") else 140
+            tree.column(name, width=width, minwidth=65, anchor="w")
+        trees.append(tree)
+        tabs.add(tree, text=label)
+
+    def queue_job():
+        chosen = trees[1].selection()
+        if chosen:
+            row = trees[1].item(chosen[0], "values")
+            operations(win, "lab-queue", preset={"station": row[0], "run": row[1]})
+        else:
+            tabs.select(1)
+            messagebox.showinfo("Queue check", "Select a reported package first.", parent=win)
+
+    ttk.Button(bar, text="Queue selected package check", command=queue_job).pack(side="right")
+    ttk.Label(panel, text="Contact is a recorded event, not proof of continued availability. "
+              "Displays up to 500 recent jobs. Local records refresh every 30 seconds.").pack(anchor="w", pady=8)
+
+    def refresh():
+        previous = [t.selection() for t in trees]
+        for tree in trees:
+            tree.delete(*tree.get_children())
+        try:
+            data = fleet(store)
+            reports = register(store=store)
+            for row in data["stations"]:
+                trees[0].insert("", "end", iid=row["station"], values=(row["station"], row["last_contact"] or "Never", row["key"]))
+            for row in reports:
+                trees[1].insert("", "end", iid=row["station"] + ":" + row["run"], values=(
+                    row["station"], row["run"], row["status"], row["content_check"], row["received"][:19]))
+            for row in data["jobs"]:
+                trees[2].insert("", "end", iid=row["job"], values=(
+                    row["station"], row["run"], row["job"], row["status"], (row["completed"] or "")[:19]))
+            for tree, selected in zip(trees, previous):
+                if selected and tree.exists(selected[0]):
+                    tree.selection_set(selected[0])
+            summary.set(f"{len(data['stations'])} enrolled   •   {len(reports)} reported packages   •   "
+                        f"{sum(j['status'] == 'pending' for j in data['jobs'])} pending in recent jobs")
+        except ERRORS as exc:
+            summary.set(f"Fleet unavailable • {exc}")
+
+    def auto():
+        refresh()
+        win.after(30000, auto)
+    ttk.Button(bar, text="Refresh", command=refresh).pack(side="right", padx=6)
+    auto()
     return win
