@@ -54,6 +54,32 @@ def check(dist):
         report = json.loads(invoke(*args))
         if report.get("content_status") != "verified" or report.get("members") != 1:
             raise RuntimeError("Expected one verified synthetic member")
+        # Independent offline fixture for the v1 wire format, without sender history.
+        objects, restored = root / "objects", root / "restored"
+        objects.mkdir()
+        index = root / "index.json"
+        data = archive.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        obj = "a" * 32
+        (objects / obj).write_bytes(data)
+        index.write_text(json.dumps({
+            "schema": "org.forensicpack.chunk-index/v1", "block": 64 * 1024 * 1024,
+            "id": "b" * 32, "manifest_sha256": digest.lower(),
+            "volumes": [{"name": archive.name, "size": len(data), "sha": sha,
+                         "chunks": [{"object_id": obj, "sha": sha}]}],
+        }), encoding="utf-8")
+        recover = (verifier, "chunk-recover", "--input", index, "--index-sha256",
+                   hashlib.sha256(index.read_bytes()).hexdigest(), "--chunks", objects, "--output", restored,
+                   "--manifest", manifest)
+        retained = manifest.read_bytes()
+        manifest.write_bytes(retained + b" ")
+        invoke(*recover, expected=1)
+        if restored.exists():
+            raise RuntimeError("Published recovery despite manifest mismatch")
+        manifest.write_bytes(retained)
+        result = json.loads(invoke(*recover))
+        if result["delivery"]["content_status"] != "verified" or (restored / archive.name).read_bytes() != data:
+            raise RuntimeError("Packaged recovery failed member or byte checks")
         with archive.open("ab") as stream:
             stream.write(b"deliberate synthetic damage")
         if b"mismatched archive" not in invoke(*args, expected=1):

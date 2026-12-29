@@ -677,3 +677,11 @@ On a fresh workstation use chunk-recover --input portable.json --index-sha256 DI
 Linux display-enabled regression with large tests passed 384 tests. Four Windows-only tests skipped. Covered disconnected history, incorrect digest, missing and damaged chunks, unsafe names, destination conflicts, SFTP loopback and HTTPS S3 emulator. Ruff passed. Live providers and native CI for this change remain pending.
 
 Local Linux PyInstaller directory build restored a synthetic archive byte for byte without sender history, rejected a wrong pin and refused an existing output. The initial test used a reduced block size that the packaged verifier correctly rejected. The successful run used the production 64 MiB setting.
+
+### Verify recovered evidence before publication
+
+In Operations → chunk-recover, the CLI or the standalone verifier, select --manifest to require single-volume member verification before publishing. The independently retained index digest binds the expected manifest SHA-256. Add --trusted-public-key and --signature together to authenticate the exact manifest bytes. Optional --signer-chain, --trust-roots and --crls use the existing offline certificate policy. Use --ask-password for encrypted packages. A pinned key alone does not establish an operator's identity.
+
+Acceptance requires the restored bytes to match and all requested checks to pass in staging. A wrong signature or member hash must leave no destination. Omitting --manifest preserves volume-only recovery including split volumes. The native build check now also exercises offline chunk recovery and refuses an altered manifest before publication.
+
+Linux regression passed 384 tests with four Windows-only skips. Targeted ECDSA recovery passed and rejected a wrong signature and a wrong member hash with matching index and manifest digests. Packaged Linux desktop and verifier passed the synthetic native round trip, altered manifest and damaged archive checks. Ruff and whitespace checks passed. Windows and macOS execution of these new checks remains pending.

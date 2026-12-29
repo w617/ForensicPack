@@ -14,9 +14,9 @@ def main(argv=None):
         recovery_arguments(parser)
         args = parser.parse_args(argv[1:])
         try:
-            print(json.dumps(recover_args(args), indent=2))
+            print(json.dumps(recover_args(args, lambda: getpass.getpass("Archive password: ")), indent=2))
             return 0
-        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, EOFError, RecursionError) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
     parser = argparse.ArgumentParser(description="ForensicPack offline recipient verification",

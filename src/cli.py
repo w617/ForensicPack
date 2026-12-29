@@ -442,10 +442,10 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         from chunk_recovery import export_index, recover_args
         try:
             report = (export_index(args.run, args.remote, args.transfer_id, args.output)
-                      if args.command == "chunk-export" else recover_args(args))
+                      if args.command == "chunk-export" else recover_args(args, read_secret))
             print(json.dumps(report, indent=2))
             return 0
-        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError, sqlite3.Error) as exc:
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, EOFError, RecursionError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

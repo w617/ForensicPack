@@ -79,7 +79,15 @@ def export_index(run, remote, transfer_id, output):
             "notice": "Keep this SHA-256 independently of the index. Protect archive filenames."}
 
 
-def recover(index_path, pin, output, *, chunks=None, config=None, remote=None):
+def recover(index_path, pin, output, *, chunks=None, config=None, remote=None,
+            manifest=None, password=None, trusted_public_key=None, signature=None,
+            signer_chain=None, trust_roots=None, crls=None):
+    trust = dict(trusted_public_key=trusted_public_key, signature=signature,
+                 signer_chain=signer_chain, trust_roots=trust_roots, crls=crls)
+    if manifest is None and (password is not None or any(v is not None for v in trust.values())):
+        raise ValueError("Supply --manifest for content and signer verification")
+    if (signature is None) != (trusted_public_key is None):
+        raise ValueError("Supply both the trusted public key and signature")
     if not stat.S_ISREG(_identity(index_path)[2]):
         raise ValueError("Require a regular index file")
     with index_path.open("rb") as stream:
@@ -88,6 +96,8 @@ def recover(index_path, pin, output, *, chunks=None, config=None, remote=None):
         raise ValueError("Recovery index does not match independent SHA-256")
     index = json.loads(raw)
     _validate(index)
+    if manifest is not None and len(index["volumes"]) != 1:
+        raise ValueError("Member verification requires a single volume")
     output = output.absolute()
     for path in (output.parent, *output.parent.parents):
         _identity(path)
@@ -117,12 +127,23 @@ def recover(index_path, pin, output, *, chunks=None, config=None, remote=None):
             remote_chunks.process_volume(None, transfer, record, i, volume["size"], None,
                                          stage / volume["name"], volume["sha"], scratch,
                                          upload=False, restore=True, mapping=volume["chunks"])
+        extra = {}
+        if manifest is not None:
+            from case_workflow import verify_delivery
+            extra["delivery"] = verify_delivery(manifest, stage, index["manifest_sha256"], password, **trust)
         publish_new(stage, output)
-    return {"status": "volume_hashes_verified", "bytes": record["checked_bytes"],
+    return {**extra, "status": "volume_hashes_verified", "bytes": record["checked_bytes"],
             "manifest_sha256": index["manifest_sha256"], "volumes": len(index["volumes"])}
 
 
 def recovery_arguments(parser):
+    parser.add_argument("--manifest", type=Path, help="Verify single-volume contents before publishing")
+    parser.add_argument("--ask-password", action="store_true")
+    parser.add_argument("--trusted-public-key", type=Path, help="Independent signer PEM public key")
+    parser.add_argument("--signature", type=Path, help="Detached manifest signature")
+    parser.add_argument("--signer-chain", type=Path)
+    parser.add_argument("--trust-roots", type=Path)
+    parser.add_argument("--crls", type=Path)
     parser.add_argument("--input", type=Path, required=True, help="Portable chunk index")
     parser.add_argument("--index-sha256", required=True, help="Independently retained index digest")
     parser.add_argument("--output", type=Path, required=True, help="New isolated output directory")
@@ -131,6 +152,11 @@ def recovery_arguments(parser):
     parser.add_argument("--remote", help="SFTP or S3 profile and prefix, excluding transfer ID")
 
 
-def recover_args(args):
+def recover_args(args, read_secret):
+    if args.ask_password and args.manifest is None:
+        raise ValueError("Supply --manifest with --ask-password")
     return recover(args.input, args.index_sha256, args.output, chunks=args.chunks,
-                   config=args.config, remote=args.remote)
+                   config=args.config, remote=args.remote, manifest=args.manifest,
+                   password=read_secret() if args.ask_password else None,
+                   trusted_public_key=args.trusted_public_key, signature=args.signature,
+                   signer_chain=args.signer_chain, trust_roots=args.trust_roots, crls=args.crls)

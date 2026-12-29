@@ -662,6 +662,9 @@ def test_portable_chunk_index(package, tmp_path, monkeypatch):
     raw = index.read_bytes()
     pin = hashlib.sha256(raw).hexdigest()
     assert b"sensitive-profile" not in raw and b"lab:bucket" not in raw and str(tmp_path).encode() not in raw
+    from history import HistoryStore
+    manifest = tmp_path / "recipient.json"
+    shutil.copyfile(HistoryStore().get(run)["manifest_path"], manifest)
     archive.unlink()
     (tmp_path / "appdata").rename(tmp_path / "disconnected")
     fresh = tmp_path / "recipient"
@@ -669,7 +672,31 @@ def test_portable_chunk_index(package, tmp_path, monkeypatch):
     dest = tmp_path / "verified"
     command = ["chunk-recover", "--input", str(index), "--index-sha256", pin,
                "--chunks", str(objects), "--output", str(dest)]
-    assert main(command) == 0
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP256R1())
+    public, signature = tmp_path / "trusted.pem", tmp_path / "manifest.sig"
+    public.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                     serialization.PublicFormat.SubjectPublicKeyInfo))
+    trust = ["--trusted-public-key", str(public), "--signature", str(signature)]
+    signed = command + ["--manifest", str(manifest)] + trust
+    signature.write_bytes(key.sign(b"other case", ec.ECDSA(hashes.SHA256())))
+    assert main(command + trust) == 1 and not dest.exists()
+    assert main(signed) == 1 and not dest.exists()
+    signature.write_bytes(key.sign(manifest.read_bytes(), ec.ECDSA(hashes.SHA256())))
+    # A matching index and manifest digest alone cannot establish member integrity.
+    altered = json.loads(manifest.read_bytes())
+    altered["files"][0]["hashes"]["SHA256"] = "0" * 64
+    bad_manifest = tmp_path / "wrong-member.json"
+    bad_manifest.write_text(json.dumps(altered), encoding="utf-8")
+    bad_map = json.loads(raw)
+    bad_map["manifest_sha256"] = hashlib.sha256(bad_manifest.read_bytes()).hexdigest()
+    bad_path = tmp_path / "wrong-map.json"
+    bad_path.write_text(json.dumps(bad_map), encoding="utf-8")
+    wrong = command.copy()
+    wrong[2], wrong[4] = str(bad_path), hashlib.sha256(bad_path.read_bytes()).hexdigest()
+    assert run_cli(wrong + ["--manifest", str(bad_manifest)]) == 1 and not dest.exists()
+    assert main(signed) == 0
     assert (dest / archive.name).read_bytes() == original
     assert main(command) == 1
     bad = tmp_path / "bad"

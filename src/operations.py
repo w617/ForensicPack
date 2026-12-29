@@ -48,7 +48,7 @@ def arguments(command, fields):
 def secret_prompt(args):
     if args[0] == "token-sign":
         return "Token PIN"
-    if args[0] == "verify-delivery" and "--ask-password" in args:
+    if args[0] in {"verify-delivery", "chunk-recover"} and "--ask-password" in args:
         return "Archive password"
     return None
 
@@ -125,7 +125,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
                                   "retain the reported SHA-256 separately from the index.")
         if selector.get() == "chunk-recover":
             description.configure(text="Use an independently trusted index digest. Select either the offline chunks "
-                                  "folder or a trusted profile and remote prefix. Choose a new isolated output folder.")
+                                  "folder or a trusted profile and remote prefix. Add a manifest to check members before release.")
         if selector.get() == "remote-resume":
             description.configure(text="Select the original trusted profile. Confirm all previous writers and rclone "
                                   "processes have stopped. Existing volumes must pass SHA-256 readback.")
