@@ -174,6 +174,19 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_argument("--hold", choices=["on", "off"], required=True)
     policy.add_argument("--retain-until", default="", help="Inclusive UTC date YYYY-MM-DD")
     policy.add_argument("--reason", required=True)
+    for op, description in (
+        ("media-inventory", "Compare mounted package directories with retained placements"),
+        ("media-check", "Verify replica volume digests without changing the copy"),
+        ("media-restore", "Recover a verified replica to a new directory"),
+    ):
+        media = sub.add_parser(op, help=description)
+        media.add_argument("--root", type=Path, required=True)
+        media.add_argument("--media", required=True)
+        if op == "media-check":
+            media.add_argument("--run", action="append", required=True)
+        if op == "media-restore":
+            media.add_argument("--run", required=True)
+            media.add_argument("--output", type=Path, required=True)
     catalog = sub.add_parser("storage-catalog", help="Catalog retained packages and logical duplicate estimates")
     catalog.add_argument("--cross-case", action="store_true", help="Explicitly include cross-case duplicate estimates")
     catalog.add_argument("--target", action="append", nargs=2, metavar=("TIER", "PATH"), default=[])
@@ -248,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             lab.add_argument("--input", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "scrub", "replicate", "remote", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "scrub", "media-check", "replicate", "remote", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs", "nas"])
     timer.add_argument("--config", type=Path, help="Remote profile. Remote schedules pause after each attempt.")
     timer.add_argument("--remote", help="SFTP or S3 profile:prefix")
@@ -389,6 +402,22 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(json.dumps(report, indent=2))
             return 0
         except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in {"media-inventory", "media-check", "media-restore"}:
+        import sqlite3
+        from media_inventory import inventory, check_media, restore
+        try:
+            if args.command == "media-inventory":
+                report = inventory(args.root, args.media)
+            elif args.command == "media-check":
+                report = check_media(args.run, args.root, args.media)
+            else:
+                report = restore(args.run, args.root, args.media, args.output)
+            print(json.dumps(report, indent=2))
+            return 1 if report["status"] == "review" else 0
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 

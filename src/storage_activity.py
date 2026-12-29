@@ -33,6 +33,10 @@ def activity(store):
                 report = json.loads(r["envelope"])["report"]
                 rows.append((r["received"], "Lab report", r["station"], "accepted",
                              {"key": r["fingerprint"], "reported_by_station": report}))
+        if "media_checks" in tables:
+            for r in db.execute("SELECT * FROM media_checks ORDER BY checked DESC LIMIT 200"):
+                data = json.loads(r["receipt"])
+                rows.append((r["checked"], "Media check", r["run"], data["status"], data))
         if "placements" in tables:
             for r in db.execute("SELECT * FROM placements ORDER BY checked DESC LIMIT 200"):
                 data = json.loads(r["receipt"])

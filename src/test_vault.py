@@ -190,3 +190,71 @@ def test_deferred_remote(package, tmp_path, monkeypatch):
     with HistoryStore().connect() as db:
         assert db.execute("SELECT count(*) FROM local_schedule WHERE state='paused'").fetchone()[0] == 2
     assert len(sends) == 1
+
+
+def test_media_recovery_and_schedule(package, tmp_path):
+    from history import HistoryStore
+    from media_inventory import inventory, restore
+    from storage_activity import activity
+    from tier_storage import place
+    run, archive = package
+    original = archive.read_bytes()
+    root = tmp_path / "nas"
+    root.mkdir()
+    marker = root / ".forensicpack-media"
+    marker.write_text("NAS1")
+    folder = Path(place(run, "nas", root, "NAS1", 0)["path"])
+    replica = folder / archive.name
+    flags = ["--root", str(root), "--media", "NAS1"]
+    assert run_cli(["media-inventory", *flags]) == 0
+    assert inventory(root, "NAS1")["entries"][0]["state"] == "present"
+    assert run_cli(["schedule", "scrub", "--name", "bad", "--run", run, *flags]) == 1
+    assert run_cli(["schedule", "media-check", "--name", "nas", "--run", run, *flags]) == 0
+    archive.unlink()
+    assert run_cli(["schedule", "tick"]) == 0
+    assert any(r[1] == "Media check" and r[3] == "verified" for r in activity(HistoryStore()))
+    out = tmp_path / "recovered"
+    assert run_cli(["media-restore", "--output", str(out), "--run", run, *flags]) == 0
+    assert (out / archive.name).read_bytes() == original == replica.read_bytes()
+    with pytest.raises(ValueError):
+        restore(run, root, "NAS1", out)
+    with pytest.raises(ValueError):
+        restore(run, root, "NAS1", root / "unsafe")
+    marker.write_text("NAS2")
+    assert run_cli(["media-check", "--run", run, *flags]) == 1
+    marker.write_text("NAS1")
+    replica.write_bytes(b"damage")
+    with HistoryStore().connect() as db:
+        db.execute("UPDATE local_schedule SET due=0")
+    assert run_cli(["schedule", "tick"]) == 1
+    with pytest.raises(ValueError):
+        restore(run, root, "NAS1", tmp_path / "failed")
+    assert not (tmp_path / "failed").exists()
+    assert replica.read_bytes() == b"damage"
+    assert not archive.exists()
+    folder.rename(root / "fp-unknown")
+    assert {r["state"] for r in inventory(root, "NAS1")["entries"]} == {"missing", "untracked"}
+
+
+def test_media_rejects_extra_and_swapped_files(package, tmp_path, monkeypatch):
+    import media_inventory
+    from tier_storage import place
+    run, archive = package
+    root = tmp_path / "mounted"
+    root.mkdir()
+    (root / ".forensicpack-media").write_text("A")
+    folder = Path(place(run, "cold", root, "A", 0)["path"])
+    extra = folder / "extra"
+    extra.write_bytes(b"unexpected")
+    assert media_inventory.check_media([run], root, "A")["status"] == "review"
+    extra.unlink()
+    digest = media_inventory.digest
+
+    def swap(path):
+        value = digest(path)
+        (root / ".forensicpack-media").write_text("B")
+        return value
+
+    monkeypatch.setattr(media_inventory, "digest", swap)
+    assert media_inventory.check_media([run], root, "A")["status"] == "review"
+    assert (folder / archive.name).read_bytes() == archive.read_bytes()

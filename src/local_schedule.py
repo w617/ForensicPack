@@ -35,7 +35,7 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "scrub", "replicate", "remote", "collect"):
+        if action in ("watch", "scrub", "media-check", "replicate", "remote", "collect"):
             due = first_due(args)
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
@@ -53,6 +53,14 @@ def schedule(args):
                 for run in args.run:
                     store.get(run)
                 config = {"run": args.run}
+                if action == "scrub" and (args.root or args.media or args.tier):
+                    raise ValueError("Use schedule media-check for mounted replicas")
+                if action == "media-check":
+                    from tier_storage import medium
+                    if not args.root or not args.media:
+                        raise ValueError("Supply --root and --media for replica checks")
+                    medium(args.root, args.media)
+                    config.update(check_root=str(args.root.absolute()), media=args.media)
                 if action == "remote":
                     from remote_storage import client
                     if not args.config or not args.remote or len(args.run) != 1:
@@ -110,6 +118,9 @@ def tick(store):
             elif "inbox" in config:
                 from lab_registry import collect
                 result = collect(config["inbox"], config["keys"], store=store)
+            elif "check_root" in config:
+                from media_inventory import check_media
+                result = check_media(config["run"], config["check_root"], config["media"])
             elif "tier" in config:
                 from tier_storage import replicate
                 result = replicate(config)

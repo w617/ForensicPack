@@ -10,7 +10,7 @@ from tkinter.scrolledtext import ScrolledText
 
 from cli import build_parser, run_cli
 
-COMMANDS = """storage-catalog schedule watch-once scrub set-case-policy vault-store vault-restore
+COMMANDS = """storage-catalog media-inventory media-check media-restore schedule watch-once scrub set-case-policy vault-store vault-restore
 remote-send remote-restore replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
@@ -74,6 +74,7 @@ def worker(args, pipe, secret=None):
 
 SCHEDULE_FIELDS = {
     "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
+    "media-check": {"run", "root", "media"},
     "remote": {"run", "config", "remote"}, "replicate": {"run", "root", "media", "tier", "days"},
 }
 LABELS = {"at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
