@@ -243,6 +243,13 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("ntfs-verify", help="Verify a companion against an independent index digest")
     check.add_argument("--input", type=Path, required=True)
     check.add_argument("--index-sha256", required=True)
+    succession = sub.add_parser("lab-succession", help="Enroll an offline recovery key or replace the lab administrator")
+    succession.add_argument("action", choices=["reserve", "rotate-admin", "recover-admin"])
+    succession.add_argument("--signing-key", type=Path, required=True, help="Current admin key or reserved key for recovery")
+    succession.add_argument("--successor-public", type=Path, required=True, help="New reserve or new administrator PEM")
+    succession.add_argument("--successor-key", type=Path, help="New administrator private key for acceptance")
+    succession.add_argument("--expected-head", required=True)
+    succession.add_argument("--reason", required=True)
     policy = sub.add_parser("lab-policy", help="Manage the local registry authority and station signing keys")
     policy.add_argument("action", choices=["status", "initialize", "enroll", "rotate", "revoke"])
     policy.add_argument("--admin-key", type=Path)
@@ -375,11 +382,15 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"lab-assign", "lab-check", "lab-list", "lab-import", "lab-export", "lab-policy"}:
+    if args.command in {"lab-succession", "lab-assign", "lab-check", "lab-list", "lab-import", "lab-export", "lab-policy"}:
         import sqlite3
         from lab_registry import export_report, ingest, register
         try:
-            if args.command == "lab-assign":
+            if args.command == "lab-succession":
+                from lab_policy import succession
+                report = succession(args.action, args.signing_key, args.successor_public,
+                                    args.expected_head, args.reason, args.successor_key)
+            elif args.command == "lab-assign":
                 from lab_assignment import issue
                 report = issue(args.station, args.run, args.admin_key, args.admin_public, args.output)
             elif args.command == "lab-check":

@@ -53,6 +53,8 @@ def lab_dialog(parent, store=None):
         lines = []
         if state.get("managed"):
             lines.extend([f"Administrator SHA-256   {state['administrator']}", f"Policy head   {state['head']}"])
+            if state.get("recovery"):
+                lines.append(f"Offline recovery SHA-256   {state['recovery']}")
             if tree.selection():
                 entry = state["events"][int(tree.selection()[0]) - 1]
                 station = entry["station"]
@@ -149,6 +151,8 @@ def lab_dialog(parent, store=None):
                           ("revoke", "Revoke"), ("import", "Import report")):
         buttons[action] = ttk.Button(bar, text=label, command=lambda a=action: act(a))
         buttons[action].pack(side="left", padx=(0, 8))
+    from operations import operations
+    ttk.Button(bar, text="Admin keys", command=lambda: operations(win, initial="lab-succession")).pack(side="left")
     query.trace_add("write", render)
     tree.bind("<<TreeviewSelect>>", show)
     refresh()

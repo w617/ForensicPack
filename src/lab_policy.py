@@ -1,4 +1,5 @@
 """Local lab authority. Protect the registry and provision its initial administrator offline."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -48,13 +49,38 @@ def read_state(db):
         return {"managed": False}
     authority, = db.execute("SELECT pem,head FROM lab_authority").fetchall()
     state = {"managed": True, "administrator": public_id(authority[0]), "head": None, "stations": {}, "events": []}
+    active = authority[0]
+    reserve = None
     for seq, raw, signature in db.execute("SELECT seq,event,signature FROM lab_changes ORDER BY seq"):
-        verify_pem(raw, signature, authority[0])
         event = json.loads(raw)
+        action = event["action"]
+        signer = reserve if action == "recover-admin" else active
+        if not signer:
+            raise ValueError("No recovery authority enrolled")
+        verify_pem(raw, signature, signer)
         if (event["schema"] != SCHEMA or event["previous"] != state["head"]
                 or seq != len(state["events"]) + 1 or seq != event["sequence"]):
             raise ValueError("Lab policy sequence or link mismatch")
-        _apply(state, event)
+        if action in SUCCESSION:
+            if not state["events"] or event["station"] is not None or canonical(event) != raw:
+                raise ValueError("Invalid authority transition")
+            new = event["public"].encode("ascii")
+            key = public_id(new)
+            if event["key"] != key or any(e["key"] == key for e in state["events"]):
+                raise ValueError("Require a fresh authority key")
+            if action == "reserve":
+                reserve = new
+                state["recovery"] = key
+            else:
+                change = dict(event)
+                proof = base64.b64decode(change.pop("acceptance"), validate=True)
+                verify_pem(ACCEPT + canonical(change), proof, new)
+                active = new
+                state["administrator"] = key
+                reserve = None
+                state.pop("recovery", None)
+        else:
+            _apply(state, event)
         state["events"].append(event)
         state["head"] = hashlib.sha256(raw).hexdigest()
     if not state["events"] or state["head"] != authority[1]:
@@ -119,4 +145,36 @@ def change(action, private, public, reason, station=None, workstation=None, *, s
         verify_pem(raw, signature, pem)
         db.execute("INSERT INTO lab_changes VALUES(?,?,?)", (event["sequence"], raw, signature))
         db.execute("UPDATE lab_authority SET head=?", (hashlib.sha256(raw).hexdigest(),))
+        return read_state(db)
+
+
+SUCCESSION = ("reserve", "rotate-admin", "recover-admin")
+ACCEPT = b"ForensicPack administrator acceptance v1\0"
+
+
+def succession(action, signing_key, successor_public, head, reason, successor_key=None, *, store=None):
+    """The current administrator signs reserve or rotation. Only a prior reserve signs recovery."""
+    from cryptography.hazmat.primitives import serialization
+    lab_roles.require("Administer")
+    if action not in SUCCESSION or not reason.strip() or len(reason) > 250 or not reason.isprintable():
+        raise ValueError("Choose a transition and enter a printable reason of 1–250 characters")
+    if (action == "reserve") != (successor_key is None):
+        raise ValueError("Supply the successor private key only for rotation or recovery")
+    public = serialization.load_pem_public_key(Path(successor_public).read_bytes())
+    pem = public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    with (store or HistoryStore()).connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = read_state(db)
+        if not head or state.get("head") != head:
+            raise ValueError("Supply the current independently retained policy head")
+        event = dict(schema=SCHEMA, sequence=len(state["events"]) + 1, previous=head, utc=utc_now(),
+                     station=None, action=action, key=public_id(pem), public=pem.decode("ascii"), reason=reason.strip())
+        if successor_key is not None:
+            proof = sign_bytes(ACCEPT + canonical(event), successor_key)
+            event["acceptance"] = base64.b64encode(proof).decode("ascii")
+        raw = canonical(event)
+        signature = sign_bytes(raw, signing_key)
+        db.execute("INSERT INTO lab_changes VALUES(?,?,?)", (event["sequence"], raw, signature))
+        db.execute("UPDATE lab_authority SET head=?", (hashlib.sha256(raw).hexdigest(),))
+        # Replay all signatures before commit. Failure rolls back both writes.
         return read_state(db)

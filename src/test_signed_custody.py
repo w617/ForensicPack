@@ -274,3 +274,31 @@ def test_lab_window(setup, monkeypatch):
         assert not tree.get_children() and buttons["Import report"].instate(["disabled"])
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_administrator_succession(setup, tmp_path, recover):
+    from cryptography.hazmat.primitives import serialization as pem
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from lab_policy import change, status, succession, public_id
+    store, _, (old, reserve) = setup
+    new = ec.generate_private_key(ec.SECP256R1())
+    secret, public = tmp_path / "next.key", tmp_path / "next.pem"
+    secret.write_bytes(new.private_bytes(pem.Encoding.PEM, pem.PrivateFormat.PKCS8, pem.NoEncryption()))
+    public.write_bytes(new.public_key().public_bytes(pem.Encoding.PEM, pem.PublicFormat.SubjectPublicKeyInfo))
+    init = change("initialize", *old, "initial", store=store)
+    state = succession("reserve", old[0], reserve[1], init["head"], "escrow", store=store)
+    action = "recover-admin" if recover else "rotate-admin"
+    signer, other = (reserve, old) if recover else (old, reserve)
+    for key, proof, head in ((other[0], secret, state["head"]), (signer[0], old[0], state["head"]),
+                             (signer[0], secret, init["head"])):
+        with pytest.raises(ValueError):
+            succession(action, key, public, head, "invalid", proof, store=store)
+        assert status(store) == state
+    result = succession(action, signer[0], public, state["head"], "replacement", secret, store=store)
+    assert "recovery" not in result and result["administrator"] == public_id(public.read_bytes())
+    with pytest.raises(ValueError):
+        change("enroll", *old, "retired key", "station", reserve[1], store=store)
+    with pytest.raises(ValueError):
+        succession("reserve", secret, old[1], result["head"], "reuse", store=store)
+    assert status(store) == result
