@@ -304,6 +304,14 @@ def build_parser() -> argparse.ArgumentParser:
             lab.add_argument("--output", type=Path, required=True)
         else:
             lab.add_argument("--input", type=Path, required=True)
+    tape = sub.add_parser("tape-library", help="External mtx inventory or one explicit barcode-checked load")
+    tape.add_argument("action", choices=["status", "load", "reconcile"])
+    tape.add_argument("--device", required=True)
+    tape.add_argument("--mtx", type=Path, required=True, help="Absolute path to a trusted system mtx")
+    tape.add_argument("--drive", type=int)
+    tape.add_argument("--slot", type=int)
+    tape.add_argument("--barcode")
+    tape.add_argument("--exclusive-control", action="store_true", help="Confirm all other writers and movers stopped")
     service = sub.add_parser("scheduler-service", help="Review, query or register a per-user native scheduler")
     service.add_argument("action", choices=["plan", "status", "register"])
     service.add_argument("--apply", action="store_true", help="Register and enable due jobs for the current user")
@@ -368,6 +376,20 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     read_secret = secret_reader or prompt_secret
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "tape-library":
+        import sqlite3
+        from tape_library import changer, control
+        try:
+            if args.action != "status" and not args.exclusive_control:
+                raise ValueError("Confirm physical access and exclusive control before moving or reconciling")
+            result = control(args.action, args.device, changer(args.device, args.mtx), slot=args.slot,
+                             drive=args.drive, barcode=args.barcode, confirm=args.exclusive_control)
+            print(json.dumps(result, indent=2))
+            return 0
+        except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "scheduler-service":
         import subprocess

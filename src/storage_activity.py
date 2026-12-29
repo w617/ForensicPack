@@ -42,6 +42,10 @@ def activity(store):
             for r in db.execute("SELECT * FROM media_checks ORDER BY checked DESC LIMIT 200"):
                 data = json.loads(r["receipt"])
                 rows.append((r["checked"], "Media check", r["run"], data["status"], data))
+        if "tape_moves" in tables:
+            for r in db.execute("SELECT * FROM tape_moves ORDER BY started DESC LIMIT 200"):
+                rows.append((r["checked"] or r["started"], "Changer", r["barcode"],
+                             "review" if r["state"] == "pending" else r["state"], dict(r)))
         if "placements" in tables:
             for r in db.execute("SELECT * FROM placements ORDER BY checked DESC LIMIT 200"):
                 data = json.loads(r["receipt"])
