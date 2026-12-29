@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.4.0 — 29-Dec-2026 — Integrity hardening, portable recovery and managed lab
+
+### Forensic integrity
+- Export a pinned chunk map (chunk-export) and recover verified archive volumes on a fresh workstation without sender history (chunk-recover), from an offline chunk folder or a trusted remote profile. Optionally verify the manifest, its signature, pinned certificate chain and offline CRLs, and every member before publishing.
+- Verify numbered 7z sets without a combined archive: contiguous sequence, exact volume inventory and digests on both sides; gapped, missing, extra or altered volumes are refused.
+- Sign retained manifests with an optional PKCS#11 RSA token; bind recovery signatures to retained bytes and validate NTFS companion metadata.
+- NTFS companions preserve creation and last-write FILETIME ticks and in-tree hard links; restore builds links between new staged copies and verifies times and link identity before publishing. Windows Python 3.10/3.11 fall back to st_ctime_ns for creation time.
+- macOS packaged verifier translates the fixed /var and /tmp system aliases to /private before destination symlink checks.
+
+### Managed lab (optional, offline first)
+- Administrator succession: reserve, rotate-admin and recover-admin with a pre-enrolled offline recovery key and replayed signature checks.
+- Signed workstation integrity assignments (24-hour validity, station acceptance proof, signed receipts) and an opt-in mutually authenticated TLS lab server with fleet view.
+- Administrator-signed policy/audit snapshot export and offline replay (lab-snapshot / lab-verify-snapshot). --station-keys reverifies workstation report, receipt and assignment signatures against separately supplied keys; rotated station keys are supported.
+- Windows directory roles preview for SID-based GPO enforcement; optional Windows LabRoles policy on managed hosts.
+
+### Storage automation
+- Case-based tiering to labelled hot/warm/cold roots with verified placement, media-label and free-space checks, and failure pauses. No automatic removal, including after retention expiry.
+- Mounted replica inventory, scheduled independent scrubs and restore of verified copies; destination isolation for storage tests.
+- Verify existing SFTP and S3 replicas without re-upload, resume interrupted uploads with pinned profiles and per-volume readback, and checkpoint optional remote transfers at 64 MiB boundaries.
+- Robotic tape library adapter (external mtx): status, barcode-checked load and reconciliation with a movement journal and no automatic retry.
+- Desktop storage health: replica health table, alerts-only filter, capacity readout, three-step chunk recovery wizard and storage activity shortcuts.
+
+### Desktop, scheduling and packaging
+- UTC calendar and date-based scheduling; focused Operations forms, masked token PIN and encrypted delivery prompts.
+- Native Debian .deb and tarball builds with signed checksum verification; optional per-user native scheduler plan/status/register; native build acceptance in CI.
+- CI development builds for Windows, Linux and macOS include the standalone recipient verifier.
+
 ## 2.3.5 — 09-Dec-2026 — Intelligent live performance
 
 - Preserve configured job/hash maxima and conservative volume-based job limits; serialize 7z extraction-verification packaging. Bound aggregate file hashing across jobs and 7z creation threads at launch.

@@ -13,6 +13,20 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.4.0
+
+ForensicPack 2.4.0 hardens evidence integrity and adds optional managed-lab and unattended storage workflows. Existing packaging, hashing and verification policies are unchanged.
+
+Portable recovery: export a pinned chunk map and restore verified archive volumes on a fresh workstation without sender history. Optional manifest, signature and member checks run before anything is published. Numbered 7z sets are verified volume by volume with exact inventory and digests.
+
+NTFS companions now preserve creation and last-write FILETIME ticks and in-tree hard links. The packaged macOS verifier handles the /var and /tmp system aliases. Retained manifests can be signed with an optional PKCS#11 RSA token.
+
+Managed lab (optional): administrator succession with an offline recovery key, signed workstation integrity assignments, an opt-in mutual-TLS lab server with fleet view, signed policy/audit snapshots with independent workstation signature reverification (--station-keys), and Windows directory role previews.
+
+Storage automation: case-based hot/warm/cold tiering with retention safeguards, mounted replica inventory and independent scrubs, SFTP/S3 replica checks and resumable uploads, and an external mtx tape library adapter. The desktop adds a storage health view, alerts filter, capacity readout and three-step recovery wizard.
+
+See [release notes](RELEASE_NOTES.md) for validation and operational limitations.
+
 ## Significant changes — v2.3.5
 
 Quiet, Balanced and Turbo can be selected during packaging. All live modes respect the configured maximum and conservative storage-volume cap (one job for shared or unknown devices, at most two otherwise). 7z sessions requiring extraction-based member verification are sequential. These are volume identity heuristics, not physical-disk topology detection.
