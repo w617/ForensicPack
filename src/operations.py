@@ -84,7 +84,7 @@ LABELS = {"at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "De
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
 
-def operations(parent, initial="storage-catalog", first_run=""):
+def operations(parent, initial="storage-catalog", first_run="", receipt=None):
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Operations")
     win.geometry(f"900x{min(780, win.winfo_screenheight()-90)}")
@@ -120,6 +120,9 @@ def operations(parent, initial="storage-catalog", first_run=""):
         parser = choices[selector.get()]
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
+        if selector.get() == "remote-resume":
+            description.configure(text="Select the original trusted profile. Confirm all previous writers and rclone "
+                                  "processes have stopped. Existing volumes must pass SHA-256 readback.")
         show(parser.format_help())
         status.configure(text="Ready")
         scheduled = selector.get() == "schedule"
@@ -160,6 +163,8 @@ def operations(parent, initial="storage-catalog", first_run=""):
                     widget.bind("<<ComboboxSelected>>", lambda e: render(action=e.widget.get()))
             else:
                 var = tk.StringVar(form)
+                if receipt and selector.get() == initial and a.dest in ("run", "remote", "transfer_id"):
+                    var.set(receipt["id" if a.dest == "transfer_id" else a.dest])
                 if scheduled and a.dest == "at_utc":
                     var.set(first_run)
                 if scheduled and a.dest == "every":

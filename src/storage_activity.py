@@ -27,6 +27,11 @@ def activity(store):
         if "remote_attempts" in tables:
             for r in db.execute("SELECT * FROM remote_attempts ORDER BY updated DESC LIMIT 200"):
                 data = json.loads(r["details"])
+                data["resume_available"] = (
+                    "upload_progress" in tables and data["operation"] in ("send", "resume")
+                    and r["status"] in ("incomplete", "review")
+                    and db.execute("SELECT 1 FROM upload_progress WHERE id=? AND attempt=?",
+                                   (data["id"], r["attempt"])).fetchone() is not None)
                 rows.append((r["updated"], data["operation"].title(), data["run"], r["status"], data))
         if "lab_reports" in tables and can_view():
             for r in db.execute("SELECT * FROM lab_reports ORDER BY received DESC LIMIT 200"):
@@ -85,12 +90,33 @@ def monitor(app):
     detail.pack(fill="x", padx=20, pady=(0, 18))
     rows = []
 
+    def open_remote(command):
+        selection = tree.selection()
+        if selection:
+            record = rows[int(selection[0])][4]
+            dialog = operations(win, initial=command, receipt=record)
+            dialog.bind("<Destroy>", lambda e: win.after_idle(refresh)
+                        if e.widget is dialog and win.winfo_exists() else None, add="+")
+
+    shortcuts = {}
+    for command, label in (("remote-resume", "Resume upload"), ("remote-check", "Check copy"),
+                           ("remote-restore", "Restore copy")):
+        button = ttk.Button(tools, text=label, command=lambda cmd=command: open_remote(cmd))
+        shortcuts[command] = button
+
     def show(_=None):
         selection = tree.selection()
+        for button in shortcuts.values():
+            button.pack_forget()
         detail.configure(state="normal")
         detail.delete("1.0", "end")
         if selection:
             record = rows[int(selection[0])]
+            data = record[4]
+            if "resume_available" in data:
+                for command, button in shortcuts.items():
+                    if command != "remote-resume" or data["resume_available"]:
+                        button.pack(side="right", padx=2)
             detail.insert("end", json.dumps(record[4], indent=2, ensure_ascii=False))
         detail.configure(state="disabled")
 
