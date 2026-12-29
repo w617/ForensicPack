@@ -202,11 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
             parity_parser.add_argument("--output", type=Path, required=True)
             parity_parser.add_argument("--index-sha256", required=True)
             parity_parser.add_argument("--damaged", type=Path)
-    for operation in ("remote-send", "remote-restore", "remote-check"):
+    for operation in ("remote-send", "remote-restore", "remote-check", "remote-resume"):
         remote = sub.add_parser(operation, help="Verified rclone SFTP/S3 archive transfer")
         remote.add_argument("--run", required=True)
         remote.add_argument("--config", type=Path, required=True)
         remote.add_argument("--remote", required=True)
+        if operation == "remote-resume":
+            remote.add_argument("--writers-stopped", action="store_true", required=True,
+                                help="Confirm all prior writers and rclone processes have stopped")
         if operation == "remote-restore":
             remote.add_argument("--output", type=Path, required=True)
         if operation != "remote-send":
@@ -423,14 +426,15 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"remote-send", "remote-restore", "remote-check", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
+    if args.command in {"remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
             if args.command.startswith("remote-"):
                 from remote_storage import remote_copy
                 report = remote_copy(args.run, args.config, args.remote, getattr(args, "output", None),
-                                     getattr(args, "transfer_id", None), check_only=args.command == "remote-check")
+                                     getattr(args, "transfer_id", None), check_only=args.command == "remote-check",
+                                     resume=args.command == "remote-resume")
             elif args.command == "schedule":
                 from local_schedule import schedule
                 report = schedule(args)

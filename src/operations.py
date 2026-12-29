@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 from cli import build_parser, run_cli
 
 COMMANDS = """storage-catalog media-inventory media-check media-restore schedule watch-once scrub set-case-policy vault-store vault-restore
-remote-send remote-restore remote-check replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
+remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
 lab-import lab-list lab-policy lab-assign lab-check token-sign""".split()
@@ -27,6 +27,8 @@ def arguments(command, fields):
     for action, value in fields:
         flag = action.option_strings[:1]
         if action.nargs == 0:
+            if action.required and not value:
+                raise ValueError(f"Confirm {action.dest}")
             if value:
                 args.extend(flag)
             continue

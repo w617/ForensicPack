@@ -1,5 +1,6 @@
 """Optional rclone transfer with local SHA-256 readback against retained history."""
 import configparser
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
+from resumable import _lock
 from transfer import _identity, publish_new
 from vault import parts, digest, copy, isolated_destination
 
@@ -20,6 +22,7 @@ def client(config, remote):
     if not executable:
         raise RuntimeError("Install rclone on the trusted application PATH")
     _identity(config)
+    pinned = {config: digest(config)}
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read_string(config.read_text(encoding="utf-8"))
@@ -37,7 +40,8 @@ def client(config, remote):
         hosts = Path(section.get("known_hosts_file", ""))
         if not hosts.is_absolute() or not hosts.is_file():
             raise ValueError("Require an absolute known_hosts_file for SFTP")
-        flags = ["--sftp-known-hosts-file", str(hosts)]
+        pinned[hosts] = digest(hosts)
+        flags = ["--sftp-known-hosts-file", str(hosts), "--sftp-shell-type", "none"]
     elif backend == "s3":
         endpoint = section.get("endpoint", "")
         if endpoint and urlsplit(endpoint).scheme != "https":
@@ -47,12 +51,17 @@ def client(config, remote):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
 
     def transfer(src, dst):
+        if any(digest(path) != pin for path, pin in pinned.items()):
+            raise ValueError("Remote configuration or trust file changed during transfer")
         args = [executable, "copyto", str(src), str(dst), "--config", str(config.absolute()),
                 "--immutable", "--retries", "1", "--low-level-retries", "2", *flags]
+        if isinstance(dst, str):
+            args.append("--ignore-existing")
         result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         if result.returncode:
             raise RuntimeError(f"{backend} transfer failed (rclone exit {result.returncode})")
+    transfer.pins = list(pinned.values())
     return transfer
 
 
@@ -61,27 +70,57 @@ def validate_transfer_id(transfer_id):
         raise ValueError("Invalid transfer ID")
 
 
-def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False):
+def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False):
+    sending = output is None and not check_only
+    if resume and not sending:
+        raise ValueError("Resume applies to uploads only")
+    if resume:
+        validate_transfer_id(transfer_id)
+    elif sending:
+        if transfer_id is not None:
+            raise ValueError("Transfer ID requires check, resume or restore")
+        transfer_id = uuid.uuid4().hex
+    store = HistoryStore()
+    lock = _lock(store.path.parent / f"upload-{transfer_id}.lock") if sending else nullcontext()
+    with lock:
+        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store)
+
+
+def _transfer(run, config, remote, output, transfer_id, check_only, resume, store):
     row, volumes = parts(run)
     if check_only:
         validate_transfer_id(transfer_id)
         if output is not None:
             raise ValueError("Remote checks cannot publish output")
-    elif output:
+    elif output is not None:
         validate_transfer_id(transfer_id)
         output = isolated_destination(row, output)
-    elif transfer_id is not None:
-        raise ValueError("Transfer ID requires check or restore")
-    else:
-        transfer_id = uuid.uuid4().hex
     transfer = client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
               "operation": "remote check" if check_only else "restore" if output else "send", "volumes": len(volumes)}
-    store = HistoryStore()
+    sending = output is None and not check_only
+    completed = 0
     attempt = uuid.uuid4().hex
     with store.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS remote_attempts(
             attempt TEXT PRIMARY KEY, updated TEXT, status TEXT, details TEXT)""")
+        if sending:
+            binding = json.dumps([run, remote, record["manifest"], len(volumes), transfer.pins])
+            db.execute("""CREATE TABLE IF NOT EXISTS upload_progress(
+                id TEXT PRIMARY KEY, binding TEXT, completed INTEGER, attempt TEXT)""")
+            if resume:
+                previous = db.execute("""SELECT p.binding,p.completed,p.attempt,a.status FROM upload_progress p
+                    JOIN remote_attempts a ON a.attempt=p.attempt WHERE p.id=?""", (transfer_id,)).fetchone()
+                if not previous or previous["binding"] != binding or previous["status"] not in ("review", "incomplete"):
+                    raise ValueError("No matching interrupted upload with the original profile and trust files")
+                completed = previous["completed"]
+                if not 0 <= completed <= len(volumes):
+                    raise ValueError("Invalid upload checkpoint")
+                record.update(operation="resume", resumed_from=previous["attempt"])
+                db.execute("UPDATE upload_progress SET attempt=? WHERE id=?", (attempt, transfer_id))
+            else:
+                db.execute("INSERT INTO upload_progress VALUES(?,?,0,?)", (transfer_id, binding, attempt))
+            record["verified_volumes"] = 0
         db.execute("INSERT INTO remote_attempts VALUES(?,?,?,?)",
                    (attempt, utc_now(), "incomplete", json.dumps(record)))
     try:
@@ -91,7 +130,7 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
             stage.mkdir()
             for i, (name, sha) in enumerate(volumes):
                 key = f"{remote}/{transfer_id}/{i:06d}"
-                if not output and not check_only:
+                if sending and i >= completed:
                     local = scratch / "upload"
                     copy(Path(row["archive_path"]).parent / name, local, sha)
                     transfer(local, key)
@@ -100,6 +139,13 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
                 transfer(key, target)
                 if digest(target) != sha:
                     raise ValueError("Remote readback mismatch")
+                if sending:
+                    record["verified_volumes"] = i + 1
+                    with store.connect() as db:
+                        db.execute("UPDATE upload_progress SET completed=? WHERE id=? AND attempt=?",
+                                   (max(completed, i + 1), transfer_id, attempt))
+                        db.execute("UPDATE remote_attempts SET details=?,updated=? WHERE attempt=?",
+                                   (json.dumps(record), utc_now(), attempt))
                 if not output:
                     target.unlink()
             if output:

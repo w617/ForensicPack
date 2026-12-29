@@ -98,7 +98,7 @@ def test_remote_guards(tmp_path):
         client(cfg, "lab:folder/../other")
 
 
-def test_loopback_sftp(package, tmp_path):
+def test_loopback_sftp(package, tmp_path, monkeypatch):
     import shutil
     import socket
     import subprocess
@@ -132,7 +132,34 @@ def test_loopback_sftp(package, tmp_path):
                 remote_copy(run, cfg, "lab:pool")
             assert not list(root.iterdir())
             known.write_text(f"[127.0.0.1]:{port} " + (tmp_path / "host.pub").read_text())
-            receipt = remote_copy(run, cfg, "lab:pool")
+            import remote_storage
+            from history import HistoryStore
+            original_digest = remote_storage.digest
+
+            def interrupt(path):
+                if path.name == archive.name:
+                    raise SystemExit("interrupted before readback")
+                return original_digest(path)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(remote_storage, "digest", interrupt)
+                with pytest.raises(SystemExit):
+                    remote_copy(run, cfg, "lab:pool")
+            transfer_id, = [p.name for p in (root / "pool").iterdir()]
+            with HistoryStore().connect() as db:
+                assert db.execute("SELECT count(*) FROM remote_attempts WHERE status='incomplete'").fetchone()[0] == 1
+            obj = root / "pool" / transfer_id / "000000"
+            good = obj.read_bytes()
+            assert good == archive.read_bytes()
+            obj.write_bytes(b"X" * len(good))
+            with pytest.raises(ValueError, match="mismatch"):
+                remote_copy(run, cfg, "lab:pool", transfer_id=transfer_id, resume=True)
+            assert obj.read_bytes() == b"X" * len(good)
+            obj.write_bytes(good)
+            receipt = remote_copy(run, cfg, "lab:pool", transfer_id=transfer_id, resume=True)
+            assert receipt["verified_volumes"] == 1
+            with pytest.raises(ValueError, match="matching interrupted"):
+                remote_copy(run, cfg, "lab:pool", transfer_id=transfer_id, resume=True)
             check_args = ["--run", run, "--config", str(cfg), "--remote", "lab:pool",
                           "--transfer-id", receipt["id"]]
             assert run_cli(["remote-check", *check_args]) == 0
@@ -320,7 +347,23 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="transfer failed"):
             remote_copy(run, profile, remote)
         monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-        receipt = remote_copy(run, profile, remote)
+        from history import HistoryStore
+        import remote_storage
+        original_digest = remote_storage.digest
+
+        def interrupt(path):
+            if path.name == archive.name:
+                raise SystemExit("interrupted after upload")
+            return original_digest(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(remote_storage, "digest", interrupt)
+            with pytest.raises(SystemExit):
+                remote_copy(run, profile, remote)
+        with HistoryStore().connect() as db:
+            transfer_id, = db.execute("SELECT id FROM upload_progress JOIN remote_attempts "
+                                      "USING(attempt) WHERE status='incomplete'").fetchone()
+        receipt = remote_copy(run, profile, remote, transfer_id=transfer_id, resume=True)
         assert run_cli(["remote-check", "--run", run, "--config", str(profile),
                         "--remote", remote, "--transfer-id", receipt["id"]]) == 0
         restored = tmp_path / "restored"
@@ -370,3 +413,53 @@ def test_scheduled_remote_check(package, tmp_path, monkeypatch):
     assert run_cli(["schedule", "tick"]) == 0
     assert len(downloads) == 2 and not any(path.exists() for path in downloads)
     assert {r[3] for r in activity(store) if r[1] == "Remote Check"} == {"verified", "review"}
+
+
+def test_multi_volume_resume(package, tmp_path, monkeypatch):
+    import remote_storage
+    from history import HistoryStore
+    from resumable import _lock
+    from vault import parts
+
+    run, archive = package
+    row, volumes = parts(run)
+    second = archive.with_name("volume-two")
+    second.write_bytes(b"second")
+    volumes.append((second.name, remote_storage.digest(second)))
+    monkeypatch.setattr(remote_storage, "parts", lambda _: (row, volumes))
+    objects = {}
+    uploads = []
+
+    def transfer(src, dst):
+        if isinstance(dst, str):
+            if objects and len(uploads) == 1:
+                uploads.append("interrupted")
+                raise RuntimeError("interrupted")
+            uploads.append(dst)
+            objects[dst] = src.read_bytes()
+        else:
+            dst.write_bytes(objects[src])
+
+    transfer.pins = ["profile", "hosts"]
+    monkeypatch.setattr(remote_storage, "client", lambda *_: transfer)
+    with pytest.raises(RuntimeError):
+        remote_storage.remote_copy(run, tmp_path, "lab:pool")
+    store = HistoryStore()
+    with store.connect() as db:
+        transfer_id, count = db.execute("SELECT id,completed FROM upload_progress").fetchone()
+    assert count == 1
+    args = ["remote-resume", "--config", str(tmp_path), "--run", run, "--remote", "lab:pool",
+            "--transfer-id", transfer_id, "--writers-stopped"]
+    transfer.pins[1] = "changed"
+    assert run_cli(args) == 1
+    transfer.pins[1] = "hosts"
+    with _lock(store.path.parent / f"upload-{transfer_id}.lock"):
+        assert run_cli(args) == 1
+    first = objects[uploads[0]]
+    objects[uploads[0]] = b"corrupt"
+    assert run_cli(args) == 1
+    assert len(uploads) == 2
+    objects[uploads[0]] = first
+    archive.unlink()
+    assert run_cli(args) == 0
+    assert uploads == [f"lab:pool/{transfer_id}/000000", "interrupted", f"lab:pool/{transfer_id}/000001"]
