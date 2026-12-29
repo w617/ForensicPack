@@ -10,11 +10,11 @@ from tkinter.scrolledtext import ScrolledText
 
 from cli import build_parser, run_cli
 
-COMMANDS = """storage-catalog media-inventory media-check media-restore schedule watch-once scrub set-case-policy vault-store vault-restore
+COMMANDS = """storage-catalog media-inventory media-check media-restore scheduler-service schedule watch-once scrub set-case-policy vault-store vault-restore
 chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
-lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-fleet token-sign""".split()
+lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-fleet token-sign check-release sign-release""".split()
 
 
 def forms():
@@ -130,6 +130,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             description.configure(text="Reserve a separate offline recovery public key. Rotation requires the current "
                                   "administrator. Recovery requires the reserve. Both require a new key pair and clear "
                                   "the reserve. Retain the new policy head independently.")
+        if selector.get() == "scheduler-service":
+            description.configure(text="Plan and status are read-only. Register + Apply enables per-user scheduling, "
+                                  "which can immediately run due jobs. Use only an approved stable native installation.")
         if selector.get() == "chunk-export":
             description.configure(text="Export the verified chunk map to a new file. Protect the archive names and "
                                   "retain the reported SHA-256 separately from the index.")

@@ -46,6 +46,12 @@ def prompt_secret(confirm=False, *, prompt="Archive password: "):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forensicpack.py", description="ForensicPack DFIR archiver")
     sub = parser.add_subparsers(dest="command")
+    from release_integrity import arguments as release_arguments
+    for op in ("sign-release", "check-release"):
+        bundle = sub.add_parser(op, help="Sign or verify an existing native bundle checksum")
+        release_arguments(bundle)
+        if op == "sign-release":
+            bundle.add_argument("--signing-key", type=Path, required=True)
     token = sub.add_parser("token-sign", help="Sign a retained manifest with a provisioned RSA PKCS#11 token")
     token.add_argument("--run", required=True)
     token.add_argument("--token-label", required=True)
@@ -298,6 +304,9 @@ def build_parser() -> argparse.ArgumentParser:
             lab.add_argument("--output", type=Path, required=True)
         else:
             lab.add_argument("--input", type=Path, required=True)
+    service = sub.add_parser("scheduler-service", help="Review, query or register a per-user native scheduler")
+    service.add_argument("action", choices=["plan", "status", "register"])
+    service.add_argument("--apply", action="store_true", help="Register and enable due jobs for the current user")
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
     timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--case-id", help="Include current and future verified runs with this exact case ID")
@@ -359,6 +368,26 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     read_secret = secret_reader or prompt_secret
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "scheduler-service":
+        import subprocess
+        from scheduler_service import control
+        try:
+            result = control(args.action, apply=args.apply)
+            print(json.dumps(result, indent=2))
+            return 1 if result.get("status") == "review" else 0
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command in ("sign-release", "check-release"):
+        from release_integrity import release
+        try:
+            print(json.dumps(release(args.archive, args.trusted_public_key, getattr(args, "signing_key", None)), indent=2))
+            return 0
+        except (ValueError, OSError, RuntimeError, TypeError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "token-sign":
         from token_signing import sign_retained

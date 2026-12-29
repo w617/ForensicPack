@@ -302,3 +302,23 @@ def test_administrator_succession(setup, tmp_path, recover):
     with pytest.raises(ValueError):
         succession("reserve", secret, old[1], result["head"], "reuse", store=store)
     assert status(store) == result
+
+
+def test_release_pair(setup, tmp_path):
+    from release_integrity import checksum
+    from cli import run_cli
+    from recipient_verify import main
+    _, _, (signer, other) = setup
+    bundle = tmp_path / "ForensicPack-dev-Linux-x86_64.tar.gz"
+    bundle.write_bytes(b"synthetic")
+    checksum(bundle).write_bytes(f"{hashlib.sha256(bundle.read_bytes()).hexdigest()}  {bundle.name}\r\n".encode())
+    args = ["--archive", str(bundle), "--trusted-public-key", str(signer[1])]
+    sign = ["sign-release", *args, "--signing-key", str(signer[0])]
+    assert run_cli(sign) == 0
+    assert run_cli(sign) == 1
+    assert main(["check-release", *args]) == 0
+    assert main(["check-release", *args[:-1], str(other[1])]) == 1
+    bundle.write_bytes(b"other")
+    assert main(["check-release", *args]) == 1
+    checksum(bundle).write_text(f"{hashlib.sha256(bundle.read_bytes()).hexdigest()}  {bundle.name}\n")
+    assert main(["check-release", *args]) == 1

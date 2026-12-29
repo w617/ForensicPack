@@ -38,6 +38,7 @@ def check(dist):
                                    f"{process.stdout[-1024:]!r} {process.stderr[-1024:]!r}")
             return process.stdout
 
+        invoke(desktop, "scheduler-service", "plan")
         invoke(desktop, "complete-case", "--source", source, "--output", delivery, "--case-id", "SYNTHETIC")
         receipt_path, = state.rglob("case-review.json")
         receipt = json.loads(receipt_path.read_bytes())
