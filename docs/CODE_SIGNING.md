@@ -44,6 +44,14 @@ Use a clean build directory containing only the intended binaries, dependencies 
 * After native qualification, run check_native.py and package_native.py as in the development workflow. On Debian-compatible Linux the package builder also emits a development .deb when dpkg-deb is available. It exercises an unprivileged extraction, including both launchers and a synthetic case round trip. It does not install software.
 * On a trusted release workstation, use `sign-release --archive BUNDLE --signing-key PRIVATE_PEM --trusted-public-key PUBLIC_PEM` to sign the adjacent SHA-256 file. This requires the original bundle name and creates a new .sha256.sig. Verify all three files with an independently installed ForensicPackVerifier using `check-release --archive BUNDLE --trusted-public-key PUBLIC_PEM` before opening the downloaded software. A verifier inside an untrusted download cannot establish trust in its own release.
 
+The Windows release workflow signs the published ZIP checksum automatically when the repository secret `RELEASE_SIGNING_KEY_B64` is configured (base64 of a PKCS#8 EC private key). The matching public key is committed at `release-keys/release-signing.pem` and published with each release as `release-signing.pem`. Recipients should obtain that public key through an independent channel and verify the downloaded archive before opening it:
+
+```powershell
+ForensicPackVerifier.exe check-release --archive ForensicPack-vX.Y.Z-windows.zip --trusted-public-key release-signing.pem
+```
+
+The check reads the adjacent `.sha256` and `.sha256.sig`, requires the archive digest to equal the checksum line, and reports the signer fingerprint. The release checksum file uses the `HASH  name` (two-space) form required by `release_integrity`. Rotate the key pair by replacing the secret, committing the new public key and recording the change in the release notes.
+
 ## Per-user scheduler
 
 Review `scheduler-service plan` from a stable native installation first. `status` queries the OS. `register --apply` is an explicit local administrative action and can activate due jobs immediately. The default user profile is required. Registration refuses existing definitions. Windows uses an interactive logon task for the portable executable, Linux a systemd user service, and macOS a user LaunchAgent. If registration fails, inspect the retained definition and the OS scheduler before retrying. Pause individual schedules before maintenance and wait for running work to finish. The application does not terminate active jobs to upgrade itself.

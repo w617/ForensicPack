@@ -11,6 +11,7 @@ on:
       - "src/release_version.txt"
       - "RELEASE_NOTES.md"
       - ".github/workflows/release-windows.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -78,10 +79,26 @@ jobs:
           $artifactName = "ForensicPack-${{ env.RELEASE_TAG }}-windows"
           Compress-Archive -Path "src/dist/ForensicPack/*" -DestinationPath "$artifactName.zip" -Force
           $hash = (Get-FileHash "$artifactName.zip" -Algorithm SHA256).Hash
-          "$hash *$artifactName.zip" | Out-File "$artifactName.zip.sha256" -Encoding ascii
+          "$hash  $artifactName.zip" | Out-File "$artifactName.zip.sha256" -Encoding ascii
           "ARTIFACT_PATH=$artifactName.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CHECKSUM_PATH=$artifactName.zip.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "SBOM_PATH=ForensicPack-${{ env.RELEASE_TAG }}-sbom.cdx.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Sign release checksum
+        if: ${{ secrets.RELEASE_SIGNING_KEY_B64 != '' }}
+        shell: pwsh
+        env:
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
+        run: |
+          $keyPath = Join-Path $env:RUNNER_TEMP "release-signing.key"
+          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
+          Push-Location src
+          try {
+            python forensicpack.py sign-release --archive "../${{ env.ARTIFACT_PATH }}" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
+            if ($LASTEXITCODE -ne 0) { throw "Release checksum signing failed" }
+          } finally { Pop-Location }
+          "SIGNATURE_PATH=${{ env.ARTIFACT_PATH }}.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Remove-Item $keyPath -Force
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -104,3 +121,12 @@ jobs:
             ${{ env.ARTIFACT_PATH }}
             ${{ env.CHECKSUM_PATH }}
             ${{ env.SBOM_PATH }}
+            release-keys/release-signing.pem
+
+      - name: Publish signed release checksum
+        if: ${{ secrets.RELEASE_SIGNING_KEY_B64 != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            ${{ env.SIGNATURE_PATH }}

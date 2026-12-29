@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from content_verification import verify_archive_member_hashes
@@ -37,14 +38,34 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
     if trusted_sha256 is not None and hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
         raise ValueError("Manifest does not match the trusted SHA-256")
     data = json.loads(raw)
-    if (data["schema"] != "org.forensicpack.package-manifest/v1"
-            or data["content_verification"] != "PASS" or data["scan_issues"]
+    if (not isinstance(data, dict) or data.get("schema") != "org.forensicpack.package-manifest/v1"
+            or data.get("content_verification") != "PASS" or data.get("scan_issues")
             or "embedded_manifest" not in data):
         raise ValueError("Requires a complete verified package with explicit embedded manifest information")
-    fmt = data["archive_format"]
+    fmt = data.get("archive_format")
     if fmt not in ("ZIP", "TAR.GZ", "TAR.BZ2", "TAR.ZST", "7z"):
         raise ValueError("Unsupported recipient archive format")
-    parts = data["archive_parts"]
+    parts = data.get("archive_parts")
+    if (not isinstance(parts, dict) or not parts
+            or any(not isinstance(name, str) or not isinstance(digest, str)
+                   or not re.fullmatch(r"[0-9a-fA-F]{64}", digest) for name, digest in parts.items())):
+        raise ValueError("Invalid manifest archive volumes")
+    embedded = data.get("embedded_manifest")
+    if not (embedded == "legacy"
+            or (isinstance(embedded, list) and len(embedded) == 2
+                and isinstance(embedded[0], str) and isinstance(embedded[1], str)
+                and re.fullmatch(r"[0-9a-fA-F]{64}", embedded[1]))):
+        raise ValueError("Invalid manifest embedded manifest reference")
+    entries = data.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Invalid manifest file list")
+    for entry in entries:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("archive_path"), str)
+                or not isinstance(entry.get("relative_path"), str)
+                or type(entry.get("size")) is not int or entry["size"] < 0
+                or not isinstance(entry.get("hashes"), dict)
+                or any(not isinstance(k, str) or not isinstance(v, str) for k, v in entry["hashes"].items())):
+            raise ValueError("Invalid manifest file entry")
     if expected_parts is not None and expected_parts != {n: d.lower() for n, d in parts.items()}:
         raise ValueError("Recovery index does not match manifest volumes")
     paths = verified_parts(archive_dir, parts, fmt)
