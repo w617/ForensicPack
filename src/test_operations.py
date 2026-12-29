@@ -121,3 +121,60 @@ def test_resume_shortcut(tmp_path, monkeypatch):
         assert not resume.winfo_ismapped()
     finally:
         root.destroy()
+
+
+def test_guided_recovery_fields():
+    from storage_console import recovery_fields
+    base = dict(input="index", index_sha256="0"*64, output="new", chunks="offline")
+    assert recovery_fields(base) == base
+    for bad in (dict(index_sha256="x"), dict(remote="sftp:case"), dict(ask_password=True),
+                dict(manifest="manifest", signature="sig"), dict(config="cfg", remote="s3:prefix")):
+        with pytest.raises(ValueError):
+            recovery_fields({**base, **bad})
+
+
+def test_health_and_wizard(tmp_path, monkeypatch):
+    import json
+    from history import HistoryStore
+    from storage_console import capacity, snapshot, health, recovery_wizard
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    store = HistoryStore()
+    (tmp_path / ".forensicpack-media").write_text("LAB")
+    placement = dict(media="LAB", tier="warm", run="example", path=str(tmp_path / "fp-copy"), status="verified")
+    with store.connect() as db:
+        db.execute("CREATE TABLE placements(run TEXT, checked TEXT, receipt TEXT)")
+        db.execute("INSERT INTO placements VALUES('example','2026-01-01',?)", (json.dumps(placement),))
+    counts, (record,) = snapshot(store)
+    assert record["tier"] == "warm" and capacity(record)[0] <= 100
+    with pytest.raises(ValueError):
+        capacity({**record, "media": "WRONG"})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Requires display")
+
+    def widgets(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from widgets(child)
+
+    def click(window, label):
+        next(w for w in widgets(window) if isinstance(w, ttk.Button) and w.cget("text") == label).invoke()
+        root.update()
+
+    try:
+        panel = health(root)
+        root.update()
+        click(panel, "Verify replica")
+        assert any(isinstance(w, tk.Text) and w.get("1.0", "end").strip() == "example" for w in widgets(panel))
+        wizard = recovery_wizard(root)
+        root.update()
+        entries = [w for w in widgets(wizard) if isinstance(w, ttk.Entry)]
+        for i, value in ((0, "index.json"), (1, "a"*64), (2, "objects"), (-1, "new")):
+            entries[i].insert(0, value)
+        for label in ("Continue", "Back", "Continue", "Continue", "Review recovery"):
+            click(wizard, label)
+        assert not wizard.winfo_exists()
+        assert any(isinstance(w, ttk.Entry) and w.get() == "index.json" for w in widgets(root))
+    finally:
+        root.destroy()

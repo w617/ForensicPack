@@ -86,7 +86,7 @@ LABELS = {"hot": "Hot folder | media ID", "warm": "Warm folder | media ID", "col
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
 
-def operations(parent, initial="storage-catalog", first_run="", receipt=None):
+def operations(parent, initial="storage-catalog", first_run="", receipt=None, *, preset=None):
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Operations")
     win.geometry(f"900x{min(780, win.winfo_screenheight()-90)}")
@@ -194,6 +194,14 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
                             if path:
                                 v.set(path)
                         ttk.Button(form, text=title, command=choose).grid(row=row, column=col)
+            if selector.get() == initial and preset and a.dest in preset:
+                proposed = preset[a.dest]
+                if isinstance(widget, ttk.Checkbutton):
+                    var.set(bool(proposed))
+                elif isinstance(widget, tk.Text):
+                    widget.insert("1.0", proposed)
+                elif isinstance(widget, ttk.Entry):
+                    var.set(proposed)
             widget.grid(row=row, column=1, sticky="ew", pady=2)
             fields.append((a, getter))
 
@@ -261,5 +269,5 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
     button.pack(side="right")
     win.bind("<Destroy>", lambda e: fields.clear() if e.widget is win else None)
     selector.bind("<<ComboboxSelected>>", render)
-    render()
+    render(action=(preset or {}).get("action", "watch"))
     return win

@@ -68,6 +68,14 @@ def monitor(app):
     ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
     ttk.Label(bar, text="Filter").pack(side="right")
     from schedule_calendar import calendar_window
+    from storage_console import health, recovery_wizard
+    nav = ttk.Frame(win)
+    nav.pack(fill="x", padx=20, pady=6)
+    for label, action in (("Storage health", lambda: health(win)), ("Recover chunks", lambda: recovery_wizard(win)),
+                          ("Case tiering", lambda: operations(win, "schedule", preset={"action": "tiering"}))):
+        ttk.Button(nav, text=label, command=action).pack(side="left", padx=(0, 8))
+    review = tk.BooleanVar(win)
+    ttk.Checkbutton(nav, text="Only alerts", variable=review, command=lambda: render()).pack(side="right")
     tools = ttk.Frame(win)
     tools.pack(fill="x", padx=20)
     ttk.Button(tools, text="Schedule calendar", command=lambda: calendar_window(win)).pack(side="right")
@@ -127,6 +135,8 @@ def monitor(app):
         tree.delete(*tree.get_children())
         term = query.get().strip().casefold()
         for i, row in enumerate(rows):
+            if review.get() and "review" not in row[3] and row[3] != "incomplete":
+                continue
             if term in str(row).casefold():
                 tag = "review" if "review" in row[3] or row[3] == "incomplete" else row[3]
                 tree.insert("", "end", iid=str(i), values=(row[0][:19].replace("T", " "), *row[1:4]), tags=(tag,))

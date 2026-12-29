@@ -707,3 +707,9 @@ Replay verifies historical signers in order before any change commits. On Linux 
 Schedule → tiering accepts an exact case ID, three separate labelled mounted roots (--hot ROOT MEDIA, --warm ROOT MEDIA, --cold ROOT MEDIA) and increasing --warm-after and --cold-after thresholds in days. Includes future successful, content-verified local packages for this case. Each scheduler pass checks source integrity and available space, copies to due tiers and rechecks prior copies. No automatic removal, including after retention expiry. A hold is reported and never authorizes deletion. A wrong label, storage failure or unsatisfactory latest check pauses the job for review. Requires a running scheduler and mounted media. Different labels do not prove separate physical failure domains.
 
 Storage, lifecycle, calendar and desktop Operations tests passed 28 on Linux. Covered ageing into cold storage, no duplicate writes, hold preservation, label swap and paused retries. Physical media, NAS and drive failure tests remain external.
+
+### Storage health and recipient recovery desktop
+
+Storage activity now links to case tiering, an alerts-only filter, a recorded replica health table and a three-step chunk recovery wizard. Local recheck counts are separate from recorded media results. Capacity is read only on request in a worker after checking the medium label. Recovery collects source, verification scope and destination, then opens the existing editable review form. The password prompt remains separate. Select a recorded copy to prefill checks, inventory, original scrub or recovery. No automatic connection on navigation.
+
+32 display-enabled desktop, schedule and workspace tests passed. Covered wizard navigation, form handoff, wrong medium and capacity measurement. Ruff and whitespace checks passed. Physical media behavior and native accessibility remain unverified.
