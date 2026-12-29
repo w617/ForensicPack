@@ -22,13 +22,17 @@ SCHEMA = "org.forensicpack.lab-snapshot/v1"
 
 def _audit(db):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    queries = (
+        ("lab_reports", "SELECT station,seq,fingerprint,received,envelope FROM lab_reports ORDER BY rowid"),
+        ("lab_contacts", "SELECT station,fingerprint,seen,policy FROM lab_contacts ORDER BY rowid"),
+        ("lab_dispatch", "SELECT job,station,fingerprint,admin,expires,envelope,outcome,completed,"
+                          "receipt FROM lab_dispatch ORDER BY rowid"),
+    )
     records = {}
-    for table, columns in (("lab_reports", "station,seq,fingerprint,received,envelope"),
-                           ("lab_contacts", "station,fingerprint,seen,policy"),
-                           ("lab_dispatch", "job,station,fingerprint,admin,expires,envelope,outcome,completed,receipt")):
+    for table, query in queries:
         items = records[table] = []
         if table in tables:
-            for row in db.execute(f"SELECT {columns} FROM {table} ORDER BY rowid"):
+            for row in db.execute(query):
                 items.append({k: json.loads(v) if isinstance(v, bytes) else v for k, v in dict(row).items()})
     return records
 

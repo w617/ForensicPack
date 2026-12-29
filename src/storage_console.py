@@ -23,10 +23,13 @@ def snapshot(store):
             v.run_id=r.run_id ORDER BY checked_utc DESC LIMIT 1),'unchecked') outcome, count(*)
             FROM runs r GROUP BY outcome"""))
         latest = {}
-        for table in ("placements", "media_checks"):
+        for table, query in (("placements", "SELECT checked, receipt FROM placements"
+                                          " ORDER BY checked DESC, rowid DESC"),
+                             ("media_checks", "SELECT checked, receipt FROM media_checks"
+                                              " ORDER BY checked DESC, rowid DESC")):
             if table not in tables:
                 continue
-            for row in db.execute(f"SELECT checked, receipt FROM {table} ORDER BY checked DESC, rowid DESC"):
+            for row in db.execute(query):
                 record = json.loads(row["receipt"])
                 key = record["media"], record["run"]
                 root = record.get("root") or str(Path(record["path"]).parent)

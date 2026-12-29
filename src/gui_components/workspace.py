@@ -59,25 +59,25 @@ def dashboard_page(store, query, selected, offset):
                     ELSE 'Unchecked' END
                 ELSE 'Review' END END"""
         source = f"""SELECT run_id,started_utc,status,verification,content_verification,
-                    {latest} AS last_check FROM runs {matches}"""
+                    {latest} AS last_check FROM runs {matches}"""  # nosec B608
         args = {"term": pattern, "label": selected, "offset": offset}
         totals = dict.fromkeys(FILTERS, 0)
         for label, count, incomplete in db.execute(
                 f"""SELECT {category}, count(*), sum(status='running/incomplete')
-                    FROM ({source}) GROUP BY 1""", args):
+                    FROM ({source}) GROUP BY 1""", args):  # nosec B608
             totals[label] = count
             totals["All"] += count
             totals["Incomplete"] += incomplete
         if offset >= totals[selected]:
             return [], totals
         predicate = {"All": "", "Incomplete": "WHERE status='running/incomplete'"}.get(
-            selected, f"WHERE {category}=:label")
+            selected, f"WHERE {category}=:label")  # nosec B608
         page = dict(db.execute(f"""SELECT run_id,last_check FROM ({source}) {predicate}
-                         ORDER BY started_utc DESC,run_id DESC LIMIT 50 OFFSET :offset""", args))
+                         ORDER BY started_utc DESC,run_id DESC LIMIT 50 OFFSET :offset""", args))  # nosec B608
         rows = {}
         if page:
             params = ",".join("?" for _ in page)
-            for row in db.execute(f"SELECT * FROM runs WHERE run_id IN ({params})", tuple(page)):
+            for row in db.execute(f"SELECT * FROM runs WHERE run_id IN ({params})", tuple(page)):  # nosec B608
                 rows[row["run_id"]] = dict(row, last_check=page[row["run_id"]])
         return [rows[key] for key in page], totals
 
