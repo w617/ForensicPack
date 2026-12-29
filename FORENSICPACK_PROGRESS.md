@@ -657,3 +657,11 @@ Linux display-enabled regression passed 380, with four Windows-only skips. The n
 ### Native test teardown
 
 At 35ad250 Windows and Linux passed, while macOS job 162164300191 aborted during garbage collection on a packaging worker. Release cycles after Tk tests on the main thread to reduce the chance of deferred interpreter destruction on a worker. This is a test harness mitigation. The log does not establish a definitive cause. No tests disabled. Linux display-enabled suite 380 passed and four Windows-only cases skipped. macOS confirmation pending.
+
+### Optional 64 MiB remote upload checkpoints
+
+Select 64 MiB chunks in Operations → remote-send or schedule → remote, or supply --chunked on those commands. Default uploads are unchanged. Each chunk receives a unique remote object name and is downloaded and hashed before committing its mapping to local history. Resume rechecks committed chunks and uploads uncommitted chunks. Checks and restores detect this layout from the sender database. Success requires the complete volume digest from retained metadata. Restore also rehashes staged output before exclusive publication.
+
+Keep a protected backup of the sender history database and sidecars. The transfer ID alone is insufficient to restore chunked objects. An interruption before a checkpoint may leave orphaned objects or temporary files. No automatic cleanup of remote evidence. Recovery operates at chunk boundaries. Reverification consumes bandwidth and may incur provider costs.
+
+Linux display-enabled full regression 383 passed and four Windows-only cases skipped. Tests cover SFTP loopback, HTTPS S3 emulator, scheduled chunking, corrupt blocks, changed source, and forced process exit after a real 64 MiB block using synthetic local transport. Resume skipped retransmission of that block and the restored archive matched SHA-256. Ruff and whitespace checks passed. Live providers and native builds of this revision remain pending.

@@ -172,6 +172,9 @@ def test_loopback_sftp(package, tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="mismatch"):
                 remote_copy(run, cfg, "lab:pool", tmp_path / "bad", receipt["id"])
             assert not (tmp_path / "bad").exists()
+            chunked = remote_copy(run, cfg, "lab:pool", chunked=True)
+            remote_copy(run, cfg, "lab:pool", tmp_path / "blocks", chunked["id"])
+            assert (tmp_path / "blocks" / archive.name).read_bytes() == archive.read_bytes()
         finally:
             server.terminate()
 
@@ -369,6 +372,9 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         restored = tmp_path / "restored"
         remote_copy(run, profile, remote, restored, receipt["id"])
         assert (restored / archive.name).read_bytes() == archive.read_bytes()
+        chunked = remote_copy(run, profile, remote, chunked=True)
+        check = remote_copy(run, profile, remote, transfer_id=chunked["id"], check_only=True)
+        assert check["checked_bytes"] == archive.stat().st_size
     finally:
         server.shutdown()
         server.server_close()
@@ -463,3 +469,145 @@ def test_multi_volume_resume(package, tmp_path, monkeypatch):
     archive.unlink()
     assert run_cli(args) == 0
     assert uploads == [f"lab:pool/{transfer_id}/000000", "interrupted", f"lab:pool/{transfer_id}/000001"]
+
+
+def test_chunked_interruption(package, tmp_path, monkeypatch):
+    import remote_storage
+    import remote_chunks
+    from history import HistoryStore
+    run, archive = package
+    original = archive.read_bytes()
+    block = len(original) // 2 - 1
+    monkeypatch.setattr(remote_chunks, "BLOCK", block)
+    objects = {}
+    downloads = []
+    interrupt = True
+
+    def transfer(src, dst):
+        if isinstance(dst, str):
+            if interrupt and len(objects) == 1:
+                raise SystemExit("interrupted mid-volume")
+            assert dst not in objects
+            objects[dst] = src.read_bytes()
+        else:
+            downloads.append(src)
+            dst.write_bytes(objects[src])
+
+    transfer.pins = ["profile"]
+    monkeypatch.setattr(remote_storage, "client", lambda *_: transfer)
+    args = [run, tmp_path, "lab:bucket"]
+    with pytest.raises(SystemExit):
+        remote_storage.remote_copy(*args, chunked=True)
+    with HistoryStore().connect() as db:
+        transfer_id, verified = db.execute("SELECT id,completed FROM upload_progress").fetchone()
+        assert verified == 0
+        assert db.execute("SELECT COUNT(*) FROM remote_chunks").fetchone()[0] == 1
+    interrupt = False
+    key, = objects
+    assert objects[key] == original[:block]
+    archive.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="source changed"):
+        remote_storage.remote_copy(*args, transfer_id=transfer_id, resume=True)
+    archive.write_bytes(original)
+    receipt = remote_storage.remote_copy(*args, transfer_id=transfer_id, resume=True)
+    assert len(objects) == 3 and downloads.count(key) == 2
+    assert receipt["checked_bytes"] == receipt["total_bytes"] == len(original)
+    archive.unlink()
+    out = tmp_path / "verified"
+    remote_storage.remote_copy(*args, output=out, transfer_id=transfer_id)
+    assert (out / archive.name).read_bytes() == original
+    objects[key] = b"x" * block
+    with pytest.raises(ValueError, match="chunk SHA-256"):
+        remote_storage.remote_copy(*args, output=tmp_path / "damaged", transfer_id=transfer_id)
+    assert not (tmp_path / "damaged").exists()
+    assert objects[key] == b"x" * block
+
+
+def test_scheduled_chunks(package, tmp_path, monkeypatch):
+    import remote_storage
+    import json
+    from history import HistoryStore
+    run, archive = package
+    profile = tmp_path / "config"
+    profile.write_text("profile")
+    objects = {}
+
+    def transfer(src, dst):
+        if isinstance(dst, str):
+            objects[dst] = src.read_bytes()
+        else:
+            dst.write_bytes(objects[src])
+
+    transfer.pins = ["profile"]
+    monkeypatch.setattr(remote_storage, "client", lambda *_: transfer)
+    assert run_cli(["schedule", "remote", "--name", "blocks", "--run", run, "--config", str(profile),
+                    "--remote", "lab:test", "--chunked"]) == 0
+    assert run_cli(["schedule", "tick"]) == 0
+    with HistoryStore().connect() as db:
+        result = json.loads(db.execute("SELECT result FROM local_schedule").fetchone()[0])
+    assert result["receipt"]["checked_bytes"] == archive.stat().st_size
+    assert result["receipt"]["layout"] == "chunks-v1"
+    assert run_cli(["schedule", "scrub", "--run", run, "--name", "bad", "--chunked"]) == 1
+
+
+def test_real_chunk_boundary_crash(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from history import HistoryStore
+    import remote_storage
+    from vault import digest
+
+    if os.environ.get("FORENSICPACK_LARGE_TESTS") != "1":
+        pytest.skip("Opt-in 65 MiB remote checkpoint test")
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    source = tmp_path / "evidence"
+    source.mkdir()
+    with (source / "synthetic.bin").open("wb") as stream:
+        for _ in range(65):
+            stream.write(os.urandom(1024 * 1024))
+    result, = engine.run_session(config_for(source, tmp_path / "archives"), callbacks())
+    archive = Path(result.archive_path)
+    destination = tmp_path / "objects"
+    destination.mkdir()
+    script = """
+import os, sys, shutil, remote_storage
+from pathlib import Path
+def transfer(src, dst):
+    if isinstance(dst, str):
+        if any(folder.iterdir()):
+            os._exit(73)
+        shutil.copyfile(src, folder / Path(dst).name)
+    else:
+        shutil.copyfile(folder / Path(src).name, dst)
+folder = Path(sys.argv[1])
+transfer.pins = ["test"]
+remote_storage.client = lambda *_: transfer
+remote_storage.remote_copy(sys.argv[2], None, "lab:bucket", chunked=True)
+"""
+    proc = subprocess.run([sys.executable, "-c", script, str(destination), result.run_id],
+                          cwd=Path(__file__).parent, timeout=90,
+                          env=dict(os.environ, TMPDIR=str(tmp_path), TEMP=str(tmp_path), TMP=str(tmp_path)))
+    assert proc.returncode == 73
+    first, = destination.iterdir()
+    assert first.stat().st_size == 64 * 1024 * 1024
+    with HistoryStore().connect() as db:
+        transfer_id, = db.execute("SELECT id FROM upload_progress").fetchone()
+
+    def transfer(src, dst):
+        if isinstance(dst, str):
+            assert (destination / Path(dst).name) != first
+            shutil.copyfile(src, destination / Path(dst).name)
+        else:
+            shutil.copyfile(destination / Path(src).name, dst)
+
+    transfer.pins = ["test"]
+    monkeypatch.setattr(remote_storage, "client", lambda *_: transfer)
+    args = [result.run_id, None, "lab:bucket"]
+    report = remote_storage.remote_copy(*args, transfer_id=transfer_id, resume=True)
+    assert report["checked_bytes"] == archive.stat().st_size
+    assert len(list(destination.iterdir())) == 2
+    out = tmp_path / "restored"
+    remote_storage.remote_copy(*args, transfer_id=transfer_id, output=out)
+    assert digest(out / archive.name) == digest(archive)

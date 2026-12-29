@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
 from resumable import _lock
+from remote_chunks import layout, process_volume
 from transfer import _identity, publish_new
 from vault import parts, digest, copy, isolated_destination
 
@@ -70,8 +71,10 @@ def validate_transfer_id(transfer_id):
         raise ValueError("Invalid transfer ID")
 
 
-def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False):
+def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False, chunked=False):
     sending = output is None and not check_only
+    if chunked and (not sending or resume):
+        raise ValueError("Choose chunk mode when creating a new upload only")
     if resume and not sending:
         raise ValueError("Resume applies to uploads only")
     if resume:
@@ -83,10 +86,10 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
     store = HistoryStore()
     lock = _lock(store.path.parent / f"upload-{transfer_id}.lock") if sending else nullcontext()
     with lock:
-        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store)
+        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked)
 
 
-def _transfer(run, config, remote, output, transfer_id, check_only, resume, store):
+def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked):
     row, volumes = parts(run)
     if check_only:
         validate_transfer_id(transfer_id)
@@ -104,8 +107,14 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
     with store.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS remote_attempts(
             attempt TEXT PRIMARY KEY, updated TEXT, status TEXT, details TEXT)""")
+        sizes = layout(db, transfer_id, run, remote, row, volumes, chunked)
+        if sizes:
+            record.update(layout="chunks-v1", total_bytes=sum(sizes), checked_bytes=0)
         if sending:
-            binding = json.dumps([run, remote, record["manifest"], len(volumes), transfer.pins])
+            fields = [run, remote, record["manifest"], len(volumes), transfer.pins]
+            if sizes:
+                fields.extend(["chunks-v1", sizes])
+            binding = json.dumps(fields)
             db.execute("""CREATE TABLE IF NOT EXISTS upload_progress(
                 id TEXT PRIMARY KEY, binding TEXT, completed INTEGER, attempt TEXT)""")
             if resume:
@@ -129,16 +138,20 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             stage = scratch / "verified"
             stage.mkdir()
             for i, (name, sha) in enumerate(volumes):
-                key = f"{remote}/{transfer_id}/{i:06d}"
-                if sending and i >= completed:
-                    local = scratch / "upload"
-                    copy(Path(row["archive_path"]).parent / name, local, sha)
-                    transfer(local, key)
-                    local.unlink()
                 target = stage / name
-                transfer(key, target)
-                if digest(target) != sha:
-                    raise ValueError("Remote readback mismatch")
+                if sizes:
+                    process_volume(store, transfer, record, i, sizes[i], Path(row["archive_path"]).parent / name,
+                                   target, sha, scratch, upload=sending and i >= completed, restore=bool(output))
+                else:
+                    key = f"{remote}/{transfer_id}/{i:06d}"
+                    if sending and i >= completed:
+                        local = scratch / "upload"
+                        copy(Path(row["archive_path"]).parent / name, local, sha)
+                        transfer(local, key)
+                        local.unlink()
+                    transfer(key, target)
+                    if digest(target) != sha:
+                        raise ValueError("Remote readback mismatch")
                 if sending:
                     record["verified_volumes"] = i + 1
                     with store.connect() as db:
@@ -146,7 +159,7 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
                                    (max(completed, i + 1), transfer_id, attempt))
                         db.execute("UPDATE remote_attempts SET details=?,updated=? WHERE attempt=?",
                                    (json.dumps(record), utc_now(), attempt))
-                if not output:
+                if not output and not sizes:
                     target.unlink()
             if output:
                 publish_new(stage, output)
@@ -155,5 +168,6 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             db.execute("UPDATE remote_attempts SET status='review', updated=? WHERE attempt=?", (utc_now(), attempt))
         raise
     with store.connect() as db:
-        db.execute("UPDATE remote_attempts SET status='verified', updated=? WHERE attempt=?", (utc_now(), attempt))
+        db.execute("UPDATE remote_attempts SET status='verified', updated=?, details=? WHERE attempt=?",
+                   (utc_now(), json.dumps(record), attempt))
     return record

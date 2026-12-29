@@ -78,9 +78,9 @@ SCHEDULE_FIELDS = {
     "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
     "media-check": {"run", "root", "media"},
     "remote-check": {"run", "config", "remote", "transfer_id"},
-    "remote": {"run", "config", "remote"}, "replicate": {"run", "root", "media", "tier", "days"},
+    "remote": {"run", "config", "remote", "chunked"}, "replicate": {"run", "root", "media", "tier", "days"},
 }
-LABELS = {"at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
+LABELS = {"chunked": "64 MiB chunks (keep history DB)", "at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
 
@@ -130,7 +130,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
         visible = {"action"}
         if scheduled:
             if action in SCHEDULE_FIELDS:
-                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days"})
+                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days", "chunked"})
                 visible |= SCHEDULE_FIELDS[action] | {"name", "at_utc", "delay", "every"}
             elif action in {"pause", "resume", "acknowledge"}:
                 visible.add("name")
@@ -187,7 +187,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
             values = [(a, get()) for a, get in fields]
             if selector.get() == "schedule":
                 action = dict((a.dest, v) for a, v in values)["action"]
-                required = SCHEDULE_FIELDS.get(action, set()) - {"days"}
+                required = SCHEDULE_FIELDS.get(action, set()) - {"days", "chunked"}
                 for a, value in values:
                     if a.dest in required | {"name"} and not value.strip():
                         raise ValueError(f"Enter {a.dest}")

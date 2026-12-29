@@ -207,6 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
         remote.add_argument("--run", required=True)
         remote.add_argument("--config", type=Path, required=True)
         remote.add_argument("--remote", required=True)
+        if operation == "remote-send":
+            remote.add_argument("--chunked", action="store_true",
+                                help="64 MiB checkpoints. Keep the sender database for recovery.")
         if operation == "remote-resume":
             remote.add_argument("--writers-stopped", action="store_true", required=True,
                                 help="Confirm all prior writers and rclone processes have stopped")
@@ -268,6 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("action", choices=["watch", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs", "nas"])
     timer.add_argument("--config", type=Path, help="Remote profile. Remote schedules pause after each attempt.")
+    timer.add_argument("--chunked", action="store_true", help="Use 64 MiB checkpoints for a new remote upload")
     timer.add_argument("--transfer-id", help="Existing remote transfer to verify without uploading")
     timer.add_argument("--remote", help="SFTP or S3 profile:prefix")
     timer.add_argument("--inbox", type=Path, help="Managed lab STATION.SEQUENCE.json directory")
@@ -434,7 +438,7 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
                 from remote_storage import remote_copy
                 report = remote_copy(args.run, args.config, args.remote, getattr(args, "output", None),
                                      getattr(args, "transfer_id", None), check_only=args.command == "remote-check",
-                                     resume=args.command == "remote-resume")
+                                     resume=args.command == "remote-resume", chunked=getattr(args, "chunked", False))
             elif args.command == "schedule":
                 from local_schedule import schedule
                 report = schedule(args)

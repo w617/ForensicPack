@@ -31,6 +31,8 @@ def first_due(args):
 def schedule(args):
     store = HistoryStore()
     action = args.action
+    if args.chunked and action != "remote":
+        raise ValueError("Chunking is only selectable for new remote uploads")
     with store.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
@@ -70,6 +72,8 @@ def schedule(args):
                         raise ValueError("Use remote-check for an existing transfer")
                     if not args.config or not args.remote or len(args.run) != 1:
                         raise ValueError("Supply --config, --remote and one --run")
+                    if args.chunked:
+                        config["chunked"] = True
                     client(args.config, args.remote)
                     config.update(remote=args.remote, profile=str(args.config.absolute()), pin=digest(args.config))
                 if action == "replicate":
@@ -124,7 +128,8 @@ def tick(store):
                                           transfer_id=config["transfer_id"], check_only=True)
                     state = "enabled"
                 else:
-                    receipt = remote_copy(config["run"][0], profile, config["remote"])
+                    options = {"chunked": True} if config.get("chunked") else {}
+                    receipt = remote_copy(config["run"][0], profile, config["remote"], **options)
                 result = {"status": "pass", "receipt": receipt}
             elif "inbox" in config:
                 from lab_registry import collect
