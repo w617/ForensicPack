@@ -16,6 +16,27 @@ class WindowsWriter(WindowsReader):
     def create_stream(self, path, name):
         return open(str(path) + name, "xb")
 
+    def set_times(self, path, ticks):
+        from ctypes import wintypes as w
+        open_file = self.kernel.CreateFileW
+        open_file.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+        open_file.restype = w.HANDLE
+        set_time = self.kernel.SetFileTime
+        ptr = ctypes.POINTER(w.FILETIME)
+        set_time.argtypes = [w.HANDLE, ptr, ptr, ptr]
+        set_time.restype = w.BOOL
+        self.kernel.CloseHandle.argtypes = [w.HANDLE]
+        # FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, backup semantics for directories, open reparse point.
+        handle = open_file(str(path), 0x100, 7, None, 3, 0x02200000, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            created, written = (w.FILETIME(t & 0xffffffff, t >> 32) for t in ticks)
+            if not set_time(handle, ctypes.byref(created), None, ctypes.byref(written)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            self.kernel.CloseHandle(handle)
+
     def apply(self, path, live):
         from ctypes import wintypes as w
         setter = ctypes.WinDLL("advapi32", use_last_error=True).SetFileSecurityW
@@ -66,12 +87,21 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
             if stat.S_ISDIR(inventory[path][2]):
                 target.mkdir()
         index = 0
+        links = 0
+        timed = 0
         for record in entries:
             key = record["path"]
             target = targets[key]
             expected = record["file_sha256"]
             if (expected is None) != stat.S_ISDIR(inventory[paths[key]][2]):
                 raise ValueError("Source type differs from companion")
+            if "link_to" in record:
+                if digest(paths[key]) != expected:
+                    raise ValueError("Hard link ordinary file mismatch")
+                os.link(targets[record["link_to"]], target)
+                index += len(record["streams"])
+                links += 1
+                continue
             if expected is not None:
                 if not isinstance(expected, str) or len(expected) != 64:
                     raise ValueError("Missing ordinary file digest")
@@ -84,11 +114,19 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
                     out.flush()
                     os.fsync(out.fileno())
                 index += 1
+        for record in entries:
+            if "filetime" in record and "link_to" not in record:
+                writer.set_times(targets[record["path"]], record["filetime"])
+                timed += 1
         for key in sorted(security, key=lambda k: len(targets[k].parts), reverse=True):
             writer.apply(targets[key], security[key])
         for record in entries:
             key = record["path"]
             target = targets[key]
+            if "link_to" in record and not target.samefile(targets[record["link_to"]]):
+                raise ValueError("Restored hard link failed readback")
+            if "filetime" in record and writer.timestamps(target) != record["filetime"]:
+                raise ValueError("Restored timestamps failed readback")
             if security and writer.descriptor(target) != security[key]:
                 raise ValueError("Restored permissions failed readback")
             if record["file_sha256"] and digest(target) != record["file_sha256"]:
@@ -101,4 +139,5 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
         if _inventory(source) != inventory:
             raise ValueError("Source changed during restore")
         publish_new(stage, output)
-    return {"output": str(output), "streams": count, "security_applied": bool(security)}
+    return {"output": str(output), "streams": count, "security_applied": bool(security),
+            "hard_links": links, "timestamps_applied": timed}

@@ -123,7 +123,10 @@ def test_windows_restore(tmp_path):
     folder = tmp_path / "metadata"
     pin = capture(source, folder)["index_sha256"]
     output = tmp_path / "restored"
-    restore(source, folder, pin, output, source)
+    result = restore(source, folder, pin, output, source)
+    assert result["timestamps_applied"] == 1
+    assert output.stat().st_mtime_ns == source.stat().st_mtime_ns
+    assert output.stat().st_birthtime_ns == source.stat().st_birthtime_ns
     assert output.read_bytes() == b"main"
     with open(str(output) + ":named", "rb") as stream:
         assert stream.read() == b"alternate"
@@ -151,3 +154,43 @@ def test_invalid_pinned_metadata(tmp_path, field):
     with pytest.raises(ValueError):
         verify(folder, hashlib.sha256(index.read_bytes()).hexdigest())
     assert source.read_bytes() == b"original"
+
+
+def test_link_and_timestamp_restore(tmp_path):
+    from ntfs_restore import restore
+
+    class Synthetic(Reader):
+        def timestamps(self, path):
+            return [1111, 2222]
+
+        def streams(self, path):
+            return []
+
+        def set_times(self, path, ticks):
+            assert ticks == [1111, 2222]
+
+    directory = tmp_path / "originals"
+    directory.mkdir()
+    primary = directory / "a"
+    primary.write_bytes(b"original")
+    os.link(primary, directory / "b")
+    folder = tmp_path / "metadata"
+    pin = capture(directory, folder, Synthetic)["index_sha256"]
+    output = tmp_path / "restored"
+    report = restore(directory, folder, pin, output, factory=Synthetic)
+    assert report["hard_links"] == 1 and report["timestamps_applied"] == 2
+    assert (output / "a").samefile(output / "b") and not (output / "a").samefile(primary)
+
+    class Mismatch(Synthetic):
+        def timestamps(self, path):
+            return [1111, 9999]
+    with pytest.raises(ValueError, match="timestamps"):
+        restore(directory, folder, pin, tmp_path / "failed", factory=Mismatch)
+    assert not (tmp_path / "failed").exists()
+    import hashlib
+    index = folder / "index.json"
+    data = json.loads(index.read_bytes())
+    data["entries"][-1]["link_to"] = "../outside"
+    index.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="hard link"):
+        verify(folder, hashlib.sha256(index.read_bytes()).hexdigest())

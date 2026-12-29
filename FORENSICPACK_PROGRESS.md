@@ -713,3 +713,9 @@ Storage, lifecycle, calendar and desktop Operations tests passed 28 on Linux. Co
 Storage activity now links to case tiering, an alerts-only filter, a recorded replica health table and a three-step chunk recovery wizard. Local recheck counts are separate from recorded media results. Capacity is read only on request in a worker after checking the medium label. Recovery collects source, verification scope and destination, then opens the existing editable review form. The password prompt remains separate. Select a recorded copy to prefill checks, inventory, original scrub or recovery. No automatic connection on navigation.
 
 32 display-enabled desktop, schedule and workspace tests passed. Covered wizard navigation, form handoff, wrong medium and capacity measurement. Ruff and whitespace checks passed. Physical media behavior and native accessibility remain unverified.
+
+### NTFS time and link preservation
+
+New Windows companions include creation and last-write FILETIME ticks. In-tree file links refer only to previously captured ordinary entries with identical bytes, streams, security metadata and timestamps. Restore builds links solely between new staged copies, applies times, and checks link identity and times before publishing. Older companions remain readable. Does not promise SACL, sparse layout, access time, metadata change time, links outside the selected tree or an exact filesystem image. Owner/group/DACL application still requires a matching live reference and sufficient rights.
+
+Eight synthetic NTFS checks passed, including bad link, independent restored inode and timestamp mismatch refusal. Two Windows-only tests skipped locally. Windows runner now checks actual timestamp round trip with ADS. Physical drive and restricted ACL validation remain pending.

@@ -42,6 +42,11 @@ class WindowsReader:
         if fs.value.upper() != "NTFS":
             raise ValueError("Expected NTFS")
 
+    def timestamps(self, path):
+        # Exact 100 ns FILETIME ticks. Do not promise access or metadata change times.
+        info = path.stat(follow_symlinks=False)
+        return [value // 100 + 116444736000000000 for value in (info.st_birthtime_ns, info.st_mtime_ns)]
+
     def descriptor(self, path):
         size = ctypes.c_ulong()
         # OWNER | GROUP | DACL, deliberately no audit privilege request.
@@ -107,6 +112,7 @@ def capture(source, output, reader_factory=WindowsReader):
     reader = reader_factory(source)
     before = _inventory(source)
     records = []
+    linked = {}
     count = 0
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "companion"
@@ -116,6 +122,12 @@ def capture(source, output, reader_factory=WindowsReader):
             streams = reader.streams(path)
             record = {"path": path.relative_to(source).as_posix(), "owner_group_dacl": base64.b64encode(acl).decode(),
                       "file_sha256": digest(path) if stat.S_ISREG(ident[2]) else None, "streams": []}
+            if hasattr(reader, "timestamps"):
+                record["filetime"] = reader.timestamps(path)
+            if record["file_sha256"] and ident[1] and path.lstat().st_nlink > 1:
+                prior = linked.setdefault(ident[:2], record["path"])
+                if prior != record["path"]:
+                    record["link_to"] = prior
             for name, size in streams:
                 target = stage / f"{count:08d}.bin"
                 with target.open("xb") as out:
@@ -128,6 +140,8 @@ def capture(source, output, reader_factory=WindowsReader):
                 count += 1
             if reader.descriptor(path) != acl or reader.streams(path) != streams:
                 raise ValueError("Security or stream metadata changed")
+            if "filetime" in record and record["filetime"] != reader.timestamps(path):
+                raise ValueError("File times changed during capture")
             records.append(record)
         if _inventory(source) != before:
             raise ValueError("Source inventory changed")
@@ -153,6 +167,7 @@ def verified_index(folder, pin):
         raise ValueError("Invalid companion index")
     count = 0
     seen = set()
+    originals = {}
     for record in payload["entries"]:
         if not isinstance(record, dict) or not isinstance(record.get("streams"), list):
             raise ValueError("Invalid companion record")
@@ -165,6 +180,17 @@ def verified_index(folder, pin):
         if sha is not None and (not isinstance(sha, str) or len(sha) != 64
                                 or any(c not in "0123456789abcdef" for c in sha)):
             raise ValueError("Invalid ordinary file digest")
+        if "filetime" in record:
+            times = record["filetime"]
+            if (not isinstance(times, list) or len(times) != 2
+                    or any(type(t) is not int or not 0 < t < 2**63 for t in times)):
+                raise ValueError("Invalid capture timestamps")
+        comparable = {k: v for k, v in record.items() if k not in ("path", "link_to")}
+        if "link_to" in record:
+            if not sha or originals.get(record["link_to"]) != comparable:
+                raise ValueError("Invalid or inconsistent hard link")
+        else:
+            originals[name] = comparable
         streams = set()
         if not base64.b64decode(record["owner_group_dacl"], validate=True):
             raise ValueError("Missing security descriptor")
