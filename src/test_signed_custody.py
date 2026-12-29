@@ -366,3 +366,20 @@ def test_station_key_cli(tmp_path, monkeypatch):
     assert main(args + ["--station-keys", str(station)]) == 0
     assert main(args + ["--station-keys", str(station), "--station-keys", str(keys / "admin.pem")]) == 0
     assert main(args + ["--station-keys", str(keys / "admin.pem")]) == 1
+
+def test_release_checksum_case_and_binary_marker(setup, tmp_path):
+    from release_integrity import checksum
+    from cli import run_cli
+    from recipient_verify import main
+    _, _, (signer, _) = setup
+    bundle = tmp_path / "ForensicPack-dev-Linux-x86_64.tar.gz"
+    bundle.write_bytes(b"synthetic")
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    checksum(bundle).write_bytes(f"{digest.upper()} *{bundle.name}\r\n".encode())
+    args = ["--archive", str(bundle), "--trusted-public-key", str(signer[1])]
+    assert run_cli(["sign-release", *args, "--signing-key", str(signer[0])]) == 0
+    assert main(["check-release", *args]) == 0
+    for bad in (f"{digest}  {bundle.name}\n{digest}  other.zip\n", f"{digest}  other.zip\n",
+                f"{digest[:63]}  {bundle.name}\n", "not a checksum\n"):
+        checksum(bundle).write_bytes(bad.encode())
+        assert main(["check-release", *args]) == 1

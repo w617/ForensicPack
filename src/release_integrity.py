@@ -31,7 +31,14 @@ def release(archive, public, signing_key=None):
     if signing_key is None:
         key = verify_bytes(raw, _read(signature, 16384), public)
     actual = digest(archive)
-    if raw not in [f"{actual}  {archive.name}{end}".encode("ascii") for end in ("\n", "\r\n")]:
+    text = raw.decode("ascii", "strict")
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) != 1 or text not in (lines[0], lines[0] + "\n", lines[0] + "\r\n"):
+        raise ValueError("Invalid checksum file")
+    parts = lines[0].split(maxsplit=1)
+    if len(parts) != 2 or parts[1].lstrip(" *") != archive.name:
+        raise ValueError("Checksum does not name the bundle")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]) or parts[0].lower() != actual:
         raise ValueError("Bundle differs from checksum")
     if signing_key is not None:
         signed = sign_bytes(raw, signing_key)

@@ -80,7 +80,7 @@ jobs:
         run: |
           $artifactName = "ForensicPack-${{ env.RELEASE_TAG }}-windows"
           Compress-Archive -Path "src/dist/ForensicPack/*" -DestinationPath "$artifactName.zip" -Force
-          $hash = (Get-FileHash "$artifactName.zip" -Algorithm SHA256).Hash
+          $hash = (Get-FileHash "$artifactName.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $artifactName.zip" | Out-File "$artifactName.zip.sha256" -Encoding ascii
           "ARTIFACT_PATH=$artifactName.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CHECKSUM_PATH=$artifactName.zip.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
