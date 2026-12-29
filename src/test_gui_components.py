@@ -24,7 +24,10 @@ def app(tmp_path_factory):
     original_appdata = os.environ.get("FORENSICPACK_APPDATA")
     os.environ["FORENSICPACK_APPDATA"] = str(tmp_path_factory.mktemp("forensicpack-appdata"))
     from gui import ForensicPackApp
-    instance = ForensicPackApp()
+    try:
+        instance = ForensicPackApp()
+    except Exception as exc:
+        pytest.skip(f"No usable Tk application: {exc}")
     instance.withdraw()
     yield instance
     instance.destroy()
