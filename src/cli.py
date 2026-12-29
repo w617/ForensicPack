@@ -282,7 +282,12 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             lab.add_argument("--input", type=Path, required=True)
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("--case-id", help="Include current and future verified runs with this exact case ID")
+    for tier in ("hot", "warm", "cold"):
+        timer.add_argument("--" + tier, nargs=2, metavar=("ROOT", "MEDIA"))
+    timer.add_argument("--warm-after", type=int, help="Days since completion")
+    timer.add_argument("--cold-after", type=int, help="Days since completion")
     timer.add_argument("--tier", choices=["hot", "warm", "cold", "ltfs", "nas"])
     timer.add_argument("--config", type=Path, help="Remote profile. Remote schedules pause after each attempt.")
     timer.add_argument("--chunked", action="store_true", help="Use 64 MiB checkpoints for a new remote upload")

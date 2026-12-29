@@ -715,3 +715,40 @@ def test_portable_chunk_index(package, tmp_path, monkeypatch):
     assert main(command[:-1] + [str(bad)]) == 1
     assert not bad.exists() and not fresh.exists()
     assert (dest / archive.name).read_bytes() == original
+
+
+def test_case_tiering(package, tmp_path):
+    from history import HistoryStore
+    from lifecycle import set_policy
+    from local_schedule import tick
+    run, archive = package
+    saved = archive.read_bytes()
+    store = HistoryStore()
+    set_policy("DEMO", True, "", "hold")
+    args = ["schedule", "tiering", "--name", "case-tiers", "--case-id", "DEMO"]
+    for tier in ("hot", "warm", "cold"):
+        root = tmp_path / tier
+        root.mkdir()
+        (root / ".forensicpack-media").write_text(tier)
+        args.extend(["--" + tier, str(root), tier])
+    assert run_cli(args + ["--warm-after", "2", "--cold-after", "1"]) == 1
+    assert run_cli(args + ["--warm-after", "0", "--cold-after", "1"]) == 0
+    result, = tick(store)["jobs"]
+    assert result["hold_or_retention"] and result["originals_retained"]
+    assert [r["tier"] for r in result["results"]] == ["hot", "warm"]
+    assert not list((tmp_path / "cold").glob("fp-*"))
+
+    def again():
+        with store.connect() as db:
+            db.execute("UPDATE runs SET finished_utc='2020-01-01T00:00:00+00:00' WHERE run_id=?", (run,))
+            db.execute("UPDATE local_schedule SET due=0")
+        return tick(store)
+
+    result, = again()["jobs"]
+    assert [r["written"] for r in result["results"]] == [0, 0, 1]
+    cold = Path(result["results"][-1]["path"]) / archive.name
+    assert cold.read_bytes() == saved
+    (tmp_path / "warm/.forensicpack-media").write_text("other")
+    assert again()["status"] == "review"
+    assert not again()["jobs"]
+    assert archive.read_bytes() == saved == cold.read_bytes()

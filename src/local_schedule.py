@@ -1,6 +1,7 @@
 """Opt-in foreground scheduler. No shell commands or background service install."""
 import datetime as dt
 import json
+import sqlite3
 import time
 from pathlib import Path
 from vault import digest
@@ -37,11 +38,14 @@ def schedule(args):
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
             due INTEGER NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT NOT NULL)""")
-        if action in ("watch", "scrub", "media-check", "replicate", "remote", "remote-check", "collect"):
+        if action in ("watch", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect"):
             due = first_due(args)
             if not args.name or not 60 <= args.every <= 31536000:
                 raise ValueError("Supply --name and a period of 60 to 31536000 seconds")
-            if action == "collect":
+            if action == "tiering":
+                from tier_storage import tier_plan
+                config = tier_plan(args)
+            elif action == "collect":
                 if not args.inbox or not args.keys or args.run or args.watch:
                     raise ValueError("Supply --inbox and --keys")
                 config = {"inbox": str(args.inbox.absolute()), "keys": str(args.keys.absolute())}
@@ -117,7 +121,13 @@ def tick(store):
         state = "enabled"
         try:
             config = json.loads(row["settings"])
-            if "remote" in config:
+            if "tiers" in config:
+                from tier_storage import advance
+                state = "paused"
+                result = advance(config, store)
+                if result["status"] == "pass":
+                    state = "enabled"
+            elif "remote" in config:
                 from remote_storage import remote_copy
                 state = "paused"
                 profile = Path(config["profile"])
@@ -144,7 +154,7 @@ def tick(store):
                 result = watch_once(*config["watch"], store=store)
             else:
                 result = scrub(config["run"], store=store)
-        except (ValueError, RuntimeError, OSError, TypeError, KeyError) as exc:
+        except (ValueError, RuntimeError, OSError, TypeError, KeyError, sqlite3.Error) as exc:
             result = {"status": "review", "error": str(exc)}
         with store.connect() as db:
             db.execute("UPDATE local_schedule SET state=?,updated=?,due=?,result=? "

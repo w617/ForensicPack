@@ -75,12 +75,14 @@ def worker(args, pipe, secret=None):
 
 
 SCHEDULE_FIELDS = {
+    "tiering": {"case_id", "hot", "warm", "cold", "warm_after", "cold_after"},
     "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
     "media-check": {"run", "root", "media"},
     "remote-check": {"run", "config", "remote", "transfer_id"},
     "remote": {"run", "config", "remote", "chunked"}, "replicate": {"run", "root", "media", "tier", "days"},
 }
-LABELS = {"chunked": "64 MiB chunks (keep history DB)", "at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
+LABELS = {"hot": "Hot folder | media ID", "warm": "Warm folder | media ID", "cold": "Cold folder | media ID",
+          "warm_after": "Warm after (days)", "cold_after": "Cold after (days)", "chunked": "64 MiB chunks (keep history DB)", "at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
 
@@ -148,6 +150,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None):
             description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
                                   "Leave both empty for the next scheduler poll. One run ID per line. "
                                   "Uploads pause after one attempt. Remote checks pause on failure. Stop all runners before acknowledging a crash.")
+            if action == "tiering":
+                description.configure(text="Copies current and future successful packages for this case. Enter folder | media ID. "
+                                      "Ages are measured from completion. Earlier copies and held originals remain intact.")
         for row, a in enumerate(parser._actions):
             if scheduled and a.dest not in visible:
                 continue

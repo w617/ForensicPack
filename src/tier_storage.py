@@ -67,3 +67,78 @@ def replicate(config):
         except (ValueError, OSError, RuntimeError) as exc:
             results.append({"run": run, "status": "review", "error": str(exc)})
     return {"results": results, "status": "review" if any(r["status"] == "review" for r in results) else "pass"}
+
+
+def tier_plan(args):
+    """Opt in one exact case, including future clean packages, to additive placement."""
+    from transfer import native_path
+    if not args.case_id or not args.case_id.strip() or args.run or args.watch:
+        raise ValueError("Tiering requires one case ID, without individual runs or watch folders")
+    if (args.warm_after is None or args.cold_after is None
+            or not 0 <= args.warm_after < args.cold_after <= 365000):
+        raise ValueError("Choose increasing warm and cold thresholds in whole days")
+    targets = []
+    for tier, days in (("hot", 0), ("warm", args.warm_after), ("cold", args.cold_after)):
+        pair = getattr(args, tier)
+        if not pair:
+            raise ValueError("Supply each tier root with its media ID")
+        path, label = native_path(pair[0]), pair[1]
+        medium(path, label)
+        for node in path.parents:
+            _identity(node)
+        for other in targets:
+            root = Path(other["root"])
+            if (label.casefold() == other["media"].casefold() or path.is_relative_to(root)
+                    or root.is_relative_to(path) or path.samefile(root)):
+                raise ValueError("Require distinct media IDs and non-overlapping roots")
+        targets.append(dict(tier=tier, days=days, root=str(path), media=label))
+    return {"case": args.case_id.strip(), "tiers": targets}
+
+
+def advance(config, store):
+    """Recheck prior tiers on each pass. Never move, retire or prune any source."""
+    import shutil
+    from lifecycle import retirement_guard
+    case = config["case"]
+    with retirement_guard(case, store=store) as reason:
+        protected = bool(reason)
+    with store.connect() as db:
+        runs = db.execute("""SELECT run_id, finished_utc, (SELECT status FROM verification_events v
+            WHERE v.run_id=runs.run_id ORDER BY checked_utc DESC LIMIT 1) last_check
+            FROM runs WHERE case_id=? AND status='success' AND content_verification='PASS'
+            AND verification NOT LIKE 'IMPORTED%' ORDER BY finished_utc, run_id""", (case,)).fetchall()
+    results = []
+    now = dt.datetime.now(dt.timezone.utc)
+    for row in runs:
+        run = row["run_id"]
+        try:
+            if row["last_check"] not in (None, "pass"):
+                raise ValueError("Review last verification before placement")
+            age = (now - dt.datetime.fromisoformat(row["finished_utc"])).days
+            if age < 0:
+                raise ValueError("Completion date in the future")
+            retained, volumes = parts(run)
+            original = Path(retained["archive_path"]).parent
+            for name, sha in volumes:
+                if digest(original / name) != sha:
+                    raise ValueError("Source volume failed verification")
+            for step in config["tiers"]:
+                if step["days"] > age:
+                    break
+                root = isolated_destination(retained, step["root"], require_new=False)
+                medium(root, step["media"])
+                target = root / ("fp-" + retained["manifest_sha256"].lower())
+                if target.exists() or target.is_symlink():
+                    _identity(target)
+                needed = sum(_identity(original / name)[3] for name, _ in volumes if not (target / name).exists())
+                if shutil.disk_usage(root).free < needed:
+                    raise ValueError(f"Insufficient free space on {step['media']}")
+                result = place(run, step["tier"], root, step["media"], step["days"])
+                if result["status"] != "verified":
+                    raise ValueError("Tier did not verify")
+                results.append(result)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            results.append({"run": run, "status": "review", "error": str(exc)})
+    return {"status": "review" if any(x["status"] == "review" for x in results) else "pass",
+            "case": case, "hold_or_retention": protected, "originals_retained": True,
+            "eligible_runs": len(runs), "results": results}
