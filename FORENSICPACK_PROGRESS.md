@@ -625,3 +625,11 @@ Storage activity → Operations and CLI now support media-inventory, media-check
 media-restore --run ID --output NEW_FOLDER stages a separate copy outside the evidence, records, archive directory and mounted root. Checks require the original trusted local history and sidecars. Only publish after readback and stable medium checks. A label is not device authentication. No automatic deletion or in-place repair.
 
 Linux full regression 375 passed, four Windows-only tests skipped with Xvfb, SoftHSM, split archives, PAR2 and loopback SFTP. Ruff and diff checks passed. Synthetic mounted-directory tests covered recovery without the original archive, overwrite refusal, scheduled damage detection, label swaps, unexpected files, and missing/untracked inventory. Physical NAS and LTFS behavior remains unvalidated. Prior 6ea267a Windows and Linux native jobs passed. Retried the cancelled macOS job.
+
+### Destination isolation and S3 integration acceptance
+
+Vault, mounted tier and remote recovery now share destination checks. Reject existing restore paths and writes under recorded source, archive, application and run directories before opening a remote client or staging output. For an existing single-file source the parent is protected too. Vault store and tier placement use the same protected directory exclusions. Reparse points and symlinks in destination ancestors are rejected. Use stable, access-controlled destinations. Path checks do not provide OS-enforced isolation against concurrent changes.
+
+Added optional loopback HTTPS S3 integration test with Moto 5.1.17, Flask 3.1.3, flask-cors 6.0.5, OpenSSL and rclone. Untrusted TLS failed. Trusting the temporary certificate allowed upload, readback and independent restore with matching bytes. Dependencies are test-only. No live bucket or production credentials used.
+
+Full Linux Xvfb regression 377 passed, four Windows-only cases skipped. Ruff and diff checks passed. External S3 service policies, physical media and Windows/macOS path behavior still require validation.

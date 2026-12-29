@@ -8,7 +8,7 @@ from pathlib import Path
 from history import HistoryStore, utc_now
 from tier_storage import medium
 from transfer import _identity, publish_new
-from vault import copy, digest, parts
+from vault import copy, digest, parts, isolated_destination
 
 
 def inventory(root, label):
@@ -91,14 +91,7 @@ def check_media(runs, root, label):
 def restore(run, root, label, output):
     root, output = Path(root).absolute(), Path(output).absolute()
     row = HistoryStore().get(run)
-    for node in (output.parent, *output.parent.parents):
-        _identity(node)
-    if output.exists() or output.is_symlink():
-        raise ValueError("Choose a new restore folder")
-    protected = (root, Path(row["source_path"]), Path(row["archive_path"]).parent,
-                 Path(row["run_dir"]), HistoryStore().path.parent)
-    if any(output.resolve().is_relative_to(p.resolve()) for p in protected):
-        raise ValueError("Restore outside the medium, evidence, package and records")
+    output = isolated_destination(row, output, storage=root)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "verified"
         stage.mkdir()

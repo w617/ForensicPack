@@ -6,7 +6,7 @@ from pathlib import Path
 
 from history import HistoryStore, utc_now
 from transfer import _identity
-from vault import parts, copy, digest
+from vault import parts, copy, digest, isolated_destination
 
 
 def medium(root, label):
@@ -28,11 +28,8 @@ def place(run, tier, root, label, days):
         raise ValueError("Completion time has no timezone")
     if (dt.datetime.now(dt.timezone.utc) - completed).days < days:
         return {"run": run, "status": "waiting"}
-    root = Path(root).absolute()
+    root = isolated_destination(row, root, require_new=False)
     original = Path(row["archive_path"]).parent
-    for location in (original, Path(row["source_path"]), Path(row["run_dir"])):
-        if root.resolve().is_relative_to(location.resolve()):
-            raise ValueError("Target must be outside source, package and records")
     identity = medium(root, label)
     target = root / ("fp-" + row["manifest_sha256"].lower())
     target.mkdir(mode=0o700, exist_ok=True)

@@ -258,3 +258,68 @@ def test_media_rejects_extra_and_swapped_files(package, tmp_path, monkeypatch):
     monkeypatch.setattr(media_inventory, "digest", swap)
     assert media_inventory.check_media([run], root, "A")["status"] == "review"
     assert (folder / archive.name).read_bytes() == archive.read_bytes()
+
+
+def test_restore_isolation(package, tmp_path, monkeypatch):
+    import remote_storage
+    from tier_storage import place
+    run, archive = package
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    vault(run, pool)
+    monkeypatch.setattr(remote_storage, "client", lambda *_: pytest.fail("Unexpected network client"))
+    for parent in (tmp_path / "source", archive.parent, tmp_path / "appdata"):
+        output = parent / "no-write"
+        with pytest.raises(ValueError, match="overlaps"):
+            vault(run, pool, output=output)
+        with pytest.raises(ValueError, match="overlaps"):
+            remote_storage.remote_copy(run, None, "lab:bucket", output, "0" * 32)
+        with pytest.raises(ValueError, match="overlaps"):
+            vault(run, parent)
+        with pytest.raises(ValueError, match="overlaps"):
+            place(run, "nas", parent, "NAS1", 0)
+        assert not output.exists()
+    with pytest.raises(ValueError, match="overlaps"):
+        vault(run, pool, output=pool / "restore")
+
+
+def test_loopback_s3(package, tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import threading
+
+    from remote_storage import remote_copy
+
+    if not all(shutil.which(name) for name in ("openssl", "rclone")):
+        pytest.skip("Requires OpenSSL and rclone")
+    create_app = pytest.importorskip("moto.server").create_backend_app
+    from werkzeug.serving import make_server
+
+    run, archive = package
+    cert, key = tmp_path / "server.pem", tmp_path / "server.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    server = make_server("127.0.0.1", 0, create_app("s3"), ssl_context=(str(cert), str(key)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        profile = tmp_path / "profile"
+        profile.write_text("[lab]\ntype = s3\nprovider = Other\nregion = us-east-1\n"
+                           "access_key_id = synthetic\nsecret_access_key = synthetic\nforce_path_style = true\n"
+                           f"endpoint = https://127.0.0.1:{server.server_port}\n")
+        remote = "lab:forensicpack-test/copy"
+        with pytest.raises(RuntimeError, match="transfer failed"):
+            remote_copy(run, profile, remote)
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+        receipt = remote_copy(run, profile, remote)
+        restored = tmp_path / "restored"
+        remote_copy(run, profile, remote, restored, receipt["id"])
+        assert (restored / archive.name).read_bytes() == archive.read_bytes()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

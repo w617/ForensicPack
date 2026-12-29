@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
 from transfer import _identity, publish_new
-from vault import parts, digest, copy
+from vault import parts, digest, copy, isolated_destination
 
 
 def client(config, remote):
@@ -58,13 +58,13 @@ def client(config, remote):
 
 def remote_copy(run, config, remote, output=None, transfer_id=None):
     row, volumes = parts(run)
-    transfer = client(config, remote)
     if output:
         if not re.fullmatch("[0-9a-f]{32}", transfer_id or ""):
             raise ValueError("Invalid transfer ID")
-        _identity(output.parent)
+        output = isolated_destination(row, output)
     else:
         transfer_id = uuid.uuid4().hex
+    transfer = client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
               "operation": "restore" if output else "send", "volumes": len(volumes)}
     store = HistoryStore()

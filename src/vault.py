@@ -43,9 +43,32 @@ def copy(src, dst, expected=None):
         raise ValueError("Unstable source or archive digest mismatch")
 
 
+def isolated_destination(row, destination, *, storage=None, require_new=True):
+    """Refuse writes into original evidence, package, managed records or storage."""
+    destination = Path(destination).absolute()
+    parent = destination.parent if require_new else destination
+    for node in (parent, *parent.parents):
+        _identity(node)
+    if require_new and (destination.exists() or destination.is_symlink()):
+        raise ValueError("Choose a new restore folder")
+    protected = [Path(row["source_path"]), Path(row["archive_path"]).parent,
+                 Path(row["run_dir"]), HistoryStore().path.parent]
+    if protected[0].is_file():
+        protected.append(protected[0].parent)
+    if storage is not None:
+        protected.append(Path(storage))
+    if any(destination.resolve().is_relative_to(p.resolve()) for p in protected):
+        raise ValueError("Destination overlaps protected evidence, archive, storage or records")
+    return destination
+
+
 def vault(run, root, cross_case=False, output=None):
     row, volumes = parts(run)
     scope = "case:" + row["case_id"] if row["case_id"] else "run:" + run
+    if output is not None:
+        output = isolated_destination(row, output, storage=root)
+    else:
+        root = isolated_destination(row, root, require_new=False)
     _identity(root)
     pool = root / ("shared" if cross_case else hashlib.sha256(scope.encode()).hexdigest())
     if output is None:
