@@ -139,6 +139,8 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         if selector.get() == "scheduler-service":
             description.configure(text="Plan and status are read-only. Register + Apply enables per-user scheduling, "
                                   "which can immediately run due jobs. Use only an approved stable native installation.")
+        if selector.get() == "lab-verify-snapshot":
+            description.configure(text="Replay an exported policy without modifying local trust. Add station key PEM files, one path per line, to reverify workstation report and receipt signatures in addition to the administrator export.")
         if selector.get() == "chunk-export":
             description.configure(text="Export the verified chunk map to a new file. Protect the archive names and "
                                   "retain the reported SHA-256 separately from the index.")
