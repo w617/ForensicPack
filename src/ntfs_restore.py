@@ -16,7 +16,7 @@ class WindowsWriter(WindowsReader):
     def create_stream(self, path, name):
         return open(str(path) + name, "xb")
 
-    def set_times(self, path, ticks):
+    def set_times(self, path, ticks, access=None):
         from ctypes import wintypes as w
         open_file = self.kernel.CreateFileW
         open_file.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
@@ -32,7 +32,9 @@ class WindowsWriter(WindowsReader):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             created, written = (w.FILETIME(t & 0xffffffff, t >> 32) for t in ticks)
-            if not set_time(handle, ctypes.byref(created), None, ctypes.byref(written)):
+            last = w.FILETIME(access & 0xffffffff, access >> 32) if access is not None else None
+            if not set_time(handle, ctypes.byref(created),
+                            ctypes.byref(last) if last is not None else None, ctypes.byref(written)):
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             self.kernel.CloseHandle(handle)
@@ -114,10 +116,6 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
                     out.flush()
                     os.fsync(out.fileno())
                 index += 1
-        for record in entries:
-            if "filetime" in record and "link_to" not in record:
-                writer.set_times(targets[record["path"]], record["filetime"])
-                timed += 1
         for key in sorted(security, key=lambda k: len(targets[k].parts), reverse=True):
             writer.apply(targets[key], security[key])
         for record in entries:
@@ -125,8 +123,6 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
             target = targets[key]
             if "link_to" in record and not target.samefile(targets[record["link_to"]]):
                 raise ValueError("Restored hard link failed readback")
-            if "filetime" in record and writer.timestamps(target) != record["filetime"]:
-                raise ValueError("Restored timestamps failed readback")
             if security and writer.descriptor(target) != security[key]:
                 raise ValueError("Restored permissions failed readback")
             if record["file_sha256"] and digest(target) != record["file_sha256"]:
@@ -136,8 +132,29 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
             for s in record["streams"]:
                 if read_stream(writer, target, s["name"], s["size"]) != s["sha256"]:
                     raise ValueError("Restored stream mismatch")
+        # Apply times after content readback so reads cannot move the restored access time.
+        for record in entries:
+            if "filetime" in record and "link_to" not in record:
+                if record.get("access_time") is not None:
+                    writer.set_times(targets[record["path"]], record["filetime"], record["access_time"])
+                else:
+                    writer.set_times(targets[record["path"]], record["filetime"])
+                timed += 1
+        for record in entries:
+            target = targets[record["path"]]
+            if "filetime" in record and writer.timestamps(target) != record["filetime"]:
+                raise ValueError("Restored timestamps failed readback")
+            if "access_time" in record and writer.access_time(target) != record["access_time"]:
+                raise ValueError("Restored access time failed readback")
         if _inventory(source) != inventory:
             raise ValueError("Source changed during restore")
         publish_new(stage, output)
+    sparse = sum(1 for record in entries if record.get("sparse"))
     return {"output": str(output), "streams": count, "security_applied": bool(security),
-            "hard_links": links, "timestamps_applied": timed}
+            "hard_links": links, "timestamps_applied": timed, "access_times_applied": timed,
+            "sparse_entries": sparse,
+            "not_restored": ["SACL audit entries", "Sparse or compressed extent layout",
+                             "Metadata change time", "Reparse point targets",
+                             "Owner, group and DACL unless a matching live reference is supplied"],
+            "scope": "Restored ordinary data, alternate streams, creation, write and access times and in-tree "
+                     "hard links. Not a filesystem image."}

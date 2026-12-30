@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import struct
 import tempfile
 from pathlib import Path
 
@@ -43,11 +44,39 @@ class WindowsReader:
             raise ValueError("Expected NTFS")
 
     def timestamps(self, path):
-        # Exact 100 ns FILETIME ticks. Do not promise access or metadata change times.
+        # Exact 100 ns FILETIME ticks. Do not promise metadata change times.
         # Python 3.12+ exposes st_birthtime_ns; older Windows builds use st_ctime_ns (creation time).
         info = path.stat(follow_symlinks=False)
         created = getattr(info, "st_birthtime_ns", info.st_ctime_ns)
         return [value // 100 + 116444736000000000 for value in (created, info.st_mtime_ns)]
+
+    def access_time(self, path):
+        # Last access time in 100 ns FILETIME ticks from the same stat record.
+        info = path.stat(follow_symlinks=False)
+        return info.st_atime_ns // 100 + 116444736000000000
+
+    def allocation(self, path):
+        """Return (EndOfFile, AllocationSize). Allocation below EOF suggests sparse or compressed data."""
+        from ctypes import wintypes as w
+        if not hasattr(self, "info"):
+            self.kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+            self.kernel.CreateFileW.restype = w.HANDLE
+            self.kernel.GetFileInformationByHandleEx.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD]
+            self.kernel.GetFileInformationByHandleEx.restype = w.BOOL
+            self.info = True
+        handle = self.kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0x02000000, None)
+        if handle == ctypes.c_void_p(-1).value:
+            return None
+        try:
+            buf = ctypes.create_string_buffer(24)
+            if not self.kernel.GetFileInformationByHandleEx(handle, 1, buf, 24):
+                return None
+            eof, allocated = struct.unpack_from("<qq", buf.raw, 0)
+            if eof < 0 or allocated < 0:
+                return None
+            return eof, allocated
+        finally:
+            self.kernel.CloseHandle(handle)
 
     def descriptor(self, path):
         size = ctypes.c_ulong()
@@ -126,6 +155,12 @@ def capture(source, output, reader_factory=WindowsReader):
                       "file_sha256": digest(path) if stat.S_ISREG(ident[2]) else None, "streams": []}
             if hasattr(reader, "timestamps"):
                 record["filetime"] = reader.timestamps(path)
+            if hasattr(reader, "allocation") and stat.S_ISREG(ident[2]):
+                sizes = reader.allocation(path)
+                if sizes is not None:
+                    eof, allocated = sizes
+                    record["allocation_bytes"] = allocated
+                    record["sparse"] = allocated < eof
             if record["file_sha256"] and ident[1] and path.lstat().st_nlink > 1:
                 prior = linked.setdefault(ident[:2], record["path"])
                 if prior != record["path"]:
@@ -140,10 +175,15 @@ def capture(source, output, reader_factory=WindowsReader):
                     raise ValueError("Alternate stream verification failed")
                 record["streams"].append({"name": name, "size": size, "sha256": sha})
                 count += 1
+            # Access time is recorded after the reads above because reading updates it on Windows.
+            if hasattr(reader, "access_time"):
+                record["access_time"] = reader.access_time(path)
             if reader.descriptor(path) != acl or reader.streams(path) != streams:
                 raise ValueError("Security or stream metadata changed")
             if "filetime" in record and record["filetime"] != reader.timestamps(path):
                 raise ValueError("File times changed during capture")
+            if "access_time" in record and record["access_time"] != reader.access_time(path):
+                raise ValueError("File access time changed during capture")
             records.append(record)
         if _inventory(source) != before:
             raise ValueError("Source inventory changed")
@@ -187,6 +227,14 @@ def verified_index(folder, pin):
             if (not isinstance(times, list) or len(times) != 2
                     or any(type(t) is not int or not 0 < t < 2**63 for t in times)):
                 raise ValueError("Invalid capture timestamps")
+        if "access_time" in record and (type(record["access_time"]) is not int
+                                        or not 0 < record["access_time"] < 2**63):
+            raise ValueError("Invalid capture access time")
+        if "allocation_bytes" in record and (type(record["allocation_bytes"]) is not int
+                                             or record["allocation_bytes"] < 0):
+            raise ValueError("Invalid capture allocation size")
+        if "sparse" in record and type(record["sparse"]) is not bool:
+            raise ValueError("Invalid capture sparse flag")
         comparable = {k: v for k, v in record.items() if k not in ("path", "link_to")}
         if "link_to" in record:
             if not sha or originals.get(record["link_to"]) != comparable:

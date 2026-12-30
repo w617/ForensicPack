@@ -123,11 +123,18 @@ def test_windows_restore(tmp_path):
     folder = tmp_path / "metadata"
     pin = capture(source, folder)["index_sha256"]
     output = tmp_path / "restored"
+    index = json.loads((folder / "index.json").read_bytes())
+    record = index["entries"][0]
+    assert "access_time" in record and isinstance(record["access_time"], int)
+    assert isinstance(record.get("allocation_bytes"), int) and record.get("sparse") in (True, False)
     result = restore(source, folder, pin, output, source)
-    assert result["timestamps_applied"] == 1
+    assert result["timestamps_applied"] == 1 and result["access_times_applied"] == 1
     assert output.stat().st_mtime_ns == source.stat().st_mtime_ns
     created = lambda path: getattr(path.stat(), "st_birthtime_ns", path.stat().st_ctime_ns)
     assert created(output) == created(source)
+    assert output.stat().st_atime_ns // 100 + 116444736000000000 == record["access_time"]
+    assert "SACL" in " ".join(result["not_restored"]) and "Sparse" in " ".join(result["not_restored"])
+    assert "Not a filesystem image" in result["scope"]
     assert output.read_bytes() == b"main"
     with open(str(output) + ":named", "rb") as stream:
         assert stream.read() == b"alternate"

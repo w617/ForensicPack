@@ -770,3 +770,8 @@ Three focused tests passed locally, covering retention states and ordering, CLI 
 test_crash_matrix.py runs packaging in a child process and injects an abrupt exit at each recovery boundary: mid-hashing after the first hashed file, compression, verification, publication, metadata and after the commit. Each case asserts the recorded pending phase, binding presence, and the resume outcome. Publication and metadata phases refuse restart and reconcile until manual review, while inventory, hashing, compression, verification and committed boundaries recover or reconcile as documented.
 
 Six matrix tests passed locally on Windows alongside the existing recovery suite (17 passed). Replication resume faults remain covered by test_resumable.py and publication interruption by test_publication.py. Ruff passed.
+### NTFS companion access times, allocation hints and restore scope
+
+NTFS companions now capture the last access time (read after hashing, because reading updates it on Windows), the allocation size and a sparse-or-compressed hint from FileStandardInfo. Restore applies and verifies creation, write and access times after content readback, and reports a not_restored list per restore: SACL audit entries, sparse or compressed extent layout, metadata change time, reparse point targets and owner/group/DACL unless a matching live reference is supplied. Older companions without the new fields remain readable.
+
+Ten NTFS tests passed locally on Windows, including real ADS capture and restore, access-time readback and the not-restored report. Ruff and bandit passed.
