@@ -372,6 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("--output", type=Path, required=True)
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
+    sub.add_parser("drive-health", help="Read-only local drive health hints")
     storage = sub.add_parser("storage-plan", help="Inspect storage concurrency without writing files")
     storage.add_argument("--source", type=Path, action="append", required=True)
     storage.add_argument("--output", type=Path, required=True)
@@ -608,6 +609,11 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
+
+    if args.command == "drive-health":
+        from drive_health import health
+        print(json.dumps(health(), indent=2))
+        return 0
 
     if args.command == "storage-plan":
         from storage_topology import assess
