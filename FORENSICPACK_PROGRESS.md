@@ -765,3 +765,8 @@ Six focused tests passed locally on Windows, covering the health summary shape, 
 retention-report in the CLI and Operations, and a Retention review button in Storage health, summarize each case's local hold and retention state with package counts and archive bytes: expired, expiring within a window, held, retained or no policy. The report is report-only; expiry never authorizes deletion. tier-forecast and the tiering dry-run compute per-medium planned bytes against free space without copying. advance accepts dry_run=True and returns planned placements; forecast aggregates needs per medium and reports sufficiency.
 
 Three focused tests passed locally, covering retention states and ordering, CLI output, and dry-run forecast followed by a real tiering pass. Ruff passed.
+### Crash-boundary fault-injection matrix
+
+test_crash_matrix.py runs packaging in a child process and injects an abrupt exit at each recovery boundary: mid-hashing after the first hashed file, compression, verification, publication, metadata and after the commit. Each case asserts the recorded pending phase, binding presence, and the resume outcome. Publication and metadata phases refuse restart and reconcile until manual review, while inventory, hashing, compression, verification and committed boundaries recover or reconcile as documented.
+
+Six matrix tests passed locally on Windows alongside the existing recovery suite (17 passed). Replication resume faults remain covered by test_resumable.py and publication interruption by test_publication.py. Ruff passed.
