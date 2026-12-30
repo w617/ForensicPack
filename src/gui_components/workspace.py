@@ -289,8 +289,12 @@ class Workspace:
         search = ttk.Entry(bar, textvariable=self.query, width=24)
         search.pack(side="left", padx=8)
         search.bind("<Return>", lambda _: self.page(0))
+        def fulltext():
+            from gui_components.search_window import search_window
+            search_window(self.app)
+
         for label, action in [("Search", lambda: self.page(0)), ("Refresh", self.refresh),
-                              ("Open in history", self.history)]:
+                              ("Open in history", self.history), ("Full-text search", fulltext)]:
             ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
         self.filter_name = "All"
         self.offset = 0

@@ -183,3 +183,30 @@ class HistoryStore:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         return imported
+
+
+def _fts_query(text):
+    """Quote each whitespace term for FTS5 MATCH; prefixes with * for partial words."""
+    terms = [t for t in text.replace('"', " ").split() if t]
+    if not terms:
+        raise ValueError("Enter search text")
+    return " ".join('"' + t.replace('"', "") + '"*' for t in terms)
+def fulltext_search(store, query, limit=200, offset=0):
+    """Ranked FTS5 search across case names, IDs, evidence IDs, run IDs and archive paths.
+
+    The index is rebuilt from the runs table for each query; large histories may take longer.
+    """
+    match = _fts_query(query)
+    store = store or HistoryStore()
+    with store.connect() as db:
+        db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS runs_fts USING fts5(
+            case_name, case_id, evidence_id, archive_path, run_id,
+            content='runs', content_rowid='rowid')""")
+        db.execute("INSERT INTO runs_fts(runs_fts) VALUES('rebuild')")
+        total = db.execute("SELECT count(*) FROM runs_fts WHERE runs_fts MATCH ?", (match,)).fetchone()[0]
+        rows = db.execute("""SELECT runs.*, (SELECT status FROM verification_events v WHERE
+            v.run_id=runs.run_id ORDER BY checked_utc DESC LIMIT 1) AS last_check, bm25(runs_fts) AS rank
+            FROM runs_fts JOIN runs ON runs.rowid = runs_fts.rowid
+            WHERE runs_fts MATCH ? ORDER BY rank LIMIT ? OFFSET ?""",
+                          (match, max(1, min(int(limit), 500)), max(0, int(offset)))).fetchall()
+    return [dict(row) for row in rows], total

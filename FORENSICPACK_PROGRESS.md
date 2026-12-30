@@ -775,3 +775,8 @@ Six matrix tests passed locally on Windows alongside the existing recovery suite
 NTFS companions now capture the last access time (read after hashing, because reading updates it on Windows), the allocation size and a sparse-or-compressed hint from FileStandardInfo. Restore applies and verifies creation, write and access times after content readback, and reports a not_restored list per restore: SACL audit entries, sparse or compressed extent layout, metadata change time, reparse point targets and owner/group/DACL unless a matching live reference is supplied. Older companions without the new fields remain readable.
 
 Ten NTFS tests passed locally on Windows, including real ADS capture and restore, access-time readback and the not-restored report. Ruff and bandit passed.
+### Ranked full-text history search
+
+history.fulltext_search rebuilds an FTS5 index over the runs table and returns relevance-ranked matches across case names, case and evidence IDs, run IDs and archive paths. Terms are quoted as prefix queries so punctuation such as case-001 and archive names match literally. A Full-text search button in the dashboard opens a search window; double-click or Return opens the selected run in Job History with the run ID filled in. The index is rebuilt per query; very large histories may take longer.
+
+Three search tests passed locally, including the search window against a seeded history store, and the workspace suite passed. Ruff passed.
