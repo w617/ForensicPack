@@ -189,9 +189,49 @@ def health(parent):
         threading.Thread(target=worker, daemon=True).start()
         poll()
 
+    def retention_review():
+        note.set("Reviewing local retention policy…")
+        response = queue.Queue()
+
+        def worker():
+            try:
+                from lifecycle import retention_report
+                response.put(retention_report())
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                response.put({"error": str(exc)})
+
+        def poll():
+            if response.empty():
+                win.after(100, poll)
+                return
+            report = response.get()
+            note.set("Report-only retention review. Expiry does not authorize deletion.")
+            window = tk.Toplevel(win)
+            window.title("ForensicPack • Retention review")
+            window.geometry("780x420")
+            text = tk.Text(window, wrap="none", bg=theme.BG2, fg=theme.WHITE, relief="flat")
+            text.pack(fill="both", expand=True)
+            if "error" in report:
+                text.insert("1.0", report["error"])
+            else:
+                lines = [f"{'Case':<24}{'Status':<12}{'Days left':<11}{'Packages':<10}{'GiB':<10}Recommendation"]
+                for item in report.get("cases", []):
+                    days = "" if item.get("days_left") is None else str(item["days_left"])
+                    lines.append(f"{item['case'][:24]:<24}{item['status']:<12}{days:<11}"
+                                 f"{item['packages']:<10}{(item.get('archive_bytes') or 0) / 2**30:<10,.1f}"
+                                 f"{item['recommendation']}")
+                lines.append("")
+                lines.append(report.get("scope", ""))
+                text.insert("1.0", "\n".join(lines))
+            text.configure(state="disabled")
+
+        threading.Thread(target=worker, daemon=True).start()
+        poll()
+
     measure = ttk.Button(actions, text="Check capacity", command=probe)
     measure.pack(side="left")
     ttk.Button(actions, text="Drive health", command=drive_health_probe).pack(side="left", padx=5)
+    ttk.Button(actions, text="Retention review", command=retention_review).pack(side="left", padx=5)
     for caption, cmd in (("Verify replica", "media-check"), ("Recover copy", "media-restore"),
                          ("Inventory medium", "media-inventory"), ("Recheck original package", "scrub")):
         ttk.Button(actions, text=caption, command=lambda c=cmd: operations(win, c, preset=selection[0])).pack(

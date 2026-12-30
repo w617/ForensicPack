@@ -760,3 +760,8 @@ Six snapshot and CLI tests passed locally on Windows, including rotated station 
 drive-health in the CLI and Operations, and a Drive health button in Storage health, report local physical drives without elevation or writes: bus type, model, size, removable state and OS health hints (Windows Storage module HealthStatus, OperationalStatus and MediaType; optional smartctl SMART status and temperature on Linux and macOS). SMART predict-failure through DeviceIoControl is reported when accessible; unknown values remain null rather than inferred. No mount, partition or power changes.
 
 Six focused tests passed locally on Windows, covering the health summary shape, unknown merge handling, Linux sysfs parsing, smartctl parsing, unelevated Windows enumeration and CLI output. Ruff and bandit passed.
+### Retention review and tier placement forecast
+
+retention-report in the CLI and Operations, and a Retention review button in Storage health, summarize each case's local hold and retention state with package counts and archive bytes: expired, expiring within a window, held, retained or no policy. The report is report-only; expiry never authorizes deletion. tier-forecast and the tiering dry-run compute per-medium planned bytes against free space without copying. advance accepts dry_run=True and returns planned placements; forecast aggregates needs per medium and reports sufficiency.
+
+Three focused tests passed locally, covering retention states and ordering, CLI output, and dry-run forecast followed by a real tiering pass. Ruff passed.

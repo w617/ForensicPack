@@ -122,3 +122,46 @@ def scrub(run_ids, *, store=None):
             outcomes.append({"run_id": run_id, "status": "failed", "message": str(exc)})
     return {"results": outcomes, "status": "pass" if outcomes and all(
         row["status"] == "pass" for row in outcomes) else "review"}
+
+
+def retention_report(*, store=None, within_days=0):
+    """Report-only retention review. Expiry never authorizes deletion."""
+    if type(within_days) is not int or not 0 <= within_days <= 3650:
+        raise ValueError("Review window must be 0-3650 days")
+    store = store or HistoryStore()
+    today = dt.datetime.now(dt.timezone.utc).date()
+    with store.connect() as db:
+        _policies(db)
+        policies = {r["case_id"].casefold(): dict(r) for r in db.execute(
+            "SELECT case_id,hold,retain_until,reason,updated_utc FROM case_policy")}
+        rows = db.execute("""SELECT coalesce(nullif(case_id,''), nullif(case_name,''), 'UNASSIGNED') AS case_key,
+            count(*) AS packages,
+            coalesce(sum(CAST(json_extract(result_json, '$."Archive Size"') AS INTEGER)), 0) AS bytes
+            FROM runs WHERE status='success' AND content_verification='PASS' GROUP BY 1""").fetchall()
+    report = []
+    for row in rows:
+        key = row["case_key"]
+        policy = policies.get(key.casefold())
+        entry = {"case": key, "packages": row["packages"], "archive_bytes": row["bytes"],
+                 "hold": bool(policy["hold"]) if policy else None,
+                 "retain_until": policy["retain_until"] if policy else None}
+        if policy is None:
+            entry.update(status="no-policy", days_left=None, recommendation="review")
+        elif policy["hold"]:
+            entry.update(status="held", days_left=None, recommendation="retain")
+        else:
+            days = (dt.date.fromisoformat(policy["retain_until"]) - today).days
+            entry["days_left"] = days
+            if days < 0:
+                entry.update(status="expired", recommendation="review")
+            elif days <= within_days:
+                entry.update(status="expiring", recommendation="review")
+            else:
+                entry.update(status="retained", recommendation="retain")
+        report.append(entry)
+    order = {"expired": 0, "expiring": 1, "held": 2, "retained": 3, "no-policy": 4}
+    report.sort(key=lambda item: (order[item["status"]], item["days_left"] if item["days_left"] is not None else 0,
+                                  item["case"]))
+    return {"cases": report, "window_days": within_days, "generated_date": today.isoformat(),
+            "review_cases": sum(item["recommendation"] == "review" for item in report),
+            "scope": "Report only. Retention expiry is not deletion authorization; review each case before action."}

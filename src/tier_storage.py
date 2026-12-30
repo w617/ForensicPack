@@ -95,7 +95,7 @@ def tier_plan(args):
     return {"case": args.case_id.strip(), "tiers": targets}
 
 
-def advance(config, store):
+def advance(config, store, dry_run=False):
     """Recheck prior tiers on each pass. Never move, retire or prune any source."""
     import shutil
     from lifecycle import retirement_guard
@@ -131,8 +131,13 @@ def advance(config, store):
                 if target.exists() or target.is_symlink():
                     _identity(target)
                 needed = sum(_identity(original / name)[3] for name, _ in volumes if not (target / name).exists())
-                if shutil.disk_usage(root).free < needed:
+                free = shutil.disk_usage(root).free
+                if free < needed:
                     raise ValueError(f"Insufficient free space on {step['media']}")
+                if dry_run:
+                    results.append({"run": run, "tier": step["tier"], "media": step["media"], "path": str(target),
+                                    "status": "planned", "needed": needed, "free": free})
+                    continue
                 result = place(run, step["tier"], root, step["media"], step["days"])
                 if result["status"] != "verified":
                     raise ValueError("Tier did not verify")
@@ -141,4 +146,24 @@ def advance(config, store):
             results.append({"run": run, "status": "review", "error": str(exc)})
     return {"status": "review" if any(x["status"] == "review" for x in results) else "pass",
             "case": case, "hold_or_retention": protected, "originals_retained": True,
-            "eligible_runs": len(runs), "results": results}
+            "dry_run": dry_run, "eligible_runs": len(runs), "results": results}
+
+
+def forecast(config, store):
+    """Aggregate dry-run placement needs per medium. No copies are made."""
+    plan = advance(config, store, dry_run=True)
+    totals = {}
+    for item in plan["results"]:
+        if item["status"] != "planned":
+            continue
+        entry = totals.setdefault(item["media"], {"tier": item["tier"], "media": item["media"],
+                                                  "planned_bytes": 0, "free": item["free"], "runs": 0})
+        entry["planned_bytes"] += item["needed"]
+        entry["runs"] += 1
+    rows = []
+    for entry in totals.values():
+        entry["sufficient"] = entry["free"] >= entry["planned_bytes"]
+        entry["remaining"] = entry["free"] - entry["planned_bytes"]
+        rows.append(entry)
+    return {"case": plan["case"], "status": plan["status"], "tiers": rows, "results": plan["results"],
+            "scope": "Forecast only. Free space can change; run tiering to copy and verify."}

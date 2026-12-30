@@ -373,6 +373,14 @@ def build_parser() -> argparse.ArgumentParser:
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
     sub.add_parser("drive-health", help="Read-only local drive health hints")
+    retention = sub.add_parser("retention-report", help="Report-only retention and hold review")
+    retention.add_argument("--within-days", type=int, default=0, help="Include cases expiring within this many days")
+    forecast = sub.add_parser("tier-forecast", help="Dry-run tier placement needs without copying")
+    forecast.add_argument("--case-id", required=True)
+    for tier in ("hot", "warm", "cold"):
+        forecast.add_argument("--" + tier, nargs=2, metavar=("ROOT", "MEDIA"), required=True)
+    forecast.add_argument("--warm-after", type=int, required=True)
+    forecast.add_argument("--cold-after", type=int, required=True)
     storage = sub.add_parser("storage-plan", help="Inspect storage concurrency without writing files")
     storage.add_argument("--source", type=Path, action="append", required=True)
     storage.add_argument("--output", type=Path, required=True)
@@ -614,6 +622,26 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         from drive_health import health
         print(json.dumps(health(), indent=2))
         return 0
+
+    if args.command == "retention-report":
+        from lifecycle import retention_report
+        try:
+            print(json.dumps(retention_report(within_days=args.within_days), indent=2))
+            return 0
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
+    if args.command == "tier-forecast":
+        from tier_storage import forecast, tier_plan
+        from history import HistoryStore
+        try:
+            report = forecast(tier_plan(args), HistoryStore())
+            print(json.dumps(report, indent=2))
+            return 1 if report["status"] == "review" else 0
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "storage-plan":
         from storage_topology import assess
