@@ -83,6 +83,10 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
         # A named, shared credentials file must not be displaced by ambient AWS credentials.
         env = {k: v for k, v in env.items() if not k.upper().startswith("AWS_")}
         env.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE=os.devnull)
+        if backend == "s3":
+            # The SDK also resolves the profile before rclone applies backend options.
+            env.update(AWS_SHARED_CREDENTIALS_FILE=section["shared_credentials_file"],
+                       AWS_PROFILE=section["profile"])
         for field in ("key_file", "shared_credentials_file"):
             if section.get(field):
                 path = Path(section[field])

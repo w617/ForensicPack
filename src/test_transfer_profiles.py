@@ -64,10 +64,14 @@ def test_read_only_probe_and_bound_copy(key, monkeypatch):
     def run(args, **kwargs):
         assert "never_record_me" not in str(args)
         assert "AWS_ACCESS_KEY_ID" not in kwargs["env"] and "RCLONE_CONFIG" not in kwargs["env"]
+        assert kwargs["env"]["AWS_SHARED_CREDENTIALS_FILE"] == str(key)
+        assert kwargs["env"]["AWS_PROFILE"] == "default"
         calls.append(args)
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ignore")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "ignore")
+    monkeypatch.setenv("AWS_PROFILE", "ignore")
     monkeypatch.setenv("RCLONE_CONFIG", "ignore")
     monkeypatch.setattr(remote_storage, "rclone_executable", lambda: "rclone")
     monkeypatch.setattr(remote_storage.subprocess, "run", run)

@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Keep the glibc baseline compatible with Ubuntu 24.04 and Debian 13.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -68,6 +69,17 @@ jobs:
         run: python scripts/check_native.py dist
       - name: Assemble native bundle and SHA-256
         run: python scripts/package_native.py dist bundles
+      - name: Exercise shipped transfers and scheduler against isolated local services
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install "moto[server]==5.2.7"
+          export PATH="$PWD/dist/ForensicPack/_internal/tools:$PATH"
+          export FP_TEST_PACKAGED_CLI="$PWD/dist/ForensicPack/ForensicPack"
+          test "$(command -v rclone)" = "$PWD/dist/ForensicPack/_internal/tools/rclone"
+          command -v ssh-keygen && command -v openssl
+          python -c 'from moto.server import create_backend_app'
+          python -m pytest -q test_vault.py::test_loopback_sftp test_vault.py::test_loopback_s3 --junitxml=build/loopback.xml
+          python -c 'import xml.etree.ElementTree as et; assert len(et.parse("build/loopback.xml").findall(".//testcase")) == 2 and not et.parse("build/loopback.xml").findall(".//skipped")'
       - uses: actions/upload-artifact@v4
         with:
           name: ForensicPack-development-${{ runner.os }}

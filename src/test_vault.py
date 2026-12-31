@@ -119,7 +119,9 @@ def test_loopback_sftp(package, tmp_path, monkeypatch):
     known = tmp_path / "known"
     cfg.write_text(f"[lab]\ntype = sftp\nhost = 127.0.0.1\nport = {port}\nuser = demo\n"
                    f"key_file = {tmp_path / 'client'}\nknown_hosts_file = {known}\ndisable_hashcheck = true\n")
-    with subprocess.Popen(["rclone", "serve", "sftp", str(root), "--addr", addr, "--key", str(tmp_path / "host"),
+    # Mutations in this test happen behind the server's back. Force a fresh listing for each readback.
+    with subprocess.Popen(["rclone", "serve", "sftp", str(root), "--dir-cache-time", "0",
+                           "--addr", addr, "--key", str(tmp_path / "host"),
                            "--authorized-keys", str(tmp_path / "client.pub"), "--config", str(cfg)]) as server:
         try:
             for _ in range(100):
@@ -335,6 +337,51 @@ def test_restore_isolation(package, tmp_path, monkeypatch):
         vault(run, pool, output=pool / "restore")
 
 
+def _watch_delivery(tmp_path, managed):
+    import os
+    import subprocess
+    import time
+    from history import HistoryStore
+    from schedule_history import reports
+    from transfer_profiles import run_profile
+
+    def schedule(*args):
+        command = ["schedule", *args]
+        executable = os.environ.get("FP_TEST_PACKAGED_CLI")
+        if executable:
+            subprocess.run([executable, *command], check=True, timeout=120)
+        else:
+            assert run_cli(command) == 0
+
+    inbox, output = tmp_path.resolve() / "inbox", tmp_path.resolve() / "delivery"
+    case = inbox / "Lab01"
+    case.mkdir(parents=True)
+    output.mkdir()
+    sample, marker = case / "sample.bin", inbox / "Lab01.ready.json"
+    sample.write_bytes(b"synthetic")
+    marker.write_text('{"case_id":"Training"}')
+    old = time.time() - 180
+    for path in (sample, case, marker):
+        os.utime(path, (old, old))
+    schedule("watch", "--watch", str(inbox), str(output), "--name", "training",
+             "--cadence", "monthly", "--upload-profile", managed["name"], "--chunked")
+    schedule("tick")
+    delivery, = reports("training")[0]["result"]["deliveries"]
+    assert delivery["status"] == "verified"
+    store = HistoryStore()
+    archive = Path(store.get(delivery["run_id"])["archive_path"])
+    restore = tmp_path / "watch-restore"
+    run_profile(managed["name"], delivery["run_id"], expected_fingerprint=managed["fingerprint"],
+                operation="restore", output=restore, transfer_id=delivery["transfer_id"])
+    assert (restore / archive.name).read_bytes() == archive.read_bytes()
+    assert marker.exists() and sample.read_bytes() == b"synthetic"
+    with store.connect() as db:
+        db.execute("UPDATE local_schedule SET due=0 WHERE name='training'")
+    schedule("tick")
+    assert reports("training")[0]["result"]["deliveries"] == []
+    assert list(output.rglob("*.zip")) == [archive]
+
+
 def test_loopback_s3(package, tmp_path, monkeypatch):
     import shutil
     import subprocess
@@ -406,6 +453,7 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         run_profile("Cloud", run, expected_fingerprint=managed["fingerprint"], operation="restore",
                     output=tmp_path / "restored-managed", transfer_id=sent["id"])
         assert (tmp_path / "restored-managed" / archive.name).read_bytes() == archive.read_bytes()
+        _watch_delivery(tmp_path, managed)
         monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "new-state"))
         recover(index, receipt["index_sha256"], tmp_path / "portable", config=profile, remote=remote)
         assert (tmp_path / "portable" / archive.name).read_bytes() == archive.read_bytes()
