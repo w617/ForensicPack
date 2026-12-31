@@ -14,10 +14,22 @@ ForensicPack works offline with local packaging, verification and history. Netwo
 | --- | --- | --- |
 | SFTP | Host, port, SSH user, private key and known hosts file | Use a key that the scheduled account can use without a prompt. Verify the server fingerprint independently before adding it to known hosts. Remote shell execution is disabled. |
 | S3 | Bucket/prefix, region, shared credentials file and profile name | Use a standard AWS shared credentials file with an access key ID and secret key in the named section. Leave the endpoint blank for AWS. An S3-compatible appliance requires an HTTPS origin with a trusted certificate. |
+| FTPS, explicit | Host, port 21 by default, FTP user, password file and remote folder | Upgrades with AUTH TLS before login. A refused upgrade or invalid certificate stops the connection. |
+| FTPS, implicit | Host, port 990 by default, FTP user, password file and remote folder | Starts TLS immediately. Both FTPS modes verify the server certificate and protect control and data connections. |
+| FTP, unencrypted | Host, port 21 by default, FTP user, password file and remote folder | Anyone able to observe this traffic can read the login and files. Use only on an isolated network where the operator has explicitly accepted that risk. |
 
 Saved connections retain file paths, settings and a fingerprint. Keep credentials protected at their original locations. The connection editor does not copy key contents into history. Rotate credentials or host trust by independently reviewing the replacement, editing the connection and saving it again. Create a new schedule for any changed fingerprint. **Remove** drops the saved reference and leaves files and remote objects intact.
 
-Plain FTP and FTPS are unsupported. Existing dedicated rclone configuration workflows remain available through **Operations center → All operations**.
+## Configure FTP or FTPS
+
+1. Under **Transfers → New connection**, select **ftps** for an FTP server that supports TLS. Choose the TLS mode specified by the server administrator. Selecting a mode supplies the usual port. Enter a custom port afterward if needed. Use the server name in its certificate. For a private CA, arrange trust through the workstation's approved certificate store before testing.
+2. Enter the host without a URL scheme, the FTP username and a relative remote folder. For example, use `archive.example.test` and `training/incoming`. The receiver must support passive transfers. The upload account needs permission to list, create transfer directories, write and read back objects. Some receivers also need permission to rename temporary objects.
+3. Next to **Password file**, choose **Create…**. Pick a new path in a restricted folder and enter the password at the masked prompt. Existing files will not be overwritten. **Browse…** accepts a file containing one rclone-obscured password. This format is reversible. Protect the file like the original password. On Windows, restrict the directory's access permissions to the intended account. The helper receives the token through its process environment. Keep the workstation and operating system account trusted.
+4. Choose **Save connection**, then **Test connection**. Test with synthetic data before operational use. FTPS never falls back to FTP. If a certificate or TLS negotiation fails, check the trust chain, server name, mode and port. The server must accept PBSZ 0 and PROT P to protect the data channel. A control-only TLS server is incompatible.
+
+**Plain FTP exposes credentials and contents.** Selecting **ftp** requires confirmation when saving, testing and transferring. Scheduling an automatic plaintext upload requires a separate approval for that job. SHA-256 readback detects a changed copy at verification time. It cannot provide confidentiality or authenticate a plaintext FTP server.
+
+Use **Transfers** for saved connections. The existing dedicated rclone configuration forms in **Operations center → All operations** continue to accept SFTP and S3. Saved FTP and FTPS connections also work with the `transfer` command and watched-folder schedules.
 
 ## Send and recover a package
 
@@ -35,6 +47,7 @@ Open **Scheduler → Schedule packaging**. Choose a new name, a watch folder, a 
 - Daily and weekly jobs retain the original UTC time. Monthly jobs use the selected day or the last available day in a shorter month, then return to the original day. Missed calendar slots are skipped after the next execution.
 - Custom intervals run 60 to 31,536,000 seconds after the previous completion.
 - **Keep locally** is the default. Select a saved destination to upload each newly verified package and require SHA-256 readback. The confirmation names the destination. The existing single-package upload schedule still pauses after each attempt.
+- Plain FTP schedules warn that each run exposes credentials and files. A saved FTP connection alone does not authorize a schedule. A missing approval or changed connection pauses the job before packaging.
 
 For a folder named `Case_001`, finish writing the files and place `Case_001.ready.json` beside it in the watch folder. A synthetic example follows.
 
@@ -54,6 +67,20 @@ Creating a schedule saves a job. A foreground runner or registered operating sys
 
 The desktop shows local review notices. **Needs review**, **Reports** and **Alert history** show saved outcomes, including failed deliveries. Review a paused watch-and-upload job before resuming. After a process interruption, stop all writers and inspect the local reports, remote attempt and receiver before acknowledging an interrupted job. Acknowledgement places the job in a paused state. Resuming the schedule does not requeue an already claimed case.
 
+## Use a saved connection from the command line
+
+These source examples assume a saved FTPS connection named `SecureArchive`. Replace the example IDs and paths with the actual values. Run from the source directory. The packaged executable accepts the same arguments.
+
+```sh
+python forensicpack.py transfer test --connection SecureArchive
+python forensicpack.py transfer send --connection SecureArchive --run RUN_ID --chunked
+python forensicpack.py transfer check --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID
+python forensicpack.py transfer restore --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID --output NEW_FOLDER
+python forensicpack.py schedule watch --name Training --watch INBOX OUTPUT --cadence daily --upload-profile SecureArchive --chunked
+```
+
+Use `transfer resume` with the same connection, run and transfer ID only after reviewing the interrupted attempt and stopping prior writers. The command requires `--writers-stopped`. Every command that contacts a plaintext FTP connection requires `--allow-plaintext-ftp`. A watched upload takes that flag once when creating its schedule. The runner checks the saved approval on each attempt. Omit this flag for FTPS, SFTP and S3.
+
 ## Validate a new installation
 
 1. Start with an empty watch folder and an empty output directory, both separate from application data. Use a test destination and a synthetic file with known contents. Keep operational schedules paused until the trial is complete.
@@ -61,7 +88,7 @@ The desktop shows local review notices. **Needs review**, **Reports** and **Aler
 3. Match that ID in **Transfers → Recent transfers**, select **Verify copy**, and restore into an empty test location. Compare the original and restored archive SHA-256 values. Confirm the intake file and marker are still present.
 4. Allow the next scheduled run to complete with the same marker. Check for a second report with no new deliveries, one local package and one remote upload.
 
-If a delivery fails, the schedule pauses. A previously claimed folder with an unresolved failure continues to block later deliveries while its marker remains in the watch folder. Reconcile the transfer first. Preserve the original records and archive the affected readiness marker outside the watched directory under the lab's procedure before resuming. Do not clear the history database or rename evidence to force a retry.
+If a delivery fails, the schedule pauses. Check the receiver for incomplete or temporary files. Review any reported size or SHA-256 mismatch before attempting recovery. Confirm the receiver supports protected passive transfers and has enough capacity. A previously claimed folder with an unresolved failure continues to block later deliveries while its marker remains in the watch folder. Reconcile the transfer first. Preserve the original records and archive the affected readiness marker outside the watched directory under the lab's procedure before resuming. Do not clear the history database or rename evidence to force a retry.
 
 ## Build and deployment checks
 
