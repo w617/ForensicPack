@@ -56,27 +56,31 @@ class WindowsReader:
         return info.st_atime_ns // 100 + 116444736000000000
 
     def allocation(self, path):
-        """Return (EndOfFile, AllocationSize). Allocation below EOF suggests sparse or compressed data."""
+        """Return logical and allocated bytes from Windows FILE_STANDARD_INFO."""
         from ctypes import wintypes as w
         if not hasattr(self, "info"):
             self.kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
             self.kernel.CreateFileW.restype = w.HANDLE
             self.kernel.GetFileInformationByHandleEx.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD]
             self.kernel.GetFileInformationByHandleEx.restype = w.BOOL
+            self.kernel.CloseHandle.argtypes = [w.HANDLE]
             self.info = True
-        handle = self.kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0x02000000, None)
+        handle = self.kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0x02200000, None)
         if handle == ctypes.c_void_p(-1).value:
             return None
         try:
             buf = ctypes.create_string_buffer(24)
             if not self.kernel.GetFileInformationByHandleEx(handle, 1, buf, 24):
                 return None
-            eof, allocated = struct.unpack_from("<qq", buf.raw, 0)
+            allocated, eof = struct.unpack_from("<qq", buf.raw, 0)
             if eof < 0 or allocated < 0:
                 return None
             return eof, allocated
         finally:
             self.kernel.CloseHandle(handle)
+
+    def storage_attributes(self, path):
+        return path.stat(follow_symlinks=False).st_file_attributes
 
     def descriptor(self, path):
         size = ctypes.c_ulong()
@@ -159,8 +163,14 @@ def capture(source, output, reader_factory=WindowsReader):
                 sizes = reader.allocation(path)
                 if sizes is not None:
                     eof, allocated = sizes
+                    if eof != ident[3]:
+                        raise ValueError("Logical file size changed during NTFS capture")
                     record["allocation_bytes"] = allocated
-                    record["sparse"] = allocated < eof
+            if hasattr(reader, "storage_attributes") and stat.S_ISREG(ident[2]):
+                flags = reader.storage_attributes(path)
+                record["storage_attributes"] = flags
+                record["sparse"] = bool(flags & stat.FILE_ATTRIBUTE_SPARSE_FILE)
+                record["compressed"] = bool(flags & stat.FILE_ATTRIBUTE_COMPRESSED)
             if record["file_sha256"] and ident[1] and path.lstat().st_nlink > 1:
                 prior = linked.setdefault(ident[:2], record["path"])
                 if prior != record["path"]:
@@ -184,6 +194,8 @@ def capture(source, output, reader_factory=WindowsReader):
                 raise ValueError("File times changed during capture")
             if "access_time" in record and record["access_time"] != reader.access_time(path):
                 raise ValueError("File access time changed during capture")
+            if "storage_attributes" in record and record["storage_attributes"] != reader.storage_attributes(path):
+                raise ValueError("File attributes changed during capture")
             records.append(record)
         if _inventory(source) != before:
             raise ValueError("Source inventory changed")
@@ -235,6 +247,12 @@ def verified_index(folder, pin):
             raise ValueError("Invalid capture allocation size")
         if "sparse" in record and type(record["sparse"]) is not bool:
             raise ValueError("Invalid capture sparse flag")
+        if "storage_attributes" in record or "compressed" in record:
+            flags = record.get("storage_attributes")
+            if (type(flags) is not int or not 0 <= flags < 2**32 or not sha
+                    or record.get("sparse") is not bool(flags & stat.FILE_ATTRIBUTE_SPARSE_FILE)
+                    or record.get("compressed") is not bool(flags & stat.FILE_ATTRIBUTE_COMPRESSED)):
+                raise ValueError("Inconsistent NTFS storage attributes")
         comparable = {k: v for k, v in record.items() if k not in ("path", "link_to")}
         if "link_to" in record:
             if not sha or originals.get(record["link_to"]) != comparable:

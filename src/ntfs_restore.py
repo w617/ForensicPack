@@ -91,6 +91,7 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
         index = 0
         links = 0
         timed = 0
+        access_timed = 0
         for record in entries:
             key = record["path"]
             target = targets[key]
@@ -137,6 +138,7 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
             if "filetime" in record and "link_to" not in record:
                 if record.get("access_time") is not None:
                     writer.set_times(targets[record["path"]], record["filetime"], record["access_time"])
+                    access_timed += 1
                 else:
                     writer.set_times(targets[record["path"]], record["filetime"])
                 timed += 1
@@ -149,12 +151,16 @@ def restore(source, folder, pin, output, reference=None, factory=WindowsWriter):
         if _inventory(source) != inventory:
             raise ValueError("Source changed during restore")
         publish_new(stage, output)
-    sparse = sum(1 for record in entries if record.get("sparse"))
+    # Earlier v1 captures inferred sparsity from allocation. Keep them readable
+    # without presenting inferred flags as observed file attributes.
+    observed = [record for record in entries if "storage_attributes" in record]
     return {"output": str(output), "streams": count, "security_applied": bool(security),
-            "hard_links": links, "timestamps_applied": timed, "access_times_applied": timed,
-            "sparse_entries": sparse,
+            "hard_links": links, "timestamps_applied": timed, "access_times_applied": access_timed,
+            "sparse_entries": sum(r["sparse"] for r in observed),
+            "compressed_entries": sum(r["compressed"] for r in observed),
+            "unconfirmed_storage_entries": sum(bool(r["file_sha256"]) for r in entries) - len(observed),
             "not_restored": ["SACL audit entries", "Sparse or compressed extent layout",
                              "Metadata change time", "Reparse point targets",
                              "Owner, group and DACL unless a matching live reference is supplied"],
-            "scope": "Restored ordinary data, alternate streams, creation, write and access times and in-tree "
-                     "hard links. Not a filesystem image."}
+            "scope": "Restored ordinary data, alternate streams, available timestamps and in-tree hard links. "
+                     "Storage flags describe the captured source. Not a filesystem image."}

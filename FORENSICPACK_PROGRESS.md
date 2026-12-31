@@ -797,3 +797,9 @@ Baseline is main 463d73d. The prior development head 1345b92 is an ancestor. The
 #### Recipient compatibility
 
 An external-only v1 manifest must declare embedded_manifest as null. A missing field, a malformed reference, duplicate JSON field names and incorrect member digests must be rejected. Preserve independent authentication and volume and member verification. Linux passed 36 delivery, split-volume and malformed-input tests including encrypted and plain 7z recovery, external-only ZIP, TAR.GZ and TAR.BZ2, and mismatched members. No sender profile was created during the portable checks.
+
+#### NTFS allocation and timestamp accuracy
+
+Read FILE_STANDARD_INFO in allocation-size then logical-size order and compare the logical size with the captured inventory. Record the native sparse and compressed attribute bits independently. Prior v1 companions still restore. Their historical allocation hints are unconfirmed when the file attribute record is absent. Count access-time applications only when supplied and actually applied.
+
+Linux synthetic checks covered the native structure layout, a resident/short file, a compressed file, an explicitly sparse file, inconsistent metadata and restoration from prior records without access times. 12 NTFS tests passed, two Windows-only tests skipped. The separate disposable SoftHSM signing test passed. Physical NTFS media and hardware tokens remain unqualified.
