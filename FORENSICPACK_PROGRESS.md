@@ -785,3 +785,8 @@ Three search tests passed locally, including the search window against a seeded 
 Operations now opens dedicated forms for verify-delivery, chunk-recover, lab-snapshot and scrub, and offers a dedicated tiering form while keeping the schedule action selector. Each form has labelled fields, browse buttons, required-field checks, a confirm step and an isolated worker process with the same output pane. Recovery wizard handoff opens the dedicated chunk recovery form with prefilled values. The generic argparse form remains for the other commands.
 
 Six workflow tests passed locally, including CLI parser validation of each built argument list and opening every dedicated dialog; the combined desktop suites passed 60 with one skip. Ruff passed.
+### Live fleet state and policy drift
+
+lab_network.fleet derives a live window and policy drift for each enrolled workstation: live, stale or never from the recorded contact age against a configurable 60-86400 second window, and current, drift or n/a from the policy head recorded at contact versus the active head. The Fleet view shows Live and Policy columns and counts live stations and drift in the summary. A live value means a recorded contact within the window, not proof of availability.
+
+One new fleet test passed locally alongside the loopback lab suite (8 passed). Ruff and bandit passed.

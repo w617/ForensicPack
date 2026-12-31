@@ -182,7 +182,8 @@ def fleet_window(parent, store):
     tabs = ttk.Notebook(panel)
     tabs.pack(fill="both", expand=True)
     trees = []
-    for label, columns in (("Workstations", ("Station", "Last contact UTC", "Active key SHA-256")),
+    for label, columns in (("Workstations", ("Station", "Live", "Policy", "Last contact UTC",
+                                              "Active key SHA-256")),
                            ("Reported packages", ("Station", "Run", "Status", "Content", "Received UTC")),
                            ("Integrity jobs", ("Station", "Run", "Job", "Result", "Completed UTC"))):
         tree = ttk.Treeview(tabs, columns=columns, show="headings", selectmode="browse", style="Runs.Treeview")
@@ -214,7 +215,9 @@ def fleet_window(parent, store):
             data = fleet(store)
             reports = register(store=store)
             for row in data["stations"]:
-                trees[0].insert("", "end", iid=row["station"], values=(row["station"], row["last_contact"] or "Never", row["key"]))
+                policy = "n/a" if row["policy_drift"] is None else ("drift" if row["policy_drift"] else "current")
+                trees[0].insert("", "end", iid=row["station"], values=(
+                    row["station"], row["live"], policy, row["last_contact"] or "Never", row["key"]))
             for row in reports:
                 trees[1].insert("", "end", iid=row["station"] + ":" + row["run"], values=(
                     row["station"], row["run"], row["status"], row["content_check"], row["received"][:19]))
@@ -224,7 +227,11 @@ def fleet_window(parent, store):
             for tree, selected in zip(trees, previous):
                 if selected and tree.exists(selected[0]):
                     tree.selection_set(selected[0])
-            summary.set(f"{len(data['stations'])} enrolled   •   {len(reports)} reported packages   •   "
+            summary.set(f"{len(data['stations'])} enrolled   •   "
+                        f"{sum(s['live'] == 'live' for s in data['stations'])} live within "
+                        f"{data['live_window_seconds'] // 60} min   •   "
+                        f"{sum(s['policy_drift'] is True for s in data['stations'])} policy drift   •   "
+                        f"{len(reports)} reported packages   •   "
                         f"{sum(j['status'] == 'pending' for j in data['jobs'])} pending in recent jobs")
         except ERRORS as exc:
             summary.set(f"Fleet unavailable • {exc}")

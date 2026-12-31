@@ -50,8 +50,13 @@ def enqueue(station, run, private, public, *, store=None):
     return request
 
 
-def fleet(store=None):
+def fleet(store=None, live_seconds=300):
+    """Recorded contacts and jobs plus a derived live-window and policy-drift hint."""
     lab_roles.require("View")
+    if type(live_seconds) is not int or not 60 <= live_seconds <= 86400:
+        raise ValueError("Live window must be 60-86400 seconds")
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone.utc)
     with (store or HistoryStore()).connect() as db:
         _tables(db)
         db.execute("BEGIN")
@@ -60,8 +65,20 @@ def fleet(store=None):
         stations = []
         for station, key in state.get("stations", {}).items():
             row = contacts.get(station, {})
-            stations.append(dict(station=station, key=key, last_contact=row.get("seen")
-                                 if row.get("fingerprint") == key else None))
+            seen = row.get("seen") if row.get("fingerprint") == key else None
+            live, drift = "never", None
+            if seen:
+                try:
+                    age = (now - dt.datetime.fromisoformat(seen)).total_seconds()
+                except (TypeError, ValueError):
+                    age = None
+                if age is not None and age < 0:
+                    age = None
+                live = "live" if age is not None and age <= live_seconds else "stale"
+                drift = row.get("policy") != state.get("head") if row.get("policy") else None
+            stations.append(dict(station=station, key=key, last_contact=seen, live=live,
+                                 policy_head_at_contact=row.get("policy") if seen else None,
+                                 policy_drift=drift))
         jobs = []
         for row in db.execute("SELECT * FROM lab_dispatch ORDER BY rowid DESC LIMIT 500"):
             status = row["outcome"]
@@ -73,7 +90,9 @@ def fleet(store=None):
             req = json.loads(row["envelope"])["request"]
             jobs.append(dict(station=row["station"], run=req["run"], job=row["job"],
                              status=status, completed=row["completed"], expires=row["expires"]))
-    return {"stations": stations, "jobs": jobs, "policy_head": state.get("head")}
+    return {"stations": stations, "jobs": jobs, "policy_head": state.get("head"),
+            "live_window_seconds": live_seconds,
+            "scope": "Live means a recorded contact within the window, not proof of availability."}
 
 
 def exchange(store, keys, peer, message):

@@ -368,3 +368,34 @@ def test_snapshot_station_signature_tamper(tmp_path, monkeypatch):
     body["audit"]["lab_dispatch"][0]["envelope"]["request"]["expires"] += 1
     with pytest.raises(ValueError, match="registry row"):
         verify_snapshot(resign(body, "request-tamper.json"), trusted, trusted, head, [good])
+
+def test_fleet_live_state_and_policy_drift(tmp_path):
+    import datetime as dt
+    from lab_network import _tables
+    store = HistoryStore(tmp_path / "lab.db")
+    _, admin, pin = keypair(tmp_path, "admin")
+    _, _, station = keypair(tmp_path, "station")
+    head = change("initialize", admin, pin, "test", store=store)["head"]
+    head = change("enroll", admin, pin, "test", "A", station, store=store)["head"]
+    data = fleet(store)
+    assert data["stations"][0]["live"] == "never" and data["stations"][0]["policy_drift"] is None
+    assert data["live_window_seconds"] == 300 and "not proof of availability" in data["scope"]
+    fingerprint = data["stations"][0]["key"]
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
+    with store.connect() as db:
+        _tables(db)
+        db.execute("INSERT OR REPLACE INTO lab_contacts VALUES(?,?,?,?)", ("A", fingerprint, now, head))
+    data = fleet(store)
+    assert data["stations"][0]["live"] == "live" and data["stations"][0]["policy_drift"] is False
+    with store.connect() as db:
+        db.execute("UPDATE lab_contacts SET seen='2020-01-01T00:00:00+00:00' WHERE station='A'")
+    assert fleet(store)["stations"][0]["live"] == "stale"
+    with store.connect() as db:
+        db.execute("UPDATE lab_contacts SET policy='older-head' WHERE station='A'")
+    assert fleet(store)["stations"][0]["policy_drift"] is True
+    with pytest.raises(ValueError):
+        fleet(store, live_seconds=10)
+    with store.connect() as db:
+        db.execute("UPDATE lab_contacts SET fingerprint='other' WHERE station='A'")
+    data = fleet(store)
+    assert data["stations"][0]["live"] == "never" and data["stations"][0]["last_contact"] is None
