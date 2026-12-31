@@ -178,6 +178,15 @@ def test_loopback_sftp(package, tmp_path, monkeypatch):
             from chunk_recovery import export_index, recover
             index = tmp_path / "sftp-index"
             receipt = export_index(run, "lab:pool", chunked["id"], index)
+            from transfer_profiles import save_profile, probe_profile, send_profile
+            managed = save_profile("Managed", "sftp", "pool", tmp_path / "client", user="demo",
+                                   host="127.0.0.1", port=port, known_hosts=known, bandwidth=10, retries=1)
+            assert "succeeded" in probe_profile("Managed", managed["fingerprint"])
+            events = []
+            sent = send_profile("Managed", run, expected_fingerprint=managed["fingerprint"],
+                                progress=lambda *args: events.append(args))
+            assert sent["status"] == "verified" and events[-1] == ("Verified volumes", 1, 1)
+            assert (root / "pool" / sent["id"] / "000000").read_bytes() == archive.read_bytes()
             with monkeypatch.context() as patch:
                 patch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "fresh"))
                 recover(index, receipt["index_sha256"], tmp_path / "portable", config=cfg, remote="lab:pool")
@@ -386,6 +395,17 @@ def test_loopback_s3(package, tmp_path, monkeypatch):
         from chunk_recovery import export_index, recover
         index = tmp_path / "s3-index"
         receipt = export_index(run, remote, chunked["id"], index)
+        from transfer_profiles import save_profile, probe_profile, send_profile, run_profile
+        credentials = tmp_path / "credentials"
+        credentials.write_text("[lab]\naws_access_key_id=example\naws_secret_access_key=secret\n")
+        managed = save_profile("Cloud", "s3", "forensicpack-test/copy", credentials, aws_profile="lab",
+                               region="us-east-1", endpoint=f"https://127.0.0.1:{server.server_port}")
+        assert "succeeded" in probe_profile("Cloud", managed["fingerprint"])
+        sent = send_profile("Cloud", run, expected_fingerprint=managed["fingerprint"], chunked=True)
+        assert sent["status"] == "verified"
+        run_profile("Cloud", run, expected_fingerprint=managed["fingerprint"], operation="restore",
+                    output=tmp_path / "restored-managed", transfer_id=sent["id"])
+        assert (tmp_path / "restored-managed" / archive.name).read_bytes() == archive.read_bytes()
         monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "new-state"))
         recover(index, receipt["index_sha256"], tmp_path / "portable", config=profile, remote=remote)
         assert (tmp_path / "portable" / archive.name).read_bytes() == archive.read_bytes()

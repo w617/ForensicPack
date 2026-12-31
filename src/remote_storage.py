@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -18,10 +19,38 @@ from transfer import _identity, publish_new
 from vault import parts, digest, copy, isolated_destination
 
 
-def client(config, remote):
+def rclone_executable():
+    if getattr(sys, "frozen", False):
+        # An unrelated PATH entry must never override the packaged, pinned engine.
+        root = Path(sys._MEIPASS)
+        tools = root / "tools"
+        path = tools / ("rclone.exe" if os.name == "nt" else "rclone")
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError("Packaged rclone is missing or inaccessible. Repair the installation.")
+        _identity(tools)
+        _identity(path)
+        return str(path)
     executable = shutil.which("rclone")
     if not executable:
         raise RuntimeError("Install rclone on the trusted application PATH")
+    return executable
+
+
+def _stats(line, phase, progress):
+    # Never forward remote object names, logs or credential details into the GUI.
+    try:
+        stats = json.loads(line)["stats"]
+        current, total = int(stats["bytes"]), int(stats.get("totalBytes", 0))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return
+    if current >= 0 and total >= 0:
+        progress(phase, current, total)
+
+
+def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pins=None, managed=False):
+    if type(bandwidth) is not int or type(retries) is not int or not 0 <= bandwidth <= 1048576 or not 0 <= retries <= 5:
+        raise ValueError("Invalid bandwidth or retry limit")
+    executable = rclone_executable()
     _identity(config)
     pinned = {config: digest(config)}
     parser = configparser.ConfigParser(interpolation=None)
@@ -50,18 +79,60 @@ def client(config, remote):
     else:
         raise ValueError("Only SFTP and S3 profiles supported")
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
+    if managed:
+        # A named, shared credentials file must not be displaced by ambient AWS credentials.
+        env = {k: v for k, v in env.items() if not k.upper().startswith("AWS_")}
+        env.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE=os.devnull)
+        for field in ("key_file", "shared_credentials_file"):
+            if section.get(field):
+                path = Path(section[field])
+                pinned[path] = digest(path)
+    if expected_pins is not None and list(pinned.values()) != expected_pins:
+        raise ValueError("Connection or trust material changed. Review the saved connection.")
+    flags.extend(["--config", str(config.absolute()), "--ask-password=false", "--contimeout", "15s",
+                  "--timeout", "2m", "--low-level-retries", "2"])
+    if bandwidth:
+        flags.extend(["--bwlimit", f"{bandwidth}M"])
+    settings = dict(env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-    def transfer(src, dst):
+    def check_pins():
         if any(digest(path) != pin for path, pin in pinned.items()):
             raise ValueError("Remote configuration or trust file changed during transfer")
-        args = [executable, "copyto", str(src), str(dst), "--config", str(config.absolute()),
-                "--immutable", "--retries", "1", "--low-level-retries", "2", *flags]
-        if isinstance(dst, str):
-            args.append("--ignore-existing")
-        result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+
+    def probe():
+        check_pins()
+        try:
+            result = subprocess.run([executable, "lsf", remote, "--max-depth", "1", "--retries", "1", *flags],
+                                    **settings, stderr=subprocess.DEVNULL, timeout=35)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Connection test timed out") from None
         if result.returncode:
-            raise RuntimeError(f"{backend} transfer failed (rclone exit {result.returncode})")
+            raise RuntimeError(f"{backend.upper()} listing failed (exit {result.returncode}). Check the path, trust and list access.")
+        check_pins()
+        return "Read-only listing succeeded. Write access was not tested."
+
+    def transfer(src, dst):
+        check_pins()
+        uploading = isinstance(dst, str)
+        args = [executable, "copyto", str(src), str(dst), "--immutable", "--retries", str(1 + retries),
+                "--retries-sleep", "2s", *flags]
+        if uploading:
+            args.append("--ignore-existing")
+        if progress is None:
+            code = subprocess.run(args, **settings, stderr=subprocess.DEVNULL).returncode
+        else:
+            phase = "Uploading" if uploading else "Reading back"
+            progress(phase, 0, 0)
+            args.extend(["--use-json-log", "--stats", "1s", "--stats-log-level", "NOTICE"])
+            with subprocess.Popen(args, **settings, stderr=subprocess.PIPE) as process:
+                for line in process.stderr:
+                    _stats(line, phase, progress)
+                code = process.wait()
+        if code:
+            raise RuntimeError(f"{backend} transfer failed (rclone exit {code})")
+        check_pins()
+    transfer.probe = probe
     transfer.pins = list(pinned.values())
     return transfer
 
@@ -71,7 +142,7 @@ def validate_transfer_id(transfer_id):
         raise ValueError("Invalid transfer ID")
 
 
-def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False, chunked=False):
+def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False, chunked=False, connection=None, progress=None):
     sending = output is None and not check_only
     if chunked and (not sending or resume):
         raise ValueError("Choose chunk mode when creating a new upload only")
@@ -86,10 +157,10 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
     store = HistoryStore()
     lock = _lock(store.path.parent / f"upload-{transfer_id}.lock") if sending else nullcontext()
     with lock:
-        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked)
+        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress)
 
 
-def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked):
+def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress):
     row, volumes = parts(run)
     if check_only:
         validate_transfer_id(transfer_id)
@@ -98,7 +169,7 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
     elif output is not None:
         validate_transfer_id(transfer_id)
         output = isolated_destination(row, output)
-    transfer = client(config, remote)
+    transfer = connection if connection is not None else client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
               "operation": "remote check" if check_only else "restore" if output else "send", "volumes": len(volumes)}
     sending = output is None and not check_only
@@ -138,6 +209,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             stage = scratch / "verified"
             stage.mkdir()
             for i, (name, sha) in enumerate(volumes):
+                if progress:
+                    progress("Preparing volume", i, len(volumes))
                 target = stage / name
                 if sizes:
                     process_volume(store, transfer, record, i, sizes[i], Path(row["archive_path"]).parent / name,
@@ -159,6 +232,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
                                    (max(completed, i + 1), transfer_id, attempt))
                         db.execute("UPDATE remote_attempts SET details=?,updated=? WHERE attempt=?",
                                    (json.dumps(record), utc_now(), attempt))
+                if progress:
+                    progress("Verified volumes", i + 1, len(volumes))
                 if not output and not sizes:
                     target.unlink()
             if output:

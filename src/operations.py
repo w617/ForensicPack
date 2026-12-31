@@ -130,12 +130,14 @@ def run_isolated(win, args, controls, status, show, confirm):
 SCHEDULE_FIELDS = {
     "check-in": {"config", "allow_scrub"},
     "tiering": {"case_id", "hot", "warm", "cold", "warm_after", "cold_after"},
-    "watch": {"watch"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
+    "watch": {"watch", "upload_profile", "chunked"}, "collect": {"inbox", "keys"}, "scrub": {"run"},
     "media-check": {"run", "root", "media"},
     "remote-check": {"run", "config", "remote", "transfer_id"},
     "remote": {"run", "config", "remote", "chunked"}, "replicate": {"run", "root", "media", "tier", "days"},
 }
+OPTIONAL_SCHEDULE_FIELDS = {"days", "chunked", "allow_scrub", "upload_profile"}
 LABELS = {"hot": "Hot folder | media ID", "warm": "Warm folder | media ID", "cold": "Cold folder | media ID",
+          "cadence": "Frequency", "upload_profile": "Upload after verification",
           "warm_after": "Warm after (days)", "cold_after": "Cold after (days)", "chunked": "64 MiB chunks (keep history DB)", "at_utc": "First run UTC", "every": "Interval (seconds)", "delay": "Delay (seconds)",
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
@@ -176,6 +178,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         result.configure(state="disabled")
 
     dialogs = {}
+    destinations = {}
 
     def open_form(key, opener, settings):
         dialog = dialogs.get(key)
@@ -187,6 +190,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
 
     def render(event=None, action="watch"):
         fields.clear()
+        destinations.clear()
         for widget in form.winfo_children():
             widget.destroy()
         command = selector.get()
@@ -229,14 +233,20 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         visible = {"action"}
         if scheduled:
             if action in SCHEDULE_FIELDS:
-                required = {"name"} | (SCHEDULE_FIELDS[action] - {"days", "chunked", "allow_scrub"})
-                visible |= SCHEDULE_FIELDS[action] | {"name", "at_utc", "delay", "every"}
+                required = {"name"} | (SCHEDULE_FIELDS[action] - OPTIONAL_SCHEDULE_FIELDS)
+                visible |= SCHEDULE_FIELDS[action] | {"name", "at_utc", "delay", "every", "cadence"}
             elif action in {"pause", "resume", "acknowledge"}:
                 visible.add("name")
                 required.add("name")
+            elif action == "reports":
+                visible.add("name")
             description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
-                                  "Leave both empty for the next scheduler poll. One run ID per line. "
-                                  "Uploads pause after one attempt. Remote checks pause on failure. Stop all runners before acknowledging a crash.")
+                                  "Interval applies to custom frequency only. One run ID per line. "
+                                  "Single uploads pause after one attempt. Stop all runners before acknowledging a crash.")
+            if action == "watch":
+                description.configure(text="Use NAME.ready.json beside each case folder. Choose a saved destination to upload "
+                                      "verified packages or leave it blank for local packaging. First run YYYY-MM-DD HH:MM UTC. "
+                                      "Interval applies to custom frequency only.")
             if action == "check-in":
                 description.configure(text="Select a protected JSON lab profile. Allow scrub opts in to one "
                                       "administrator-signed integrity check per contact. Failures pause the job.")
@@ -270,6 +280,14 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                 var = tk.BooleanVar(form)
                 widget = ttk.Checkbutton(form, variable=var)
                 getter = var.get
+            elif scheduled and a.dest == "upload_profile":
+                from transfer_profiles import list_profiles
+                try:
+                    destinations.update((item["name"], item) for item in list_profiles())
+                except Exception:
+                    status.configure(text="Saved destinations unavailable. Check Transfers.")
+                widget = ttk.Combobox(form, state="readonly", values=["", *destinations])
+                getter = widget.get
             elif isinstance(a, argparse._AppendAction):
                 widget = tk.Text(form, height=2, width=40)
                 getter = lambda w=widget: w.get("1.0", "end-1c")
@@ -280,6 +298,8 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                 if scheduled and a.dest == "action":
                     widget.set(action)
                     widget.bind("<<ComboboxSelected>>", lambda e: render(action=e.widget.get()))
+                elif scheduled and a.dest == "cadence":
+                    widget.set("custom")
             else:
                 var = tk.StringVar(form)
                 if receipt and selector.get() == initial and a.dest in ("run", "remote", "transfer_id"):
@@ -307,6 +327,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                     var.set(bool(proposed))
                 elif isinstance(widget, tk.Text):
                     widget.insert("1.0", proposed)
+                elif isinstance(widget, ttk.Combobox) and not (scheduled and a.dest == "action"):
+                    if proposed in widget.cget("values"):
+                        widget.set(proposed)
                 elif isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox):
                     var.set(proposed)
             widget.grid(row=row, column=1 + offset, sticky="ew", pady=2)
@@ -315,17 +338,29 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
     def start():
         try:
             values = [(a, get()) for a, get in fields]
+            destination = None
             if selector.get() == "schedule":
-                action = dict((a.dest, v) for a, v in values)["action"]
-                required = SCHEDULE_FIELDS.get(action, set()) - {"days", "chunked", "allow_scrub"}
+                params = {a.dest: v for a, v in values}
+                action = params["action"]
+                required = SCHEDULE_FIELDS.get(action, set()) - OPTIONAL_SCHEDULE_FIELDS
                 for a, value in values:
-                    if a.dest in required | {"name"} and not value.strip():
+                    if (a.dest in required or (a.dest == "name" and action != "reports")) and not value.strip():
                         raise ValueError(f"Enter {a.dest}")
+                if params.get("cadence", "custom") != "custom":
+                    values = [(a, v) for a, v in values if a.dest != "every"]
+                if params.get("upload_profile"):
+                    destination = destinations.get(params["upload_profile"])
+                    if not destination:
+                        raise ValueError("Review the saved destination in Transfers.")
             args = arguments(selector.get(), values)
         except ValueError as exc:
             return messagebox.showerror("Check fields", str(exc), parent=win)
         controls = [selector, button, *form.winfo_children()]
-        run_isolated(win, args, controls, status, show, "\n".join(args))
+        confirm = "\n".join(args)
+        if destination:
+            confirm += f"\n\nAutomatically upload each new verified package to {destination['remote']}?"
+            args.extend(["--upload-fingerprint", destination["fingerprint"]])
+        run_isolated(win, args, controls, status, show, confirm)
 
     button = ttk.Button(bar, text="Review and run", command=start)
     button.pack(side="right")

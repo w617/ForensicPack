@@ -38,6 +38,11 @@ def check(dist):
                                    f"{process.stdout[-1024:]!r} {process.stderr[-1024:]!r}")
             return process.stdout
 
+        # Windowed executables can lack stdout. The command validates version
+        # and licensing itself and exits nonzero for a PATH fallback.
+        from stage_rclone import VERSION
+        invoke(desktop, "transfer-engine", "--require-bundled", "--expected-version", VERSION)
+        print(f"{system} bundled rclone {VERSION} passed offline startup")
         invoke(desktop, "scheduler-service", "plan")
         # Validate the actual shipped installation against a synthetic, isolated profile.
         invoke(desktop, "validate-installation")

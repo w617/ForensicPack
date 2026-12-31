@@ -2367,6 +2367,9 @@ class ForensicPackApp(tk.Tk):
         self._status_var.set("Cancelling")
 
     def on_close(self):
+        if getattr(self, "transfer_session", None) and self.transfer_session.running:
+            messagebox.showinfo("Transfer in progress", "Wait for the transfer and readback to finish before closing.", parent=self)
+            return
         history = getattr(self, "_history_window", None)
         history_busy = history and history.winfo_exists() and history.worker and history.worker.is_alive()
         intake = getattr(self, "_intake_window", None)

@@ -1,4 +1,5 @@
 """Opt-in foreground scheduler. No shell commands or background service install."""
+import calendar
 import datetime as dt
 import json
 import sqlite3
@@ -8,6 +9,8 @@ from vault import digest
 
 from history import HistoryStore, utc_now
 from lifecycle import scrub
+import schedule_history
+from schedule_history import reports
 from watch_intake import watch_once
 
 
@@ -29,11 +32,42 @@ def first_due(args):
     return now + delay
 
 
+def next_due(settings, period, after):
+    """First calendar occurrence strictly after completion, skipping missed slots."""
+    cadence = settings.get("cadence", "custom")
+    if cadence == "custom":
+        return after + period
+    anchor = settings["anchor_utc"]
+    if cadence in ("daily", "weekly"):
+        step = 86400 if cadence == "daily" else 604800
+        return anchor + max(0, (after - anchor) // step + 1) * step
+    if cadence != "monthly":
+        raise ValueError("Unknown schedule cadence")
+    start = dt.datetime.fromtimestamp(anchor, dt.timezone.utc)
+    now = dt.datetime.fromtimestamp(max(after, anchor), dt.timezone.utc)
+    for offset in (0, 1):
+        year, month = divmod(now.year * 12 + now.month - 1 + offset, 12)
+        day = min(start.day, calendar.monthrange(year, month + 1)[1])
+        candidate = int(start.replace(year=year, month=month + 1, day=day).timestamp())
+        if candidate > after:
+            return candidate
+    raise ValueError("No next monthly occurrence")
+
+
 def schedule(args):
     store = HistoryStore()
     action = args.action
-    if args.chunked and action != "remote":
+    upload = getattr(args, "upload_profile", None)
+    expected = getattr(args, "upload_fingerprint", None)
+    if expected is not None and not upload:
+        raise ValueError("Supply an upload profile for this fingerprint")
+    cadence = getattr(args, "cadence", "custom")
+    if upload is not None and (action != "watch" or not upload.strip() or args.config or args.remote):
+        raise ValueError("Use one saved upload profile only with watch")
+    if args.chunked and action != "remote" and not upload:
         raise ValueError("Chunking is only selectable for new remote uploads")
+    if action == "reports":
+        return {"reports": reports(args.name, store=store)}
     with store.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS local_schedule(
             name TEXT PRIMARY KEY, settings TEXT NOT NULL, period INTEGER NOT NULL,
@@ -61,6 +95,13 @@ def schedule(args):
                 if not args.watch or args.run:
                     raise ValueError("Supply --watch ROOT OUTPUT only")
                 config = {"watch": [str(p.absolute()) for p in args.watch]}
+                if upload:
+                    from scheduled_delivery import destination
+                    profile = destination(upload, config["watch"])
+                    if expected is not None and expected != profile["fingerprint"]:
+                        raise ValueError("Transfer profile changed before scheduling. Review its destination.")
+                    config.update(upload_profile=profile["name"], fingerprint=profile["fingerprint"],
+                                  upload_remote=profile["remote"], chunked=args.chunked)
             else:
                 if not args.run or args.watch:
                     raise ValueError("Supply one or more --run IDs only")
@@ -94,8 +135,13 @@ def schedule(args):
                         raise ValueError("Supply --root, --tier, --media and valid minimum age")
                     medium(args.root, args.media)
                     config.update(root=str(args.root.absolute()), tier=args.tier, media=args.media, days=args.days)
+            if cadence != "custom":
+                if args.every != 86400:
+                    raise ValueError("Use --every with custom intervals only")
+                config.update(cadence=cadence, anchor_utc=due)
+            period = next_due(config, args.every, due) - due
             db.execute("INSERT INTO local_schedule VALUES(?,?,?,?,?,?,?)",
-                       (args.name, json.dumps(config), args.every, due,
+                       (args.name, json.dumps(config), period, due,
                         "enabled", utc_now(), "{}"))
         if action in ("pause", "resume", "acknowledge"):
             previous, state = {"pause": ("enabled", "paused"), "resume": ("paused", "enabled"),
@@ -103,6 +149,8 @@ def schedule(args):
             if not db.execute("UPDATE local_schedule SET state=?, updated=? WHERE name=? AND state=?",
                               (state, utc_now(), args.name, previous)).rowcount:
                 raise ValueError("Unknown schedule or invalid transition")
+            if action == "acknowledge":
+                schedule_history.interrupted(db, args.name)
         if action not in ("tick", "serve"):
             return {"schedules": [dict(r) for r in db.execute("SELECT * FROM local_schedule ORDER BY name")]}
     while True:
@@ -126,7 +174,10 @@ def tick(store):
             if not db.execute("UPDATE local_schedule SET state='running',updated=? "
                               "WHERE name=? AND state='enabled' AND due<=?", (utc_now(), name, now)).rowcount:
                 continue
+            attempt = schedule_history.start(db, name)
         state = "enabled"
+        deliveries = []
+        config = {}
         try:
             config = json.loads(row["settings"])
             if "lab_profile" in config:
@@ -167,15 +218,37 @@ def tick(store):
                 result = replicate(config)
                 if result["status"] == "pass":
                     state = "enabled"
+            elif "upload_profile" in config:
+                from scheduled_delivery import watch_and_send
+                state = "paused"
+                result = watch_and_send(store, config, attempt, deliveries)
+                if result["status"] == "pass":
+                    state = "enabled"
             elif "watch" in config:
                 result = watch_once(*config["watch"], store=store)
             else:
                 result = scrub(config["run"], store=store)
         except (ValueError, RuntimeError, OSError, TypeError, KeyError, sqlite3.Error) as exc:
             result = {"status": "review", "error": str(exc)}
+        if deliveries:
+            result["deliveries"] = deliveries
+            for item in deliveries:
+                if item["status"] != "verified":
+                    item.update(interrupted_at=item["status"], status="review")
+                    state, result["status"] = "paused", "review"
+        finished = int(time.time())
+        try:
+            due = next_due(config, row["period"], max(row["due"], finished))
+            period = next_due(config, row["period"], due) - due
+        except (ValueError, OverflowError, OSError, AttributeError, KeyError, TypeError):
+            state, due, period = "paused", row["due"], row["period"]
+            result.update(status="review", error="Invalid recurrence. Check the schedule configuration.")
         with store.connect() as db:
-            db.execute("UPDATE local_schedule SET state=?,updated=?,due=?,result=? "
+            if not schedule_history.finish(db, attempt, result):
+                jobs.append({"name": name, "status": "review", "error": "Attempt already acknowledged"})
+                continue
+            db.execute("UPDATE local_schedule SET state=?,updated=?,due=?,period=?,result=? "
                        "WHERE name=? AND state='running'",
-                       (state, utc_now(), int(time.time()) + row["period"], json.dumps(result), name))
+                       (state, utc_now(), due, period, json.dumps(result), name))
         jobs.append({"name": name, **result})
     return {"jobs": jobs, "status": "review" if any(j["status"] == "review" for j in jobs) else "pass"}

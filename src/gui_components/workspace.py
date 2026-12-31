@@ -32,6 +32,7 @@ def disposition(row):
     return "Unchecked"
 
 
+SPECIAL_PAGES = ("Packaging", "Operations center", "Transfers", "Scheduler")
 FILTERS = ("All", "Failed", "Review", "Incomplete", "Unchecked", "Verified")
 
 
@@ -167,6 +168,16 @@ def _load_page(request, results):
         results.put((request, None, str(exc) or type(exc).__name__))
 
 
+def _latest_alert(results):
+    """Avoid blocking Tk while a scheduler transaction holds the database."""
+    try:
+        from schedule_history import reports
+        rows = reports(None, limit=1, reviews_only=True)
+        results.put(rows[0]["id"] if rows else 0)
+    except (sqlite3.Error, ValueError, OSError, KeyError):
+        results.put(-1)
+
+
 class Workspace:
     def __init__(self, app):
         self.app = app
@@ -187,6 +198,11 @@ class Workspace:
         self.query = tk.StringVar(app)
         self.selected = None
         self.last_theme = None
+        self.review_id = None
+        self.notify_after = 0
+        self.alerts = queue.SimpleQueue()
+        self.alert_check = False
+        self.review_pending = False
         self.rail = tk.Frame(app, bg=theme.BG2)
         self.rail.pack(side="left", fill="y")
         self.package = tk.Frame(app, bg=theme.BG)
@@ -201,12 +217,14 @@ class Workspace:
             ("Job history", app._open_job_history),
             ("Verification", lambda: self.show("Verification")),
             ("Chain of custody", lambda: self.show("Chain of custody")),
+            ("Transfers", lambda: self.show("Transfers")),
+            ("Scheduler", lambda: self.show("Scheduler")),
             ("Storage activity", lambda: monitor(app)),
             ("Operations center", lambda: self.show("Operations center")),
         ]:
-            if title == "Storage activity":
+            if title == "Transfers":
                 ttk.Separator(self.rail).pack(fill="x", padx=14, pady=12)
-            btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=11,
+            btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=8,
                             highlightthickness=0, width=17, font=BODY, command=action, cursor="hand2")
             btn.pack(fill="x", padx=5, pady=2)
             self.buttons[title] = btn
@@ -274,7 +292,7 @@ class Workspace:
                         font=(FACE, 10, "bold"), padding=(6, 9))
         style.map("Runs.Treeview", background=[("selected", theme.BORDER)],
                   foreground=[("selected", theme.WHITE)])
-        if self.active not in ("Packaging", "Operations center"):
+        if self.active not in SPECIAL_PAGES:
             self.dots = {}
             for name in ("Verified", "Review", "Failed", "Unchecked"):
                 dot = tk.PhotoImage(master=self.tree, width=19, height=14)
@@ -301,7 +319,7 @@ class Workspace:
         return "break"
 
     def show(self, page):
-        if self.active not in ("Packaging", "Operations center") and self.active:
+        if self.active not in SPECIAL_PAGES and self.active:
             self.remember()
         self.request = None
         self.active = page
@@ -314,6 +332,17 @@ class Workspace:
             self.colors()
             return
         self.body.pack(fill="both", expand=True, padx=18, pady=12)
+        if page in ("Transfers", "Scheduler"):
+            self.body.unbind("<Configure>")
+            if page == "Transfers":
+                from gui_components.transfers_window import TransfersWindow
+                self.transfers = TransfersWindow(self.body, self.app, self.selected)
+            else:
+                from gui_components.scheduler_window import scheduler_workspace
+                self.scheduler = scheduler_workspace(self.body, self.app)
+                self.review_pending = False
+            self.colors()
+            return
         if page == "Operations center":
             from gui_components.enterprise_window import enterprise_workspace
             self.body.unbind("<Configure>")
@@ -450,7 +479,7 @@ class Workspace:
         self.refresh()
 
     def refresh(self):
-        if self.active in ("Packaging", "Operations center"):
+        if self.active in SPECIAL_PAGES:
             return
         self.remember()
         self.tree.delete(*self.tree.get_children())
@@ -668,10 +697,30 @@ class Workspace:
         intake = getattr(self.app, "_intake_window", None)
         busy = bool(running or any(getattr(win, "worker", None) and win.worker.is_alive()
                                    for win in (history, intake)))
-        if self.was_busy and not busy and self.active not in ("Packaging", "Operations center"):
+        if self.was_busy and not busy and self.active not in SPECIAL_PAGES:
             self.refresh()
         self.was_busy = busy
-        self.live.configure(text="Packaging workspace\n" + self.app._status_var.get() if running else "Local workspace")
+        if not self.alert_check and self.notify_after <= time.monotonic():
+            self.notify_after = time.monotonic() + 15
+            self.alert_check = True
+            threading.Thread(target=_latest_alert, args=(self.alerts,), daemon=True).start()
+        if not self.alerts.empty():
+            self.alert_check = False
+            latest = self.alerts.get_nowait()
+            if latest and latest != self.review_id:
+                self.review_id = latest
+                self.review_pending = self.active != "Scheduler"
+        session = getattr(self.app, "transfer_session", None)
+        if session and session.running:
+            text, color = "Transfer in progress", theme.ACCENT
+        elif session and session.failed and self.active != "Transfers":
+            text, color = "Review Transfers", theme.RED
+        elif self.review_pending:
+            text, color = "Review Scheduler", theme.YELLOW
+        else:
+            text = self.app._status_var.get() if running else "Local workspace"
+            color = theme.FG2
+        self.live.configure(text=text, fg=color)
         if self.active in ("Dashboard", "Verification"):
             try:
                 import psutil

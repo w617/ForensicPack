@@ -28,6 +28,8 @@ jobs:
         run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt -r requirements-token.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Verify signed rclone release and stage native helper
+        run: python scripts/stage_rclone.py
       - name: Build independent recipient verifier
         run: >-
           python -m PyInstaller --noconfirm --onedir --name ForensicPackVerifier
@@ -42,12 +44,15 @@ jobs:
           fi
       - name: Build desktop application on Windows
         if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm ForensicPack.spec
+        run: |
+          python -m PyInstaller --noconfirm ForensicPack.spec
+          python scripts/stage_rclone.py --check-tools dist/ForensicPack/_internal/tools
       - name: Build desktop application on Linux and macOS
         if: runner.os != 'Windows'
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed --name ForensicPack
           --add-data assets:assets --add-data release_version.txt:.
+          --add-binary build/rclone-tools/rclone:tools --add-data build/rclone-tools/rclone-LICENSE.txt:tools
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           forensicpack.py
       - name: Build standard-user single-file Windows application
@@ -55,6 +60,8 @@ jobs:
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed --name ForensicPackPortable
           --icon assets/forensicpack_icon.ico --add-data assets:assets --add-data release_version.txt:.
+          --add-binary build/rclone-tools/rclone.exe:tools --add-data build/rclone-tools/rclone-LICENSE.txt:tools
+          --upx-exclude rclone.exe
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           --collect-all tkinterdnd2 --collect-all reportlab forensicpack.py
       - name: Check packaged case creation, independent verification and damage detection
@@ -95,4 +102,7 @@ jobs:
       - name: Run display tests
         working-directory: src
         run: |
-          xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python -m pytest -q test_workspace.py test_gui_components.py test_intake_layout.py test_evidence_browser.py test_performance_chart.py test_enterprise.py
+          xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python -m pytest -q \
+            test_workspace.py test_gui_components.py test_intake_layout.py test_evidence_browser.py \
+            test_performance_chart.py test_enterprise.py test_transfer_profiles.py test_transfers_window.py \
+            test_scheduler_window.py test_schedule_calendar.py test_operations.py test_scheduled_delivery.py

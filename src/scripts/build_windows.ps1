@@ -43,6 +43,9 @@ if (Test-Path "dist") {
     Remove-Item "dist" -Recurse -Force
 }
 
+Write-Host "[INFO] Verifying signed rclone release..."
+& $venvPython scripts/stage_rclone.py
+if ($LASTEXITCODE -ne 0) { throw "rclone staging failed" }
 Write-Host "[INFO] Building ForensicPack.exe with PyInstaller..."
 & $venvPython -m PyInstaller --noconfirm --clean ForensicPack.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
@@ -58,6 +61,8 @@ if ($launchers.Count -ne 1 -or $launchers[0].Name -ne "ForensicPack.exe") {
 }
 & $venvPython scripts/check_launcher_manifests.py $exePath
 if ($LASTEXITCODE -ne 0) { throw "Launcher privilege manifest validation failed" }
+& $venvPython scripts/stage_rclone.py --check-tools dist/ForensicPack/_internal/tools
+if ($LASTEXITCODE -ne 0) { throw "Bundled rclone check failed" }
 
 $bundledVersionPath = Join-Path $repoRoot "dist/ForensicPack/_internal/release_version.txt"
 if (-not (Test-Path $bundledVersionPath)) { throw "Packaged release version is missing" }

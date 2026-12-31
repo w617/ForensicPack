@@ -134,6 +134,31 @@ def capture(target):
             chart.step(-1)
             wait()
             snap("Performance")
+            # Use disposable references only. This review never tests a network
+            # endpoint, starts the scheduler or installs an operating system task.
+            from cli import build_parser
+            from local_schedule import schedule
+            from transfer_profiles import save_profile
+            from tkinter import ttk
+            credential = root / "synthetic.ini"
+            credential.write_text("[default]\naws_access_key_id=demo\naws_secret_access_key=demo\n")
+            save_profile("LabArchive", "s3", "example-bucket/verified", credential,
+                         region="us-east-1", bandwidth=25, retries=2)
+            ws.show("Transfers")
+            ws.transfers.query.set("")
+            ws.transfers.search()
+            wait()
+            assert len(ws.transfers.packages.get_children()) == 5
+            snap("Transfers")
+            parse = build_parser().parse_args
+            schedule(parse(["schedule", "watch", "--watch", str(source), str(out), "--name", "Intake",
+                            "--cadence", "daily", "--delay", "86400", "--upload-profile", "LabArchive", "--chunked"]))
+            schedule(parse(["schedule", "scrub", "--name", "Integrity review", "--run", result.run_id,
+                            "--cadence", "monthly", "--delay", "604800"]))
+            ws.show("Scheduler")
+            wait(lambda: any(isinstance(w, ttk.Treeview) and len(w.get_children()) == 2
+                             for w in descendants(ws.scheduler)))
+            snap("Scheduler")
         finally:
             app.destroy()
 

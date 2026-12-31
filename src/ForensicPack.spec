@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('assets', 'assets'), ('release_version.txt', '.')]
-binaries = []
+datas = [('assets', 'assets'), ('release_version.txt', '.'),
+         ('build/rclone-tools/rclone-LICENSE.txt', 'tools')]
+binaries = [('build/rclone-tools/rclone.exe', 'tools')]
 hiddenimports = []
 for package in ('reportlab', 'cryptography', 'tkinterdnd2', 'psutil', 'py7zr'):
     d, b, h = collect_all(package)
@@ -24,4 +25,4 @@ def executable(name, elevated):
 
 admin = executable('ForensicPack', True)
 coll = COLLECT(admin, a.binaries, a.datas, strip=False, upx=True,
-               upx_exclude=[], name='ForensicPack')
+               upx_exclude=['rclone.exe'], name='ForensicPack')

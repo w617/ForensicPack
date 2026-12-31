@@ -21,7 +21,7 @@ def _plain(path, directory):
     return info
 
 
-def watch_once(root, output, *, minimum_age=60, store=None):
+def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
     """Process immediate NAME.ready.json markers beside NAME case directories.
 
     No source deletion or marker removal. A claimed source is never retried
@@ -44,6 +44,8 @@ def watch_once(root, output, *, minimum_age=60, store=None):
         source_name = marker.name[:-len(".ready.json")]
         if source_name in {"", ".", ".."}:
             results.append({"source": str(marker), "status": "review", "detail": "Invalid case folder name"})
+            if delivery:
+                break
             continue
         source = root / source_name
         claimed = False
@@ -70,13 +72,19 @@ def watch_once(root, output, *, minimum_age=60, store=None):
                 db.execute("""CREATE TABLE IF NOT EXISTS watch_jobs (
                     source TEXT PRIMARY KEY, marker_sha256 TEXT NOT NULL, output TEXT NOT NULL,
                     status TEXT NOT NULL, updated TEXT NOT NULL, detail TEXT NOT NULL)""")
-                existing = db.execute("SELECT status,detail FROM watch_jobs WHERE source=?", (key,)).fetchone()
+                existing = db.execute("SELECT status,marker_sha256 FROM watch_jobs WHERE source=?", (key,)).fetchone()
                 if existing:
+                    if delivery and existing[1] != hashlib.sha256(raw).hexdigest():
+                        raise ValueError("Marker changed on a claimed folder. Review the previous job.")
                     results.append({"source": key, "status": "already_claimed", "previous": existing[0]})
+                    if delivery and existing[0] != "ready_for_review":
+                        break
                     continue
                 db.execute("INSERT INTO watch_jobs VALUES (?,?,?,?,?,?)",
                            (key, hashlib.sha256(raw).hexdigest(), str(target), "running", utc_now(), ""))
-                claimed = True
+                if delivery:
+                    delivery.claim(db, key, str(target))
+            claimed = True
             # The deterministic new directory prevents silent retries even if
             # appdata is lost. The original marker and case are never changed.
             target.mkdir()
@@ -84,6 +92,10 @@ def watch_once(root, output, *, minimum_age=60, store=None):
                 raise ValueError("Source changed before packaging")
             report = complete_case(source, target, data["case_id"].strip())
             status, detail = "ready_for_review", report["receipt"]
+            if delivery:
+                if marker.read_bytes() != raw or snapshot != _inventory(source):
+                    raise ValueError("Source or readiness marker changed. Upload refused.")
+                delivery.send(report)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             status, detail = "review", str(exc)
         if claimed:
@@ -91,6 +103,8 @@ def watch_once(root, output, *, minimum_age=60, store=None):
                 db.execute("UPDATE watch_jobs SET status=?,updated=?,detail=? WHERE source=?",
                            (status, utc_now(), detail, key))
         results.append({"source": key, "status": status, "detail": detail})
+        if delivery and status == "review":
+            break  # No further uploads on a failed package, changed profile or ambiguous transfer.
     return {"results": results, "scope": "Explicit readiness marker, age and inventory checks; no source retirement",
             "status": "review" if any(r["status"] == "review" or (
                 r["status"] == "already_claimed" and r["previous"] != "ready_for_review") for r in results) else "pass"}

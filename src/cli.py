@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     token.add_argument("--trusted-public-key", type=Path, required=True)
     token.add_argument("--output", type=Path, required=True)
     sub.add_parser("gui", help="Launch the GUI")
+    engine = sub.add_parser("transfer-engine", help="Check the local rclone executable without connecting")
+    engine.add_argument("--require-bundled", action="store_true", help="Require a working, packaged rclone")
+    engine.add_argument("--expected-version", help="Require an exact release, for example v1.76.1")
 
     pack = sub.add_parser("pack", help="Run a headless evidence packaging session")
     pack.add_argument("--stream-7z", action="store_true", help="Hash 7z members without disk extraction (single volume)")
@@ -327,7 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
     service.add_argument("action", choices=["plan", "status", "register"])
     service.add_argument("--apply", action="store_true", help="Register and enable due jobs for the current user")
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "reports", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--case-id", help="Include current and future verified runs with this exact case ID")
     for tier in ("hot", "warm", "cold"):
         timer.add_argument("--" + tier, nargs=2, metavar=("ROOT", "MEDIA"))
@@ -345,10 +348,15 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--media")
     timer.add_argument("--days", type=int, default=0, help="Minimum age since package completion")
     timer.add_argument("--name")
+    timer.add_argument("--cadence", choices=["custom", "daily", "weekly", "monthly"], default="custom",
+                       help="Calendar jobs keep the first UTC time. Short months use their last day.")
     timer.add_argument("--every", type=int, default=86400, help="Seconds after each completion")
     timer.add_argument("--at-utc", help="First run in UTC, YYYY-MM-DD HH:MM")
     timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")
     timer.add_argument("--watch", type=Path, nargs=2, metavar=("ROOT", "OUTPUT"))
+    timer.add_argument("--upload-profile", help="Send verified new watched packages to this saved profile. "
+                       "Failures pause for review. No automatic resubmission.")
+    timer.add_argument("--upload-fingerprint", help="Require the exact transfer profile reviewed before scheduling")
     timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
@@ -403,6 +411,29 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     read_secret = secret_reader or prompt_secret
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "transfer-engine":
+        import subprocess
+        import sys
+        from remote_storage import rclone_executable
+        try:
+            bundled = bool(getattr(sys, "frozen", False))
+            if args.require_bundled and not bundled:
+                raise ValueError("Run this check from the packaged application")
+            executable = rclone_executable()
+            if bundled and not Path(executable).with_name("rclone-LICENSE.txt").is_file():
+                raise ValueError("Packaged rclone license is missing")
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
+            process = subprocess.run([executable, "version"], env=env, stdin=subprocess.DEVNULL,
+                                     capture_output=True, timeout=30, check=True)
+            first = process.stdout.decode("utf-8", "replace").partition("\n")[0].strip()
+            if not first.startswith("rclone v") or (args.expected_version and first != "rclone " + args.expected_version):
+                raise ValueError("Unexpected rclone release")
+            print(json.dumps({"engine": first, "bundled": bundled}))
+            return 0
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "tape-library":
         from tape_library import changer, control
