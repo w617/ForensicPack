@@ -861,3 +861,29 @@ Built fresh Linux PyInstaller desktop and standalone verifier from 04ef275 (appl
 ### M3.4 — Cross-platform development runner results
 
 GitHub Actions development-portable run 52998402972 on application commit 04ef275 completed successfully on all three runners: Windows 451 passed / 31 skipped, macOS 469 passed / 13 skipped, Ubuntu 426 passed / 56 skipped. Native packaged smoke tests passed on each platform, including the eight-check installation validation, embedded and external-only delivery and independent damage rejection; Ubuntu also repeated the smoke after Debian extraction. Earlier milestone run 52998015178 passed on all three runners. Windows emitted an installed-runner pip dependency resolver warning involving packaging and pipx, but dependency installation, tests and packaged build passed. Runner skip counts differ from the full local display-enabled Linux run (476 passed / 6 skipped); skipped tests are not counted as passed. Real workstation display/physical-device and independent laboratory qualification remain outstanding. Development branch only; main unchanged.
+
+### M3.5 — Examiner dashboard and native desktop workflow (2026-12-31)
+
+Implemented on `dev/forensicpack-integrity` in d459b6d, 8e60fc2 and 45b503f. The desktop still uses Tk, the local history store and the existing packaging and verification engines. The changes add no application dependency, listener, remote font, telemetry service or evidence upload. Release metadata stays at 2.4.0.
+
+- **Dashboard and verification.** One filter strip, a searchable run table and a resizable evidence detail pane replace duplicate summaries. The dashboard shows recorded verification counts. Expand system load by click, Space or Enter for local CPU, memory and disk measurements. Verification separates archive structure, member hashes and the latest recheck. A failed recheck remains visible even after a successful original run. Incomplete runs overlap Review or Failed.
+- **Packaging and intake.** Run controls stay beside the queue as settings scroll. The source list, package queue, full path preview, destination and review action stay together. Keyboard navigation, drag and drop, reordering, presets, task locks, preflight and the existing deletion confirmation remain available.
+- **Custody.** The scrollable timeline distinguishes run events, rechecks, unsigned notes and signed records. It flags unreadable or mismatched records. A displayed signed record makes no trust claim. Use Signed custody to check the signature chain against a trusted key before relying on it.
+- **Performance.** Eight recorded throughput and phase metrics support hover, click and arrow-key inspection linked to the run table. Missing or invalid samples remain gaps. A measured zero stays zero. Chart visibility and measurement choice have no effect on packaging or verification.
+- **Visual consistency.** Shared dark and light palettes, platform fonts, text plus color for status, locally drawn navigation icons and keyboard-accessible help controls. The session log maps existing engine messages to the active palette. OS-controlled window decorations and native file pickers follow the host.
+
+**Acceptance and regression checks.** The development workflow uses a dedicated Linux Xvfb session and a disposable application profile. It creates five synthetic ZIP packages, rechecks one successfully, damages a separate test archive, verifies rejection and checks that the dashboard reports four verified and one failed. It tests the system load toggle, theme switching, compact navigation, queue, timeline markers and chart selection. Eight PNGs are retained for seven days. The screenshot job runs only in development CI. No evidence, signer material or fixture archives are committed.
+
+The first Windows run found an intake test that asserted visibility before the transient window's owner was mapped. The revised test opens intake from the running app, processes window events and requires both tables, destination and review control to be visible at 980 × 560. The dashboard captures cover 1440 × 900 and 1040 × 640.
+
+Validated application commit `45b503fa6822a1baf47a31e4405ec0f475e8cb62` in [development run 53011742060](https://github.com/w617/ForensicPack/actions/runs/53011742060). The separate Xvfb suite passed 81 tests. This overlaps the platform suites. Ruff and Python compilation passed on the changed Python files. The local source subset passed 348 tests with 58 skips.
+
+| Runner | Passed | Skipped | Packaged validation |
+| --- | ---: | ---: | --- |
+| Windows | 490 | 10 | Passed with the desktop and standalone verifier. The build also produced the single-file portable app. |
+| Ubuntu | 442 | 58 | Passed before and after Debian package extraction. |
+| macOS | Pending | Pending | GitHub cancelled job 164143010515 before any steps ran. [Retry 164150346112](https://github.com/w617/ForensicPack/actions/runs/53011742060/job/164150346112) queued for 45b503f. [Earlier macOS job](https://github.com/w617/ForensicPack/actions/runs/53011400861/job/164141870528) on 8e60fc2 passed 487 with 13 skipped and passed packaged checks. |
+
+Packaged checks require all eight synthetic installation checks, successful embedded and external-only delivery, standalone offline verification and recovery, rejection of a changed manifest and archive, and unchanged source bytes. The downloaded Windows AMD64 development ZIP passed its sidecar SHA-256 and compressed-data check. Its SHA-256 is `9f19375053f57eb67efe8a1dbbf7f09eb9561d10731bd49ecce418d744e6177c`. This verifies the download against the build artifact, without establishing publisher identity.
+
+Remaining visual acceptance includes physical Windows and macOS workstations, higher display scaling, native dialogs and assistive technologies. Runner results do not certify lab readiness or hardware performance. No merge to main or release publication.
