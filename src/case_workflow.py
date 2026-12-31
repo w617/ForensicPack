@@ -17,6 +17,13 @@ from utils import application_data_dir
 from verification_center import quiet_callbacks, load_record_manifest, validate_record_metadata
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field in delivery manifest")
+    return fields
+
+
 def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *,
                     trusted_public_key=None, signature=None, signer_chain=None, trust_roots=None, crls=None, expected_parts=None):
     """Verify exact manifest bytes with an independent digest or pinned public key."""
@@ -37,7 +44,7 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
         certificate = check_chain(signer_chain, trust_roots, crls, fingerprint)
     if trusted_sha256 is not None and hashlib.sha256(raw).hexdigest() != trusted_sha256.lower():
         raise ValueError("Manifest does not match the trusted SHA-256")
-    data = json.loads(raw)
+    data = json.loads(raw, object_pairs_hook=_unique_fields)
     if (not isinstance(data, dict) or data.get("schema") != "org.forensicpack.package-manifest/v1"
             or data.get("content_verification") != "PASS" or data.get("scan_issues")
             or "embedded_manifest" not in data):
@@ -50,10 +57,12 @@ def verify_delivery(manifest, archive_dir, trusted_sha256=None, password=None, *
             or any(not isinstance(name, str) or not isinstance(digest, str)
                    or not re.fullmatch(r"[0-9a-fA-F]{64}", digest) for name, digest in parts.items())):
         raise ValueError("Invalid manifest archive volumes")
-    embedded = data.get("embedded_manifest")
-    if not (embedded == "legacy"
+    # v1 writes explicit JSON null for --no-embed-manifest. The presence
+    # check above distinguishes this from a missing declaration.
+    embedded = data["embedded_manifest"]
+    if not (embedded is None or embedded == "legacy"
             or (isinstance(embedded, list) and len(embedded) == 2
-                and isinstance(embedded[0], str) and isinstance(embedded[1], str)
+                and isinstance(embedded[0], str) and embedded[0] and isinstance(embedded[1], str)
                 and re.fullmatch(r"[0-9a-fA-F]{64}", embedded[1]))):
         raise ValueError("Invalid manifest embedded manifest reference")
     entries = data.get("files")

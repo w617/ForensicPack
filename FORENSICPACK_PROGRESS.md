@@ -790,3 +790,10 @@ Six workflow tests passed locally, including CLI parser validation of each built
 lab_network.fleet derives a live window and policy drift for each enrolled workstation: live, stale or never from the recorded contact age against a configurable 60-86400 second window, and current, drift or n/a from the policy head recorded at contact versus the active head. The Fleet view shows Live and Policy columns and counts live stations and drift in the summary. A live value means a recorded contact within the window, not proof of availability.
 
 One new fleet test passed locally alongside the loopback lab suite (8 passed). Ruff and bandit passed.
+### Integrity review follow-up on the development branch
+
+Baseline is main 463d73d. The prior development head 1345b92 is an ancestor. The review reproduced two optional 7z test failures (440 passed, 7 skipped) plus storage, policy, desktop, NTFS and lab discrepancies. Changes below are for testing with synthetic evidence. No release or deployment.
+
+#### Recipient compatibility
+
+An external-only v1 manifest must declare embedded_manifest as null. A missing field, a malformed reference, duplicate JSON field names and incorrect member digests must be rejected. Preserve independent authentication and volume and member verification. Linux passed 36 delivery, split-volume and malformed-input tests including encrypted and plain 7z recovery, external-only ZIP, TAR.GZ and TAR.BZ2, and mismatched members. No sender profile was created during the portable checks.
