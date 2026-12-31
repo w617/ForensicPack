@@ -10,6 +10,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from gui_components.themes import theme
+from gui_components.design import FACE
 from history import HistoryStore
 from operations import operations
 from tier_storage import medium
@@ -60,18 +61,18 @@ def health(parent):
     win.geometry("1020x630")
     frame = ttk.Frame(win, padding=18)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Storage health", font=("Segoe UI", 18, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="Storage health", style="Title.TLabel").pack(anchor="w")
     ttk.Label(frame, text="Latest local recheck per run  •  Mounted copies are shown separately below.").pack(anchor="w")
     cards = ttk.Frame(frame)
     cards.pack(fill="x", pady=12)
     labels = []
     for title, color in (("Rechecked", theme.GREEN), ("Needs review", theme.YELLOW), ("No recheck", theme.ACCENT)):
-        label = tk.Label(cards, bg=theme.BG2, fg=color, font=("Segoe UI", 13, "bold"), pady=12)
+        label = tk.Label(cards, bg=theme.BG2, fg=color, font=(FACE, 13, "bold"), pady=12)
         label.pack(side="left", expand=True, fill="x", padx=2)
         labels.append((title, label))
     bar = ttk.Frame(frame)
     bar.pack(fill="x", pady=6)
-    ttk.Label(bar, text="Replica history", font=("Segoe UI", 12, "bold")).pack(side="left")
+    ttk.Label(bar, text="Replica history", style="Heading.TLabel").pack(side="left")
     query = tk.StringVar(win)
     ttk.Button(bar, text="Refresh", command=lambda: refresh()).pack(side="right")
     ttk.Entry(bar, textvariable=query, width=32).pack(side="right", padx=8)
@@ -279,7 +280,7 @@ def recovery_wizard(parent):
     win.geometry("810x495")
     frame = ttk.Frame(win, padding=22)
     frame.pack(fill="both", expand=True)
-    header = ttk.Label(frame, font=("Segoe UI", 16, "bold"))
+    header = ttk.Label(frame, style="Title.TLabel")
     header.pack(anchor="w")
     progress = ttk.Progressbar(frame, maximum=3)
     progress.pack(fill="x", pady=12)
@@ -322,7 +323,7 @@ def recovery_wizard(parent):
                         var.set(str(Path(path) / "Recovered") if mode == "new" else path)
                 ttk.Button(page, text="Choose parent" if kind == "new" else "Browse",
                            command=browse).grid(row=n, column=2, padx=5)
-    scope = ttk.Label(pages[-1], font=("Segoe UI", 11, "bold"))
+    scope = ttk.Label(pages[-1], style="Heading.TLabel")
     scope.grid(row=2, columnspan=3, sticky="w", pady=16)
 
     def move(delta):

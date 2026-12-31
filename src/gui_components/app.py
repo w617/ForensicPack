@@ -1514,7 +1514,13 @@ class ForensicPackApp(tk.Tk):
             self._log.tag_configure(tag, foreground=colour)
 
     def _log_write(self, message: str, colour: str = theme.FG):
-        colour_map = {theme.FG: "info", theme.GREEN: "success", theme.YELLOW: "warn", theme.RED: "error", theme.ACCENT: "accent", theme.WHITE: "white", theme.FG2: "muted", theme.PURPLE: "purple"}
+        # Existing engine callbacks use fixed colours. Map their meaning to the live palette.
+        colour_map = {
+            "#3fb950": "success", "#d29922": "warn", "#f85149": "error", "#58a6ff": "accent",
+            "#f0f6fc": "white", "#8b949e": "muted", "#bc8cff": "purple",
+            theme.GREEN: "success", theme.YELLOW: "warn", theme.RED: "error", theme.ACCENT: "accent",
+            theme.WHITE: "white", theme.FG2: "muted", theme.PURPLE: "purple", theme.FG: "info",
+        }
         self._log.configure(state="normal")
         self._log.insert("end", message + "\n", colour_map.get(colour, "info"))
         self._log.configure(state="disabled")

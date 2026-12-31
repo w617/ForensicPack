@@ -12,7 +12,7 @@ def search_window(parent):
     win.geometry("860x520")
     frame = ttk.Frame(win, padding=14)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Search local history", font=("Segoe UI", 14, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="Search local history", style="Title.TLabel").pack(anchor="w")
     ttk.Label(frame, text="Matches case names, case and evidence IDs, run IDs and archive paths. "
                           "The FTS index is rebuilt for each query.").pack(anchor="w", pady=(2, 8))
     bar = ttk.Frame(frame)

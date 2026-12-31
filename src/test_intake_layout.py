@@ -1,5 +1,6 @@
 """Evidence intake selection rules and optional real Tk smoke test."""
 import tkinter as tk
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -33,21 +34,34 @@ def test_intake_selection_locks_while_running(tmp_path):
         button.configure.assert_called_once_with(state="disabled")
 
 
-def test_intake_queue_navigation(tmp_path):
+def test_intake_queue_navigation(tmp_path, monkeypatch):
+    from gui import ForensicPackApp
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "profile"))
     try:
-        app = tk.Tk()
-    except tk.TclError:
+        app = ForensicPackApp()
+    except tk.TclError as exc:
+        if "display" not in str(exc).lower():
+            raise
         pytest.skip("Tk display required")
     try:
-        app._has_tkdnd = False
-        app._dst_var = tk.StringVar(app)
-        app._src_var = tk.StringVar(app, str(tmp_path))
-        intake = IntakeWindow(app, None)
+        # Windows ties transient visibility to its owner. Open the dialog
+        # through the mapped application and process real window events.
+        app.update()
+        assert app.winfo_viewable()
+        app._src_var.set(str(tmp_path))
+        app._open_intake()
+        intake = app._intake_window
         intake.geometry("980x560")
-        app.update_idletasks()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.update()
+            if not intake.browser.pending and intake.browser.tree.winfo_viewable():
+                break
+            time.sleep(.01)
+        assert not intake.browser.pending
         assert intake.review_button.instate(["disabled"])
-        assert intake.browser.tree.winfo_ismapped()
-        assert intake.entry.winfo_ismapped()
+        for widget in (intake.browser.tree, intake.tree, intake.entry, intake.review_button):
+            assert widget.winfo_viewable() and widget.winfo_width() > 1 and widget.winfo_height() > 1
         a, b = tmp_path / "A", tmp_path / "B"
         a.touch()
         b.touch()
@@ -57,7 +71,7 @@ def test_intake_queue_navigation(tmp_path):
         assert intake.items[0].path == b.resolve() and intake.selected() == 0
         assert intake.path_preview.get() == str(b.resolve())
         intake.toggle_performance()
-        app.update_idletasks()
+        app.update()
         assert intake.performance_panel.winfo_ismapped()
         intake.toggle_performance()
         assert not intake.performance_panel.winfo_manager()

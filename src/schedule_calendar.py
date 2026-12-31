@@ -19,7 +19,7 @@ def calendar_window(parent):
     panel.pack(fill="both", expand=True)
     top = ttk.Frame(panel)
     top.pack(fill="x")
-    title = ttk.Label(top, font=("Segoe UI", 16, "bold"))
+    title = ttk.Label(top, style="Title.TLabel")
     title.pack(side="left")
     notice = ttk.Label(panel, wraplength=870)
     notice.pack(fill="x", pady=8)

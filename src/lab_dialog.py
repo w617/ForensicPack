@@ -24,7 +24,7 @@ def lab_dialog(parent, store=None):
     title = tk.StringVar(win)
     summary = tk.StringVar(win)
     state = {}
-    ttk.Label(frame, textvariable=title, font=("Segoe UI", 16, "bold")).grid(row=0, sticky="w")
+    ttk.Label(frame, textvariable=title, style="Title.TLabel").grid(row=0, sticky="w")
     ttk.Label(frame, textvariable=summary, wraplength=850).grid(row=1, sticky="w", pady=6)
     bar = ttk.Frame(frame)
     bar.grid(row=2, sticky="ew", pady=6)
@@ -170,7 +170,7 @@ def fleet_window(parent, store):
     panel = ttk.Frame(win, padding=16)
     panel.pack(fill="both", expand=True)
     summary = tk.StringVar(win)
-    ttk.Label(panel, text="Lab fleet", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+    ttk.Label(panel, text="Lab fleet", style="Title.TLabel").pack(anchor="w")
     ttk.Label(panel, textvariable=summary, wraplength=900).pack(anchor="w", pady=6)
     bar = ttk.Frame(panel)
     bar.pack(fill="x", pady=6)

@@ -111,8 +111,13 @@ def test_workspace_shared_theme(tmp_path, monkeypatch):
         style = ttk.Style(app)
         assert style.lookup("Treeview", "fieldbackground") == theme.BG2
         assert style.lookup("TButton", "foreground") == theme.WHITE
+        app._clear_log()
+        app._log_write("Synthetic verification failure", "#f85149")
+        assert "error" in app._log.tag_names("1.0")
+        assert app._log.tag_cget("error", "foreground") == theme.RED
         app._toggle_theme()
         assert theme.current_theme_name != initial
+        assert app._log.tag_cget("error", "foreground") == theme.RED
         assert style.lookup("Treeview", "fieldbackground") == theme.BG2
         assert style.lookup("TCombobox", "fieldbackground", state=("readonly",)) == theme.BG2
         app.workspace.show("Packaging")

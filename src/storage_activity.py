@@ -62,15 +62,14 @@ def monitor(app):
     summary = tk.StringVar(win)
     bar = tk.Frame(win, bg=theme.BG)
     bar.pack(fill="x", padx=20, pady=(18, 8))
-    tk.Label(bar, text="Storage activity", font=("Segoe UI", 17, "bold"),
-             bg=theme.BG, fg=theme.FG).pack(side="left")
+    ttk.Label(bar, text="Storage activity", style="Title.TLabel").pack(side="left")
     ttk.Button(bar, text="Refresh", command=lambda: refresh()).pack(side="right")
     from lab_dialog import lab_dialog
     from operations import operations
     ttk.Button(bar, text="Operations", command=lambda: operations(win)).pack(side="right", padx=5)
     ttk.Button(bar, text="Lab administration", command=lambda: lab_dialog(win)).pack(side="right", padx=8)
-    ttk.Entry(bar, textvariable=query, width=26).pack(side="right", padx=10)
-    ttk.Label(bar, text="Filter").pack(side="right")
+    ttk.Label(bar, text="Filter").pack(side="left", padx=(20, 0))
+    ttk.Entry(bar, textvariable=query, width=12).pack(side="left", fill="x", expand=True, padx=10)
     from schedule_calendar import calendar_window
     from storage_console import health, recovery_wizard
     nav = ttk.Frame(win)
@@ -99,7 +98,7 @@ def monitor(app):
     tree.tag_configure("verified", foreground=theme.GREEN)
     detail = tk.Text(win, bg=theme.BG2, fg=theme.FG, height=10, wrap="word", relief="flat",
                      padx=12, pady=8, state="disabled")
-    detail.pack(fill="x", padx=20, pady=(0, 18))
+    detail.pack(side="bottom", before=frame, fill="x", padx=20, pady=(0, 18))
     rows = []
 
     def open_remote(command):
