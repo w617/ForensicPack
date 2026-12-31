@@ -242,6 +242,25 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                     var.set(proposed)
             widget.grid(row=row, column=1 + offset, sticky="ew", pady=2)
             fields.append((a, getter))
+        dedicated = {"verify-delivery", "chunk-recover", "lab-snapshot", "scrub"}
+        tiering = selector.get() == "schedule" and action == "tiering"
+        if selector.get() in dedicated or tiering:
+            from gui_components import workflows
+            if selector.get() in dedicated:
+                for widget in form.winfo_children():
+                    widget.destroy()
+                fields.clear()
+            opener = {"verify-delivery": lambda: workflows.verify_delivery(parent, preset),
+                      "chunk-recover": lambda: workflows.chunk_recover(parent, preset),
+                      "lab-snapshot": lambda: workflows.lab_snapshot(parent),
+                      "scrub": lambda: workflows.scrub(parent, preset),
+                      "schedule": lambda: workflows.tiering(parent, preset)}[selector.get()]
+            ttk.Button(form, text="Open dedicated form", command=opener).grid(row=rows[0] + 1, column=0,
+                                                                             columnspan=3, sticky="w", pady=4)
+            description.configure(text="A dedicated workflow form with labelled fields, browse buttons and a "
+                                  "confirm step is available for this command.")
+            if preset and selector.get() in dedicated:
+                opener()
 
     def start():
         try:

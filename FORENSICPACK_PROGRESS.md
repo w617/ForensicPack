@@ -780,3 +780,8 @@ Ten NTFS tests passed locally on Windows, including real ADS capture and restore
 history.fulltext_search rebuilds an FTS5 index over the runs table and returns relevance-ranked matches across case names, case and evidence IDs, run IDs and archive paths. Terms are quoted as prefix queries so punctuation such as case-001 and archive names match literally. A Full-text search button in the dashboard opens a search window; double-click or Return opens the selected run in Job History with the run ID filled in. The index is rebuilt per query; very large histories may take longer.
 
 Three search tests passed locally, including the search window against a seeded history store, and the workspace suite passed. Ruff passed.
+### Dedicated Operations workflows
+
+Operations now opens dedicated forms for verify-delivery, chunk-recover, lab-snapshot and scrub, and offers a dedicated tiering form while keeping the schedule action selector. Each form has labelled fields, browse buttons, required-field checks, a confirm step and an isolated worker process with the same output pane. Recovery wizard handoff opens the dedicated chunk recovery form with prefilled values. The generic argparse form remains for the other commands.
+
+Six workflow tests passed locally, including CLI parser validation of each built argument list and opening every dedicated dialog; the combined desktop suites passed 60 with one skip. Ruff passed.

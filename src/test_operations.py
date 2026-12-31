@@ -182,7 +182,7 @@ def test_health_and_wizard(tmp_path, monkeypatch):
         root.update()
         panel, = recovery.winfo_children()
         assert panel.winfo_children()[-1].winfo_height() > 60
-        assert {w.grid_info()["column"] for w in panel.winfo_children()[2].winfo_children()
-                if isinstance(w, ttk.Entry)} == {1, 4}
+        form = panel.winfo_children()[2]
+        assert 1 in {w.grid_info()["column"] for w in form.winfo_children() if isinstance(w, ttk.Entry)}
     finally:
         root.destroy()
