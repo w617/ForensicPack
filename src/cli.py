@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import signal
+import sqlite3
 from pathlib import Path
 
 from engine import (
@@ -397,7 +398,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "tape-library":
-        import sqlite3
         from tape_library import changer, control
         try:
             if args.action != "status" and not args.exclusive_control:
@@ -432,7 +432,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
 
     if args.command == "token-sign":
         from token_signing import sign_retained
-        import sqlite3
         try:
             report = sign_retained(args.run, args.token_label, args.key_label, args.trusted_public_key,
                                    args.output, lambda: read_secret(prompt="Token PIN: "))
@@ -443,7 +442,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"record-signed-custody", "export-signed-custody", "verify-signed-custody"}:
-        import sqlite3
         from signed_custody import record_signed, export_signed, verify_export
         try:
             if args.command == "record-signed-custody":
@@ -476,7 +474,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"lab-directory", "lab-serve", "lab-sync", "lab-fleet", "lab-queue", "lab-snapshot", "lab-verify-snapshot"}:
-        import sqlite3
         import lab_network
         try:
             if args.command == "lab-directory":
@@ -510,7 +507,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"lab-succession", "lab-assign", "lab-check", "lab-list", "lab-import", "lab-export", "lab-policy"}:
-        import sqlite3
         from lab_registry import export_report, ingest, register
         try:
             if args.command == "lab-succession":
@@ -547,7 +543,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"par2-create", "par2-recover"}:
-        import sqlite3
         import subprocess
         from parity import parity
         try:
@@ -560,7 +555,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"media-inventory", "media-check", "media-restore"}:
-        import sqlite3
         from media_inventory import inventory, check_media, restore
         try:
             if args.command == "media-inventory":
@@ -576,7 +570,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"chunk-export", "chunk-recover"}:
-        import sqlite3
         from chunk_recovery import export_index, recover_args
         try:
             report = (export_index(args.run, args.remote, args.transfer_id, args.output)
@@ -588,7 +581,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
-        import sqlite3
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
             if args.command.startswith("remote-"):
@@ -660,7 +652,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"recovery-list", "restart-job", "reconcile-job"}:
-        import sqlite3
         from recovery import pending, restart
         try:
             if args.command == "recovery-list":
@@ -682,7 +673,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command == "recover-publication":
-        import sqlite3
         from publication import recover_publication
         try:
             print(json.dumps(recover_publication(args.run, args.output), indent=2))

@@ -11,8 +11,8 @@ from transfer import _identity, native_path, publish_new
 from verification_center import load_record_manifest, validate_record_metadata, _part_name
 
 
-def parts(run):
-    row = HistoryStore().get(run)
+def parts(run, *, store=None):
+    row = (store or HistoryStore()).get(run)
     manifest = load_record_manifest(row)
     validate_record_metadata(row, manifest)
     volumes = manifest.get("archive_parts")
@@ -43,6 +43,43 @@ def copy(src, dst, expected=None):
         raise ValueError("Unstable source or archive digest mismatch")
 
 
+def check_destinations(store, destinations, *, row=None, storage=None):
+    """Check the entire batch against every known run, including unrelated and failed cases."""
+    roots = {native_path(p) for p in destinations}
+    roots |= {root.resolve() for root in roots}
+    protected = {store.path.parent}
+    sources = set()
+    if storage is not None:
+        protected.add(Path(storage))
+
+    def protect(item):
+        if item["source_path"]:
+            sources.add(Path(item["source_path"]))
+        if item["archive_path"]:
+            protected.add(Path(item["archive_path"]).parent)
+        if item["run_dir"] and not Path(item["run_dir"]).is_relative_to(store.path.parent):
+            protected.add(Path(item["run_dir"]))
+
+    if row is not None:
+        protect(row)
+    with store.connect() as db:
+        for item in db.execute("SELECT source_path,archive_path,run_dir FROM runs"):
+            protect(item)
+    for path in protected | sources:
+        # Preserve both the recorded location and its resolved alias. An existing
+        # fp-* subfolder of a mounted root may itself contain an evidence source.
+        original = native_path(path)
+        # Historical UNC paths may be offline. Do not initiate a network lookup
+        # on another server simply to validate a local destination.
+        remote = original.drive.startswith("\\\\") and not original.drive.startswith("\\\\?\\")
+        locations = {original} if remote else {original, original.resolve()}
+        for location in locations:
+            if any(root.is_relative_to(location) or location.is_relative_to(root) for root in roots):
+                raise ValueError("Destination overlaps protected evidence, archive, storage or records")
+            if path in sources and any(root.is_relative_to(location.parent) for root in roots) and path.is_file():
+                raise ValueError("Destination overlaps the containing folder of an evidence file")
+
+
 def isolated_destination(row, destination, *, storage=None, require_new=True):
     """Refuse writes into original evidence, package, managed records or storage."""
     destination = native_path(destination)
@@ -51,14 +88,7 @@ def isolated_destination(row, destination, *, storage=None, require_new=True):
         _identity(node)
     if require_new and (destination.exists() or destination.is_symlink()):
         raise ValueError("Choose a new restore folder")
-    protected = [Path(row["source_path"]), Path(row["archive_path"]).parent,
-                 Path(row["run_dir"]), HistoryStore().path.parent]
-    if protected[0].is_file():
-        protected.append(protected[0].parent)
-    if storage is not None:
-        protected.append(Path(storage))
-    if any(destination.resolve().is_relative_to(p.resolve()) for p in protected):
-        raise ValueError("Destination overlaps protected evidence, archive, storage or records")
+    check_destinations(HistoryStore(), [destination], row=row, storage=storage)
     return destination
 
 

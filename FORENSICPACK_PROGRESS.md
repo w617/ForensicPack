@@ -803,3 +803,11 @@ An external-only v1 manifest must declare embedded_manifest as null. A missing f
 Read FILE_STANDARD_INFO in allocation-size then logical-size order and compare the logical size with the captured inventory. Record the native sparse and compressed attribute bits independently. Prior v1 companions still restore. Their historical allocation hints are unconfirmed when the file attribute record is absent. Count access-time applications only when supplied and actually applied.
 
 Linux synthetic checks covered the native structure layout, a resident/short file, a compressed file, an explicitly sparse file, inconsistent metadata and restoration from prior records without access times. 12 NTFS tests passed, two Windows-only tests skipped. The separate disposable SoftHSM signing test passed. Physical NTFS media and hardware tokens remain unqualified.
+
+#### Storage and hold safety
+
+Check every configured destination against all known sources, package locations, history and record directories, including runs under other case IDs. Block path overlap before writes and repeat the check after long tier planning. Failed scheduled replication and tiering pause. Preflight verifies cumulative space per medium. Forecast and retention errors now return review through the CLI. For equal event times, use insertion order within a table and prefer independent media checks over placement receipts.
+
+Retention review combines capitalization variants conservatively. Any matching hold wins and the latest date applies. An undated release requires review. Expiration never authorizes deletion. Full case IDs remain available in the desktop review without first selecting a replica.
+
+37 focused tests passed on Linux with virtual display, including two held-source scenarios, pre-existing output overlap, evidence registered during planning, CLI capacity shortfall, failed verification ties, media change, SFTP loopback and S3 emulator. The expanded media-change check was also rerun in the desktop tests. Isolation depends on protected local history and recognizable filesystem paths. Independent NAS aliases, concurrent external writers, true disk exhaustion and physical tape remain external validation items.

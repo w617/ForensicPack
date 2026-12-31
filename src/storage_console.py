@@ -20,13 +20,15 @@ def snapshot(store):
         db.execute("BEGIN")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         counts = dict(db.execute("""SELECT COALESCE((SELECT status FROM verification_events v WHERE
-            v.run_id=r.run_id ORDER BY checked_utc DESC LIMIT 1),'unchecked') outcome, count(*)
+            v.run_id=r.run_id ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1),'unchecked') outcome, count(*)
             FROM runs r GROUP BY outcome"""))
         latest = {}
-        for table, query in (("placements", "SELECT checked, receipt FROM placements"
-                                          " ORDER BY checked DESC, rowid DESC"),
-                             ("media_checks", "SELECT checked, receipt FROM media_checks"
-                                              " ORDER BY checked DESC, rowid DESC")):
+        # Prefer independent checks over placements at the same timestamp.
+        # Within each table, the newest insertion at that time wins.
+        for table, query in (("media_checks", "SELECT checked, receipt FROM media_checks"
+                                              " ORDER BY checked DESC, rowid DESC"),
+                             ("placements", "SELECT checked, receipt FROM placements"
+                                            " ORDER BY checked DESC, rowid DESC")):
             if table not in tables:
                 continue
             for row in db.execute(query):
@@ -35,7 +37,7 @@ def snapshot(store):
                 root = record.get("root") or str(Path(record["path"]).parent)
                 key += (root,)
                 current = latest.setdefault(key, {"checked": "", "tier": "mounted"})
-                if row["checked"] >= current["checked"]:
+                if row["checked"] > current["checked"]:
                     current.update(checked=row["checked"], status=record["status"], root=root,
                                    run=record["run"], media=record["media"])
                 if table == "placements" and current["tier"] == "mounted":
@@ -208,30 +210,40 @@ def health(parent):
             note.set("Report-only retention review. Expiry does not authorize deletion.")
             window = tk.Toplevel(win)
             window.title("ForensicPack • Retention review")
-            window.geometry("780x420")
-            text = tk.Text(window, wrap="none", bg=theme.BG2, fg=theme.WHITE, relief="flat")
-            text.pack(fill="both", expand=True)
+            window.geometry("940x440")
+            panel = ttk.Frame(window, padding=14)
+            panel.pack(fill="both", expand=True)
             if "error" in report:
-                text.insert("1.0", report["error"])
-            else:
-                lines = [f"{'Case':<24}{'Status':<12}{'Days left':<11}{'Packages':<10}{'GiB':<10}Recommendation"]
-                for item in report.get("cases", []):
-                    days = "" if item.get("days_left") is None else str(item["days_left"])
-                    lines.append(f"{item['case'][:24]:<24}{item['status']:<12}{days:<11}"
-                                 f"{item['packages']:<10}{(item.get('archive_bytes') or 0) / 2**30:<10,.1f}"
-                                 f"{item['recommendation']}")
-                lines.append("")
-                lines.append(report.get("scope", ""))
-                text.insert("1.0", "\n".join(lines))
-            text.configure(state="disabled")
+                ttk.Label(panel, text=report["error"], wraplength=780).pack(anchor="w")
+                return
+            ttk.Label(panel, text=report["scope"], wraplength=820).pack(anchor="w", pady=(0, 10))
+            columns = ("Case", "Status", "Retain through", "Days left", "Packages", "Bytes", "Action")
+            rows = ttk.Treeview(panel, columns=columns, show="headings", selectmode="browse",
+                                style="Runs.Treeview")
+            for name, width in zip(columns, (235, 96, 125, 80, 90, 122, 95)):
+                rows.column(name, width=width, anchor="w")
+                rows.heading(name, text=name)
+            full_id = tk.StringVar(window, "Select a row to see its full case identifier.")
+            ttk.Label(panel, textvariable=full_id, wraplength=820).pack(side="bottom", anchor="w", pady=8)
+            scroll = ttk.Scrollbar(panel, command=rows.yview)
+            scroll.pack(side="right", fill="y")
+            rows.configure(yscrollcommand=scroll.set)
+            rows.pack(fill="both", expand=True)
+            for item in report["cases"]:
+                days = "—" if item["days_left"] is None else item["days_left"]
+                rows.insert("", "end", values=(item["case"], item["status"], item["retain_until"] or "—",
+                                               days, item["packages"], f"{item['archive_bytes']:,}",
+                                               item["recommendation"]))
+            rows.bind("<<TreeviewSelect>>", lambda _: full_id.set(rows.set(rows.focus(), "Case"))
+                      if rows.focus() else None)
 
         threading.Thread(target=worker, daemon=True).start()
         poll()
 
     measure = ttk.Button(actions, text="Check capacity", command=probe)
     measure.pack(side="left")
-    ttk.Button(actions, text="Drive health", command=drive_health_probe).pack(side="left", padx=5)
-    ttk.Button(actions, text="Retention review", command=retention_review).pack(side="left", padx=5)
+    ttk.Button(bar, text="Drive health", command=drive_health_probe).pack(side="left", padx=5)
+    ttk.Button(bar, text="Retention review", command=retention_review).pack(side="left", padx=5)
     for caption, cmd in (("Verify replica", "media-check"), ("Recover copy", "media-restore"),
                          ("Inventory medium", "media-inventory"), ("Recheck original package", "scrub")):
         ttk.Button(actions, text=caption, command=lambda c=cmd: operations(win, c, preset=selection[0])).pack(

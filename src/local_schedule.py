@@ -163,7 +163,10 @@ def tick(store):
                 result = check_media(config["run"], config["check_root"], config["media"])
             elif "tier" in config:
                 from tier_storage import replicate
+                state = "paused"
                 result = replicate(config)
+                if result["status"] == "pass":
+                    state = "enabled"
             elif "watch" in config:
                 result = watch_once(*config["watch"], store=store)
             else:
