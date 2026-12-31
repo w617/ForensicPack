@@ -5,7 +5,8 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from gui_components.common import FONT_HEAD, FONT_MAIN, FONT_TITLE, ScrollableFrame
+from gui_components.common import FONT_HEAD, FONT_MAIN, ScrollableFrame
+from gui_components import design
 from gui_components.themes import theme
 from utils import application_data_dir, metadata_output_dir
 
@@ -21,7 +22,7 @@ def _open_in_shell(path: Path) -> None:
 
 
 def apply_ui_refresh(app_class) -> None:
-    """Apply the v2.2 examiner-focused layout without changing the engine API."""
+    """Apply the examiner workspace layout without changing the engine API."""
     if getattr(app_class, "_ui_refresh_applied", False):
         return
     app_class._ui_refresh_applied = True
@@ -83,7 +84,7 @@ def apply_ui_refresh(app_class) -> None:
                 text=f"Default resume database: {application_data_dir() / 'forensicpack_state.db'}",
                 fg=theme.FG2,
                 bg=theme.BG,
-                font=("Segoe UI", 9),
+                font=design.SMALL,
                 wraplength=430,
                 justify="left",
             ).pack(anchor="w", padx=14, pady=(0, 8))
@@ -117,7 +118,7 @@ def apply_ui_refresh(app_class) -> None:
             text="Leave this off for normal evidence packaging. Enabling it requires a DELETE confirmation before processing.",
             fg=theme.FG2,
             bg=theme.BG2,
-            font=("Segoe UI", 9),
+            font=design.SMALL,
             wraplength=430,
             justify="left",
         ).pack(anchor="w", pady=(4, 0))
@@ -128,40 +129,16 @@ def apply_ui_refresh(app_class) -> None:
         actions = tk.Frame(ctrl, bg=parent.cget("bg"))
         actions.pack(anchor="w")
 
-        def action_button(text, command, accent=False):
-            button = tk.Button(
-                actions,
-                text=text,
-                command=command,
-                bg=theme.ACCENT if accent else theme.BG3,
-                fg=theme.BG if accent else theme.ACCENT,
-                font=("Segoe UI", 9, "bold" if accent else "normal"),
-                relief="flat",
-                activebackground=theme.BORDER,
-                activeforeground=theme.WHITE,
-                cursor="hand2",
-                padx=12,
-                pady=8,
-            )
-            button.pack(side="left", padx=(0, 8))
+        def action_button(text, command):
+            button = ttk.Button(actions, text=text, command=command)
+            button.pack(side="left", padx=(0, 6))
             return button
 
-        self._open_output_btn = action_button("Open Destination", self._open_output_folder, accent=True)
-        self._open_metadata_btn = action_button("Open Metadata", self._open_metadata_folder)
-        self._open_report_btn = action_button("Open Last Report", self._open_last_report)
-        self._history_btn = action_button("Job History", self._open_job_history)
-
-        more_btn = tk.Menubutton(
-            actions,
-            text="More Actions  ▾",
-            bg=theme.BG3,
-            fg=theme.FG,
-            font=("Segoe UI", 9),
-            relief="flat",
-            cursor="hand2",
-            padx=12,
-            pady=8,
-        )
+        self._open_output_btn = action_button("Open destination", self._open_output_folder)
+        self._open_metadata_btn = action_button("Metadata", self._open_metadata_folder)
+        self._open_report_btn = action_button("Last report", self._open_last_report)
+        self._history_btn = action_button("Job history", self._open_job_history)
+        more_btn = ttk.Menubutton(actions, text="More actions")
         more_menu = tk.Menu(more_btn, tearoff=False)
         from gui_components.case_actions import case_action
         more_menu.add_command(label="Complete Case…", command=lambda: case_action(self))
@@ -196,78 +173,39 @@ def apply_ui_refresh(app_class) -> None:
         stats.pack(anchor="w", pady=(3, 0))
         self._status_var = tk.StringVar(value="Ready")
         self._stats_var = tk.StringVar(value="Processed 0/0 | Phase: idle | Elapsed: 00:00 | ETA: --:--")
-        tk.Label(stats, textvariable=self._stats_var, fg=theme.FG2, bg=theme.BG, font=("Segoe UI", 9)).pack(side="right")
-        tk.Label(stats, textvariable=self._status_var, fg=theme.FG2, bg=theme.BG, font=("Segoe UI", 9, "bold")).pack(side="right", padx=(0, 12))
+        tk.Label(stats, textvariable=self._stats_var, fg=theme.FG2, bg=theme.BG, font=design.SMALL).pack(side="right")
+        tk.Label(stats, textvariable=self._status_var, fg=theme.FG2, bg=theme.BG, font=(design.FACE, 10, "bold")).pack(side="right", padx=(0, 12))
 
     def build_ui(self):
         self.geometry(f"{min(1400, self.winfo_screenwidth()-30)}x{min(840, self.winfo_screenheight()-90)}")
         self.minsize(1040, 640)
 
-        title_frame = tk.Frame(self, bg=theme.BG2, height=64)
+        design.defaults(self)
+        title_frame = tk.Frame(self, bg=theme.BG2)
         title_frame.pack(fill="x", side="top")
-        title_frame.pack_propagate(False)
-        tk.Button(title_frame, text="☰  Menu", relief="flat", bg=theme.BG3, fg=theme.FG,
-                  padx=10, pady=6, command=lambda: self.workspace.toggle_menu()).pack(side="left", padx=(12, 0))
-        has_banner = self._build_title_brand(title_frame)
-        if not has_banner:
-            tk.Label(title_frame, text=self.title().split(" v")[0], font=FONT_TITLE, fg=theme.WHITE, bg=theme.BG2).pack(side="left", pady=10, padx=(16, 2))
-        tk.Label(title_frame, text=f"v{self.title().split(' v')[-1] if ' v' in self.title() else ''}", font=FONT_MAIN, fg=theme.FG2, bg=theme.BG2).pack(side="left", padx=8, pady=10)
-        self._theme_btn = tk.Button(
-            title_frame,
-            text="☾",
-            font=("Segoe UI", 14),
-            fg=theme.FG2,
-            bg=theme.BG2,
-            relief="flat",
-            bd=0,
-            activebackground=theme.BG3,
-            activeforeground=theme.WHITE,
-            cursor="hand2",
-            command=self._toggle_theme,
-        )
-        self._theme_btn.pack(side="right", padx=12, pady=10)
-        tk.Button(title_frame, text="Help (F1)", command=self._open_help,
-                  bg=theme.BG3, fg=theme.ACCENT, relief="flat", cursor="hand2",
-                  padx=10).pack(side="right", padx=(0, 8), pady=10)
-        tk.Label(title_frame, text="Administrator" if self._is_elevated else "Standard mode",
-                 bg=theme.BG2, fg=theme.ACCENT, font=("Segoe UI", 9, "bold")).pack(side="right", padx=8)
-        tk.Label(
-            title_frame,
-            text="Evidence Packaging & Verification",
-            font=("Segoe UI", 10, "bold"),
-            fg=theme.PURPLE,
-            bg=theme.BG2,
-        ).pack(side="right", padx=8, pady=10)
+        ttk.Button(title_frame, text="Menu", command=lambda: self.workspace.toggle_menu()).pack(
+            side="left", padx=(14, 10), pady=9)
+        tk.Label(title_frame, text="ForensicPack", font=(design.FACE, 15, "bold"),
+                 fg=theme.WHITE, bg=theme.BG2).pack(side="left")
+        tk.Label(title_frame, text=self.title().partition(" v")[2], font=design.SMALL,
+                 fg=theme.FG2, bg=theme.BG2).pack(side="left", padx=8)
+        self._theme_btn = ttk.Button(title_frame, text="Light mode" if theme.current_theme_name == "dark" else "Dark mode",
+                                     command=self._toggle_theme)
+        self._theme_btn.pack(side="right", padx=(6, 14))
+        ttk.Button(title_frame, text="Help (F1)", command=self._open_help).pack(side="right")
+        tk.Label(title_frame, text="Administrator" if self._is_elevated else "Standard user",
+                 font=design.SMALL, bg=theme.BG2, fg=theme.YELLOW if self._is_elevated else theme.FG2).pack(
+                     side="right", padx=16)
 
         from gui_components.workspace import Workspace
         self.workspace = Workspace(self)
         package_host = self.workspace.package
-        storage_bar = tk.Frame(package_host, bg=theme.BG3, highlightthickness=1, highlightbackground=theme.BORDER)
+        storage_bar = ttk.Frame(package_host)
         storage_bar.pack(fill="x", padx=16, pady=(10, 0))
-        tk.Label(
-            storage_bar,
-            text="Clean destination mode",
-            font=("Segoe UI", 9, "bold"),
-            fg=theme.GREEN,
-            bg=theme.BG3,
-        ).pack(side="left", padx=(12, 6), pady=7)
-        tk.Label(
-            storage_bar,
-            text="Only archives are written to the selected destination. Reports, manifests, audit logs, checksums, and resume data stay in ForensicPack application data.",
-            font=("Segoe UI", 9),
-            fg=theme.FG2,
-            bg=theme.BG3,
-        ).pack(side="left", fill="x", expand=True, pady=7)
-        tk.Button(
-            storage_bar,
-            text="Open Data Folder",
-            command=self._open_application_data,
-            bg=theme.BG3,
-            fg=theme.ACCENT,
-            relief="flat",
-            cursor="hand2",
-            padx=10,
-        ).pack(side="right", padx=8, pady=4)
+        ttk.Label(storage_bar, text="Packaging", style="Title.TLabel").pack(side="left")
+        ttk.Button(storage_bar, text="Open data folder", command=self._open_application_data).pack(side="right")
+        ttk.Label(storage_bar, text="Archives go to the destination. Reports and logs stay in app data.",
+                  style="Muted.TLabel", wraplength=390, justify="left").pack(side="left", padx=16)
 
         footer = tk.Frame(package_host, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)
         footer.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
@@ -286,6 +224,12 @@ def apply_ui_refresh(app_class) -> None:
         left = scroll_frame.scroll_window
         right = ttk.Frame(self._paned)
         self._paned.add(right, weight=2)
+        def first_size(event):
+            if event.width >= 600:
+                self._paned.unbind("<Configure>", initial_size)
+                self._paned.sashpos(0, min(490, max(390, int(event.width * .44))))
+
+        initial_size = self._paned.bind("<Configure>", first_size, add="+")
         self._left_root = left
 
         self._build_paths_panel(left)
@@ -301,7 +245,7 @@ def apply_ui_refresh(app_class) -> None:
             command=self._toggle_advanced_settings,
             bg=theme.BG3,
             fg=theme.ACCENT,
-            font=("Segoe UI", 9, "bold"),
+            font=(design.FACE, 10, "bold"),
             relief="flat",
             activebackground=theme.BORDER,
             activeforeground=theme.WHITE,

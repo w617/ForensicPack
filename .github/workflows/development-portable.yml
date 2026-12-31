@@ -66,3 +66,33 @@ jobs:
           name: ForensicPack-development-${{ runner.os }}
           path: src/bundles/
           if-no-files-found: error
+
+  desktop-review:
+    name: Synthetic desktop review
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare isolated display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth fonts-liberation
+          python -m pip install -r src/requirements-dev.txt
+      - name: Exercise native examiner views on a fresh virtual display
+        working-directory: src
+        run: |
+          FP_ISOLATED_XVFB=1 xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python scripts/capture_workspace.py ../desktop-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ForensicPack-synthetic-desktop
+          path: desktop-review/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run display tests
+        working-directory: src
+        run: |
+          xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python -m pytest -q test_workspace.py test_gui_components.py test_intake_layout.py test_evidence_browser.py test_performance_chart.py test_enterprise.py

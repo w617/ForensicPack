@@ -2,6 +2,7 @@
 import tkinter as tk
 
 from gui_components.themes import theme
+from gui_components.design import FACE, SMALL, STRONG
 
 
 def icon(master, index, color):
@@ -14,6 +15,7 @@ def icon(master, index, color):
         ((2,4,9,2,16,4,15,11,9,16,3,11,2,4), (6,8,8,10,12,6)),
         ((2,2,7,7), (11,11,16,16), (7,5,13,5,13,11), (5,7,5,13,11,13)),
         ((2,2,16,7), (2,11,16,16), (5,4,5,5), (5,13,5,14)),
+        ((2,16,16,16), (3,12,3,7), (9,12,9,2), (15,12,15,5)),
     )
     image = tk.PhotoImage(master=master, width=21, height=20)
     for path in shapes[index]:
@@ -36,60 +38,40 @@ def draw_overview(canvas, counts, usage, samples):
     if width < 100:
         return
     height = canvas.winfo_height()
-    compact = height < 105
-    column = (width + 12) / 3
-    face = "Segoe UI"
-
-    def label(x, y, value, color, size=10, bold=False):
-        canvas.create_text(x, y, text=value, fill=color, anchor="w",
-                           font=(face, size, "bold" if bold else "normal"))
-
-    def bar(x, y, length, segments):
-        canvas.create_rectangle(x, y, x+length, y+7, fill=theme.BG3, width=0)
-        for share, color in segments:
-            end = x + length * share
-            if end > x:
-                canvas.create_rectangle(x, y, end, y+7, fill=color, width=0)
-            x = end
-
-    for n, title in enumerate(("ARCHIVE INTEGRITY", "APP DATA VOLUME", "SYSTEM LOAD")):
-        x = n * column
-        canvas.create_rectangle(x, 0, x+column-12, height-1, fill=theme.BG2, outline=theme.BORDER)
-        label(x+16, 18, title, theme.FG2, 9, True)
+    expanded = height > 70
+    mid = 20
     total = counts.get("All", 0)
     good = counts.get("Verified", 0)
-    y = 44 if compact else 51
-    size = 13 if compact or width < 930 else 17
-    length = column-44
-    label(16, y, f"{good:,} / {total:,} verified" if total else "No results", theme.WHITE, size, True)
-    bar(16, y+21, length, [(counts.get(k,0)/(total or 1), color) for k,color in
-                           (("Verified",theme.GREEN), ("Review",theme.YELLOW), ("Failed",theme.RED))])
-    if not compact:
-        label(16, 102, f"{counts.get('Failed',0)} failed   •   {counts.get('Review',0)} review   •   "
-              f"{counts.get('Unchecked',0)} unchecked", theme.FG)
-    x = column+16
-    if usage and usage.total:
-        label(x, y, f"{usage.free / 2**30:,.1f} GiB free", theme.WHITE, size, True)
-        ratio = usage.used / usage.total
-        bar(x, y+21, length, [(ratio, theme.YELLOW if ratio > .9 else theme.ACCENT)])
-        if not compact:
-            label(x, 102, f"{ratio:.0%} used   •   {usage.total / 2**30:,.1f} GiB total", theme.FG)
-    else:
-        label(x, y, "Unavailable", theme.FG2)
-    x = 2*column+16
-    for i, (title, color) in enumerate((("CPU",theme.ACCENT), ("RAM",theme.PURPLE))):
-        val = samples[-1][i] if samples else None
-        label(x+i*length/2, y, title + ("  —" if val is None else f"  {val:.1f}%"), color, 11, True)
+    # A single optional instrument strip. Status filters carry the breakdown.
+    canvas.create_rectangle(0, 0, width, height, fill=theme.BG2, width=0)
+
+    def text(x, y, value, color=theme.FG, face=SMALL, anchor="w"):
+        canvas.create_text(x, y, text=value, fill=color, anchor=anchor, font=face)
+
+    text(14, mid, f"{good:,} / {total:,} verified" if total else "Local history", theme.WHITE, STRONG)
+    if width > 630:
+        text(width * .35, mid, "App data", theme.FG2)
+        text(width * .35 + 78, mid, f"{usage.free / 2**30:,.1f} GiB free" if usage and usage.total else "Unavailable")
+    text(width-16, mid, "Hide system load  −" if expanded else "Show system load  +", theme.ACCENT, SMALL, "e")
+    if not expanded:
+        return
+    for i, (label, color) in enumerate(zip(("CPU", "Memory", "Read", "Write"),
+                                           (theme.ACCENT, theme.PURPLE, theme.GREEN, theme.YELLOW))):
+        x, space = i * width / 4 + 14, width / 4 - 30
+        values = [sample[i] for sample in samples]
+        current = values[-1] if values else None
+        units = "%" if i < 2 else " MiB/s"
+        value = "—" if current is None else f"{current:,.1f}{units}"
+        text(x, 58, label, theme.FG2)
+        text(x + space, 58, value, theme.WHITE, SMALL, "e")
+        peak = 100 if i < 2 else max([1] + [v for v in values if v is not None])
+        canvas.create_line(x, 105, x+space, 105, fill=theme.BORDER)
         prev = None
-        for j, sample in enumerate(samples):
-            point = None if sample[i] is None else (x+(60-len(samples)+j)*length/59, y+33-sample[i]*.21)
+        for n, v in enumerate(values):
+            point = (x+(60-len(values)+n)*space/59, 104-31*v/peak) if v is not None else None
             if prev and point:
                 canvas.create_line(*prev, *point, fill=color, width=2)
             prev = point
-    if not compact:
-        disk = samples[-1][2:] if samples else (None, None)
-        label(x, 102, "   •   ".join(k+(" —" if v is None else f" {v:.1f} MiB/s")
-                                     for k,v in zip(("Read", "Write"), disk)), theme.FG, 9)
 
 
 def draw_checks(canvas, row):
@@ -108,8 +90,8 @@ def draw_checks(canvas, row):
         color = theme.GREEN if value == "PASS" else theme.RED if value.startswith("FAIL") else theme.FG2
         canvas.create_rectangle(x, 0, x+width-12, height-1, fill=theme.BG2, outline=theme.BORDER)
         canvas.create_rectangle(x, 0, x+4, height-1, fill=color, width=0)
-        canvas.create_text(x+18, 19, anchor="w", text=caption, fill=theme.FG2, font=("Segoe UI", 9, "bold"))
+        canvas.create_text(x+18, 19, anchor="w", text=caption, fill=theme.FG2, font=(FACE, 10, "bold"))
         canvas.create_text(x+18, 52, anchor="w", text=raw if len(raw)<19 else "See details",
-                           fill=color, font=("Segoe UI", 16, "bold"))
+                           fill=color, font=(FACE, 15, "bold"))
         if height >= 105:
-            canvas.create_text(x+18, 96, anchor="w", text=hint, fill=theme.FG, font=("Segoe UI", 10))
+            canvas.create_text(x+18, 96, anchor="w", text=hint, fill=theme.FG, font=SMALL)

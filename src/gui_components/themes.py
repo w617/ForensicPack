@@ -3,18 +3,18 @@ class ThemeManager:
     
     _themes = {
         "dark": {
-            "BG": "#0d1117",
-            "BG2": "#161b22",
-            "BG3": "#21262d",
-            "BORDER": "#30363d",
-            "FG": "#c9d1d9",
-            "FG2": "#8b949e",
-            "ACCENT": "#58a6ff",
-            "GREEN": "#3fb950",
-            "YELLOW": "#d29922",
-            "RED": "#f85149",
-            "WHITE": "#f0f6fc",
-            "PURPLE": "#bc8cff",
+            "BG": "#10151c",
+            "BG2": "#171e28",
+            "BG3": "#202a37",
+            "BORDER": "#344356",
+            "FG": "#d7e0eb",
+            "FG2": "#a5b4c6",
+            "ACCENT": "#84bbff",
+            "GREEN": "#64d5ac",
+            "YELLOW": "#f0be6a",
+            "RED": "#ff908e",
+            "WHITE": "#f5f8fc",
+            "PURPLE": "#b2abff",
         },
         "light": {
             "BG": "#ffffff",
@@ -23,12 +23,12 @@ class ThemeManager:
             "BORDER": "#d0d7de",
             "FG": "#24292f",
             "FG2": "#57606a",
-            "ACCENT": "#0969da",
-            "GREEN": "#1a7f37",
-            "YELLOW": "#9a6700",
-            "RED": "#cf222e",
+            "ACCENT": "#095bbf",
+            "GREEN": "#116631",
+            "YELLOW": "#845500",
+            "RED": "#b31d2a",
             "WHITE": "#24292f",
-            "PURPLE": "#8250df",
+            "PURPLE": "#7040bd",
         }
     }
 

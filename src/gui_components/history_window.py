@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 import tkinter as tk
 from gui_components.themes import theme
+from gui_components.design import FACE
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from history import HistoryStore
@@ -44,10 +45,10 @@ class HistoryWindow(tk.Toplevel):
         self.filter = tk.StringVar(value="All")
         self.status = tk.StringVar(value="Ready")
         self._search_timer = None
-        ttk.Label(self, text="Job history", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=14, pady=(14, 2))
+        ttk.Label(self, text="Job history", style="Title.TLabel").pack(anchor="w", padx=14, pady=(14, 2))
         search = ttk.Frame(self, padding=10)
         search.pack(fill="x")
-        ttk.Label(search, text="Search case, evidence ID, item, archive, or run:").pack(side="left")
+        ttk.Label(search, text="Find a run").pack(side="left")
         entry = ttk.Entry(search, textvariable=self.query)
         entry.pack(side="left", fill="x", expand=True, padx=8)
         choices = ["All", "success", "warning", "failed", "cancelled", "skipped", "running/incomplete"]
@@ -69,15 +70,17 @@ class HistoryWindow(tk.Toplevel):
         self.tree.pack(fill="both", expand=True)
         self.tree.tag_configure("failed", foreground=theme.RED)
         self.tree.bind("<<TreeviewSelect>>", self.show_details)
-        self.details = tk.Text(self, bg=theme.BG2, fg=theme.FG, relief="flat", padx=14, pady=10, font=("Segoe UI", 11), height=7, wrap="word", state="disabled")
+        self.details = tk.Text(self, bg=theme.BG2, fg=theme.FG, relief="flat", padx=14, pady=10, font=(FACE, 11), height=7, wrap="word", state="disabled")
         self.details.pack(fill="x", padx=10, pady=8)
+        self.bind("<Configure>", self.fit_details, add="+")
         actions = ttk.Frame(self, padding=(10, 0))
         actions.pack(fill="x")
         self.buttons = []
         for label, action in [("Open Log", self.open_log), ("Open Report", self.open_report),
                               ("Reverify", self.reverify), ("Export Records", self.export),
                               ("Import Prior Runs", self.import_previous), ("Refresh", self.refresh)]:
-            button = ttk.Button(actions, text=label, command=action)
+            button = ttk.Button(actions, text=label, command=action,
+                                style="Accent.TButton" if label == "Reverify" else "TButton")
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
             if label in {"Reverify", "Export Records"}:
@@ -121,6 +124,12 @@ class HistoryWindow(tk.Toplevel):
         self.refresh()
         self._poll_id = self.after(100, self.poll)
 
+    def fit_details(self, event):
+        if event.widget is self:
+            height = max(2, min(7, (event.height - 480) // 32))
+            if int(self.details.cget("height")) != height:
+                self.details.configure(height=height)
+
     def _search_changed(self, *_):
         if self._search_timer:
             self.after_cancel(self._search_timer)
@@ -144,7 +153,7 @@ class HistoryWindow(tk.Toplevel):
                 failed = (row["last_check"] or "").lower() in ("fail", "failed") or row["status"] == "failed"
                 self.tree.insert("", "end", iid=row["run_id"], tags=("failed",) if failed else (), values=(row["started_utc"][:19].replace("T", " "), row["case_id"],
                     row["evidence_id"], row["case_name"], row["status"], row["content_verification"], row["last_check"] or "Not checked"))
-            self.status.set(f"Showing {len(rows)} of {total} runs. Import Prior Runs indexes retained v2.2.2 records.")
+            self.status.set(f"Showing {len(rows)} of {total} runs")
         except Exception as exc:
             messagebox.showerror("History unavailable", str(exc), parent=self)
 

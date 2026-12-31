@@ -302,3 +302,36 @@ def test_overview_and_checks():
         assert "failed" not in labels()
     finally:
         root.destroy()
+
+
+def test_timeline_keeps_untrusted_signed_records_distinct(store):
+    import json
+    event = dict(recorded_utc="2026-01-01T00:00:00+00:00", sequence=1, run_id="alpha",
+                 sender="Lab", recipient="Records", purpose="Review", manifest_sha256="a"*64)
+    with store.connect() as db:
+        db.execute("CREATE TABLE signed_custody(run_id TEXT, sequence INTEGER, envelope TEXT)")
+        for seq, value in enumerate([json.dumps({"event": event}), "{", json.dumps(
+                {"event": dict(event, sequence=3, run_id="beta")})], 1):
+            db.execute("INSERT INTO signed_custody VALUES('alpha',?,?)", (seq, value))
+    transfer(store, "alpha", "A", "B", "Intake")
+    entries = timeline(store, store.get("alpha"))
+    assert sum(kind == "Manual transfer" for _, kind, _ in entries) == 1
+    assert sum(kind == "Invalid custody record" for _, kind, _ in entries) == 2
+    assert [(title, line) for _, title, line in entries if title.startswith("Signed record")] == [
+        ("Signed record 1 · signature unchecked", "Lab → Records   •   Review")]
+    assert len(timeline(store, store.get("beta"))) == 1
+
+
+def test_theme_text_contrast():
+    from gui_components.themes import theme
+
+    def luminance(color):
+        channels = [int(color[n:n+2], 16)/255 for n in (1, 3, 5)]
+        linear = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in channels]
+        return sum(c*w for c, w in zip(linear, (.2126, .7152, .0722)))
+
+    for palette in theme._themes.values():
+        for text in ("WHITE", "FG", "FG2", "ACCENT", "GREEN", "RED", "YELLOW"):
+            for bg in ("BG", "BG2", "BG3"):
+                a, b = sorted(luminance(palette[k]) for k in (text, bg))
+                assert (b+.05)/(a+.05) >= 4.5, (text, bg)

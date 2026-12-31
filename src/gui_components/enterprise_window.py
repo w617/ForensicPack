@@ -7,7 +7,9 @@ from tkinter import filedialog, ttk
 
 from adaptive_zip import profile
 from enterprise import evidence_health, measured_performance
+from gui_components.performance_chart import PerformanceChart
 from gui_components.themes import theme
+from gui_components.design import FACE
 from lab_network import fleet
 
 
@@ -68,7 +70,7 @@ def enterprise_workspace(parent, app):
     root.pack(fill="both", expand=True)
     header = ttk.Frame(root)
     header.pack(fill="x", pady=(2, 10))
-    ttk.Label(header, text="Operations center", font=("Segoe UI", 20, "bold")).pack(side="left")
+    ttk.Label(header, text="Operations center", font=(FACE, 20, "bold")).pack(side="left")
     ttk.Button(header, text="All operations", command=lambda: operations(app)).pack(side="right")
     ttk.Label(root, text="Local evidence review  •  Storage diagnostics  •  Optional lab coordination").pack(anchor="w")
     notebook = ttk.Notebook(root)
@@ -96,7 +98,7 @@ def enterprise_workspace(parent, app):
         totals.columnconfigure(i, weight=1)
         card = ttk.LabelFrame(totals, text=label, padding=10)
         card.grid(row=0, column=i, sticky="ew", padx=3)
-        value = ttk.Label(card, text="—", style="Metric.TLabel", font=("Segoe UI", 20, "bold"))
+        value = ttk.Label(card, text="—", style="Metric.TLabel", font=(FACE, 20, "bold"))
         value.pack(anchor="center")
         cards[label] = value
     ttk.Label(health, textvariable=hstatus, wraplength=870).pack(anchor="w")
@@ -258,7 +260,7 @@ def enterprise_workspace(parent, app):
 
     validation = ttk.Frame(notebook, padding=20)
     notebook.add(validation, text="Validation")
-    ttk.Label(validation, text="Installation validation", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+    ttk.Label(validation, text="Installation validation", font=(FACE, 16, "bold")).pack(anchor="w")
     ttk.Label(validation, wraplength=800, justify="left",
               text="Run a fixed synthetic dataset in an isolated temporary profile. Check independent member "
                    "hashes, offline recipient verification, tamper rejection and original-byte retention. "
@@ -271,11 +273,34 @@ def enterprise_workspace(parent, app):
     mstatus = tk.StringVar(measured, "Refresh to read recent per-run phase measurements.")
     toolbar = ttk.Frame(measured)
     toolbar.pack(fill="x")
-    ttk.Label(measured, textvariable=mstatus, wraplength=850).pack(anchor="w", pady=9)
+    status_line = ttk.Label(measured, textvariable=mstatus, wraplength=810, style="Muted.TLabel")
+    status_line.pack(anchor="w", pady=6)
+    chart_area = ttk.Frame(measured)
+    chart_area.pack(fill="x", pady=(0, 4))
+    phase_detail = tk.StringVar(measured, "Select a run for its recorded phase timings.")
+    phase_label = ttk.Label(measured, textvariable=phase_detail, wraplength=810)
+    phase_label.pack(side="bottom", fill="x", pady=(3, 0))
     mtree = _table(measured, ("Case", "Status", "Format", "Slowest phase", "Create MiB/s", "Hash MiB/s", "Saved %"),
                    (100, 90, 90, 180, 105, 105, 85))
-    phase_detail = tk.StringVar(measured, "Select a run for its recorded phase timings.")
-    ttk.Label(measured, textvariable=phase_detail, wraplength=850).pack(fill="x", pady=8)
+    chart = PerformanceChart(chart_area, mtree)
+    chart.pack(fill="x")
+
+    def size_chart(event):
+        wrap = max(240, event.width - 42)
+        phase_label.configure(wraplength=wrap)
+        status_line.configure(wraplength=wrap)
+        chart.plot.configure(height=max(90, min(205, event.height // 4)))
+
+    measured.bind("<Configure>", size_chart)
+    show_chart = tk.BooleanVar(measured, True)
+
+    def toggle_chart():
+        if show_chart.get():
+            chart_area.pack(fill="x", pady=(0, 4), after=status_line)
+        else:
+            chart_area.pack_forget()
+
+    ttk.Checkbutton(toolbar, text="Chart", variable=show_chart, command=toggle_chart).pack(side="right")
     measured_rows = {}
     def number(row, name):
         value = row["metrics"].get(name)
@@ -290,6 +315,9 @@ def enterprise_workspace(parent, app):
             mtree.insert("", "end", iid=rid, values=(row["case_id"], row["status"], row["archive_format"],
                 (row["slowest"] or "Unavailable").removesuffix(" Seconds"), number(row, "Archive Creation MiB/s"),
                 number(row, "Archive Hash MiB/s"), number(row, "Storage Saved Percent")))
+        chart.set_rows(data["rows"])
+        if not measured_rows:
+            phase_detail.set("Phase timings appear after a job completes.")
         mstatus.set(f"{len(data['rows'])} recent completed records  •  " + data["scope"])
     def phase_selected(*_):
         row = measured_rows.get(mtree.selection()[0]) if mtree.selection() else None
@@ -297,12 +325,22 @@ def enterprise_workspace(parent, app):
             phase_detail.set(row["case_name"] + "\n" + "   •   ".join(
                 f"{key.removesuffix(' Seconds')} {value:.3f}s" for key, value in row["metrics"].items()
                 if key.endswith(" Seconds")))
-    mtree.bind("<<TreeviewSelect>>", phase_selected)
+    mtree.bind("<<TreeviewSelect>>", phase_selected, add="+")
     def load_measured():
+        chart.set_rows([])
+        mtree.delete(*mtree.get_children())
+        measured_rows.clear()
+        phase_detail.set("")
         _async(measured, mstatus, measured_performance, render_measured, (refresh_measured,))
-    refresh_measured = ttk.Button(toolbar, text="Refresh measurements", command=load_measured)
+    refresh_measured = ttk.Button(toolbar, text="Refresh", style="Accent.TButton", command=load_measured)
     refresh_measured.pack(side="left")
     ttk.Button(toolbar, text="Scratch benchmark", command=lambda: operations(app, "benchmark")).pack(side="left", padx=4)
     ttk.Button(toolbar, text="Concurrency plan", command=lambda: operations(app, "storage-plan")).pack(side="left")
+    def first_view(_):
+        if notebook.select() == str(measured):
+            notebook.unbind("<<NotebookTabChanged>>", load_once)
+            load_measured()
+
+    load_once = notebook.bind("<<NotebookTabChanged>>", first_view, add="+")
     load_health()
     return notebook

@@ -1,0 +1,132 @@
+"""Capture real Tk windows on a dedicated Linux Xvfb display using disposable cases only."""
+import os
+import sys
+import time
+import tempfile
+import traceback
+from pathlib import Path
+
+
+def capture(target):
+    # Never capture a user's active desktop. CI supplies a fresh Xvfb and isolated HOME.
+    if not sys.platform.startswith("linux") or os.getenv("FP_ISOLATED_XVFB") != "1" or not os.getenv("DISPLAY"):
+        raise RuntimeError("Requires a dedicated Xvfb session")
+    from PIL import ImageGrab
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    with tempfile.TemporaryDirectory(prefix="fp-demo-") as tmp:
+        root = Path(tmp)
+        os.environ["FORENSICPACK_APPDATA"] = str(root / "profile")
+        from gui import ForensicPackApp
+        from gui_components.workspace import transfer
+        from gui_components.performance_chart import PerformanceChart
+        from engine import run_session
+        from history import HistoryStore
+        from models import JobConfig, CancellationToken
+        from verification_center import quiet_callbacks, reverify_run
+
+        source, out = root / "Intake", root / "Delivery"
+        runs = []
+        store = HistoryStore()
+        for i, name in enumerate(("Camera export", "Workstation", "Lab notes", "Mobile export", "USB image"), 1):
+            case = source / f"Demo-{i:03}"
+            item = case / name
+            item.mkdir(parents=True)
+            (item / "sample.bin").write_bytes(bytes(range(256)) * (2048 * i))
+            cfg = JobConfig(source_dir=case, output_dir=out, archive_fmt="ZIP",
+                            compress_level_label="Normal (5)", split_enabled=False,
+                            split_size_str="", hash_algorithms=["SHA256"], password=None,
+                            delete_source=False, skip_existing=False,
+                            case_metadata={"Case ID": case.name, "Evidence ID": f"EX-{i:02}"})
+            result, = run_session(cfg, quiet_callbacks(), CancellationToken())
+            assert result.content_verify == "PASS", result.warnings
+            runs.append(result)
+        transfer(store, result.run_id, "Intake desk", "Examiner A", "Initial review")
+        assert reverify_run(result.run_id)["status"] == "pass"
+        broken = Path(runs[1].archive_path)
+        assert out.resolve() in broken.resolve().parents
+        broken.write_bytes(b"deliberately damaged synthetic fixture")
+        assert reverify_run(runs[1].run_id)["status"] == "failed"
+        app = ForensicPackApp()
+        errors = []
+        app.report_callback_exception = lambda *exc: errors.append("".join(traceback.format_exception(*exc)))
+
+        def wait(ready=lambda: True):
+            until = time.monotonic()+10
+            while time.monotonic() < until:
+                app.update()
+                if errors:
+                    raise AssertionError(errors)
+                if ready():
+                    return
+                time.sleep(.025)
+            raise TimeoutError("View did not settle")
+
+        def snap(name, window=app):
+            window.lift()
+            wait()
+            window.update_idletasks()
+            x, y = window.winfo_rootx(), window.winfo_rooty()
+            w, h = window.winfo_width(), window.winfo_height()
+            assert x >= 0 and y >= 0 and w > 600 and h > 350
+            assert x+w <= window.winfo_screenwidth() and y+h <= window.winfo_screenheight()
+            image = ImageGrab.grab(bbox=(x, y, x+w, y+h), xdisplay=os.environ["DISPLAY"])
+            assert image.getcolors(10) is None, "Blank display"
+            image.save(target / f"{name}.png")
+
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        try:
+            target.mkdir(exist_ok=True, parents=True)
+            ws = app.workspace
+            app.geometry("1440x900+0+0")
+            wait(lambda: not ws.loading)
+            assert ws.totals["Failed"] == 1 and ws.totals["Verified"] == 4
+            snap("Dashboard")
+            app._toggle_theme()
+            wait()
+            app._toggle_theme()
+            app.geometry("1040x640+0+0")
+            wait()
+            assert ws.tree.winfo_height() > 70
+            snap("Compact")
+            app.geometry("1440x900+0+0")
+            app._src_var.set(str(source))
+            app._dst_var.set(str(out))
+            ws.show("Packaging")
+            wait()
+            assert app._start_btn.winfo_ismapped()
+            snap("Packaging")
+            app._open_intake()
+            intake = app._intake_window
+            wait(lambda: not intake.browser.pending)
+            intake.add_paths(sorted(source.iterdir())[:3])
+            snap("Evidence-browser", intake)
+            intake.close()
+            app._open_job_history()
+            history = app._history_window
+            history.tree.selection_set(result.run_id)
+            snap("Job-history", history)
+            history.close()
+            for page in ("Verification", "Chain of custody"):
+                ws.show(page)
+                wait(lambda: not ws.loading)
+                ws.tree.selection_set(result.run_id)
+                wait()
+                snap(page.replace(" ", "-"))
+            ws.show("Operations center")
+            book = ws.enterprise
+            book.select(book.tabs()[-1])
+            chart = next(child for child in descendants(book) if isinstance(child, PerformanceChart))
+            wait(lambda: len(chart.series) == 5)
+            chart.step(-1)
+            wait()
+            snap("Performance")
+        finally:
+            app.destroy()
+
+
+if __name__ == "__main__":
+    capture(Path(sys.argv[1]))

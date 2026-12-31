@@ -1,4 +1,5 @@
 """Local examiner workspace. Original package controls stay alive across navigation."""
+import json
 import shutil
 import queue
 from gui_components.overview import draw_overview, draw_checks, icon
@@ -10,6 +11,7 @@ from collections import deque
 from tkinter import ttk, messagebox
 
 from gui_components.themes import theme
+from gui_components.design import BODY, STRONG, SMALL, FACE, MONO, status_color
 from gui_components.case_actions import case_action
 from history import HistoryStore, utc_now
 from storage_activity import monitor
@@ -111,7 +113,32 @@ def timeline(store, row):
             for stamp, digest, sender, recipient, reason in db.execute(
                     "SELECT recorded,digest,sender,recipient,purpose FROM custody_notes WHERE run_id=? ORDER BY id", (rid,)):
                 events.append((stamp, "Manual transfer", f"{sender} → {recipient}   •   {reason}\n    Manifest SHA-256  {digest}"))
+        # Display stored claims, never infer signature trust from a database row.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_custody'").fetchone():
+            for seq, raw in db.execute("SELECT sequence,envelope FROM signed_custody WHERE run_id=? ORDER BY sequence", (rid,)):
+                try:
+                    event = json.loads(raw)["event"]
+                    stamp = event["recorded_utc"]
+                    if (event["run_id"] != rid or event["sequence"] != seq or not isinstance(stamp, str)
+                            or event["manifest_sha256"] != row["manifest_sha256"].lower()):
+                        raise ValueError("Binding mismatch")
+                    from signed_custody import fields
+                    sender, receiver, purpose = fields(event["sender"], event["recipient"], event["purpose"])
+                    events.append((stamp, f"Signed record {seq} · signature unchecked",
+                                   f"{sender} → {receiver}   •   {purpose}"))
+                except (AttributeError, KeyError, ValueError, TypeError, RecursionError):
+                    events.append(("", "Invalid custody record", f"Check signed record {seq} before relying on it."))
     return sorted(events, key=lambda event: event[0])
+
+
+def event_color(kind, value):
+    if kind == "Invalid custody record" or (kind in ("Run closed", "Reverification") and value.lower().startswith("fail")):
+        return theme.RED
+    if kind == "Reverification" and value.lower() == "pass":
+        return theme.GREEN
+    if kind == "Manual transfer" or kind.startswith("Signed record") or kind == "Reverification":
+        return theme.YELLOW
+    return theme.ACCENT
 
 
 def rates(previous, current):
@@ -144,6 +171,8 @@ class Workspace:
     def __init__(self, app):
         self.app = app
         self.totals, self.usage = {}, None
+        self.expanded = False
+        self.rows = {}
         self.active = ""
         self.was_busy = False
         self.store = None
@@ -162,9 +191,9 @@ class Workspace:
         self.rail.pack(side="left", fill="y")
         self.package = tk.Frame(app, bg=theme.BG)
         self.body = tk.Frame(app, bg=theme.BG)
-        self.rail_title = tk.Label(self.rail, text="ForensicPack", font=("Segoe UI", 15, "bold"),
+        self.rail_title = tk.Label(self.rail, text="WORKSPACE", font=(FACE, 10, "bold"),
                                    bg=theme.BG2, fg=theme.FG2)
-        self.rail_title.pack(anchor="w", padx=16, pady=(22, 12))
+        self.rail_title.pack(anchor="w", padx=18, pady=(18, 8))
         for title, action in [
             ("Dashboard", lambda: self.show("Dashboard")),
             ("Packaging", lambda: self.show("Packaging")),
@@ -175,12 +204,14 @@ class Workspace:
             ("Storage activity", lambda: monitor(app)),
             ("Operations center", lambda: self.show("Operations center")),
         ]:
+            if title == "Storage activity":
+                ttk.Separator(self.rail).pack(fill="x", padx=14, pady=12)
             btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=11,
-                            highlightthickness=0, width=17, font=("Segoe UI", 10, "bold"), command=action, cursor="hand2")
+                            highlightthickness=0, width=17, font=BODY, command=action, cursor="hand2")
             btn.pack(fill="x", padx=5, pady=2)
             self.buttons[title] = btn
         self.live = tk.Label(self.rail, bg=theme.BG2, fg=theme.FG2, wraplength=145,
-                             justify="left", font=("Segoe UI", 9))
+                             justify="left", font=(FACE, 10))
         self.live.pack(side="bottom", padx=12, pady=18, anchor="w")
 
     def toggle_menu(self):
@@ -221,31 +252,51 @@ class Workspace:
             dialog.destroy()
             self.show("Packaging")
 
-        ttk.Button(dialog, text="Apply and open packaging", command=apply).pack(pady=12)
+        ttk.Button(dialog, text="Apply and open packaging", style="Accent.TButton", command=apply).pack(pady=12)
         dialog.grab_set()
         fields["Case ID"].focus_set()
 
     def colors(self):
         self.last_theme = theme.current_theme_name
         self.rail.configure(bg=theme.BG2)
-        self.rail_title.configure(fg=theme.WHITE, bg=theme.BG2)
+        self.rail_title.configure(fg=theme.FG2, bg=theme.BG2)
         for index, (title, button) in enumerate(self.buttons.items()):
-            button.glyph = icon(button, index % 7, theme.ACCENT if title == self.active else theme.FG2)
-            button.configure(image=button.glyph, compound="left", width=178, text="  " + title)
+            button.glyph = icon(button, index, theme.ACCENT if title == self.active else theme.FG2)
+            button.configure(image=button.glyph, compound="left", width=180, text="  " + title,
+                             font=STRONG if title == self.active else BODY)
             button.configure(bg=theme.BG3 if title == self.active else theme.BG2,
                              fg=theme.ACCENT if title == self.active else theme.FG,
                              activebackground=theme.BG3, activeforeground=theme.ACCENT)
         style = ttk.Style(self.app)
         style.configure("Runs.Treeview", background=theme.BG2, fieldbackground=theme.BG2,
-                        foreground=theme.FG, rowheight=35, font=("Segoe UI", 11), borderwidth=0)
+                        foreground=theme.FG, font=BODY, borderwidth=0)
         style.configure("Runs.Treeview.Heading", background=theme.BG3, foreground=theme.FG,
-                        font=("Segoe UI", 10, "bold"), padding=7)
-        style.map("Runs.Treeview", background=[("selected", theme.BG3)],
+                        font=(FACE, 10, "bold"), padding=(6, 9))
+        style.map("Runs.Treeview", background=[("selected", theme.BORDER)],
                   foreground=[("selected", theme.WHITE)])
         if self.active not in ("Packaging", "Operations center"):
-            for label, color in [("Verified", theme.FG), ("Review", theme.YELLOW),
-                                 ("Failed", theme.RED), ("Unchecked", theme.FG)]:
-                self.tree.tag_configure(label, foreground=color)
+            self.dots = {}
+            for name in ("Verified", "Review", "Failed", "Unchecked"):
+                dot = tk.PhotoImage(master=self.tree, width=14, height=14)
+                for y, pad in enumerate((3, 2, 1, 0, 0, 0, 0, 1, 2, 3)):
+                    dot.put(status_color(name), to=(2+pad, y+2, 12-pad, y+3))
+                self.dots[name] = dot
+                self.tree.tag_configure(name, image=dot)
+            self.paint_filters()
+
+    def paint_filters(self):
+        for key, button in self.filters.items():
+            button.configure(style="Current.Filter.TButton" if self.filter_name == key else "Filter.TButton")
+
+    def clear_query(self):
+        self.query.set("")
+        self.page(0)
+
+    def toggle_stats(self, *_):
+        self.expanded = not self.expanded
+        self.draw()
+        self.graph.configure(height=120 if self.expanded else 40)
+        return "break"
 
     def show(self, page):
         if self.active not in ("Packaging", "Operations center") and self.active:
@@ -267,78 +318,110 @@ class Workspace:
             self.enterprise = enterprise_workspace(self.body, self.app)
             self.colors()
             return
-        top = tk.Frame(self.body, bg=theme.BG)
-        top.pack(fill="x")
-        tk.Label(top, text=page, font=("Segoe UI", 18, "bold"), fg=theme.WHITE,
-                 bg=theme.BG).pack(side="left")
-        if page in ("Dashboard", "Verification"):
-            self.graph = tk.Canvas(self.body, height=120, bg=theme.BG, highlightthickness=0)
-            self.graph.pack(fill="x", pady=(10, 0))
-            self.graph.bind("<Configure>", lambda _: self.draw())
-            self.body.bind("<Configure>", self.resize_overview)
-        else:
-            self.body.unbind("<Configure>")
+        top = ttk.Frame(self.body)
+        top.pack(fill="x", pady=(1, 9))
+        ttk.Label(top, text=page, style="Title.TLabel").pack(side="left")
+        self.body.unbind("<Configure>")
         if page == "Dashboard":
             from recovery_dialog import open_recovery
-            ttk.Button(top, text="Recovery", command=lambda: open_recovery(self)).pack(side="right", padx=6)
-            ttk.Button(top, text="Set case details", command=self.case_details).pack(side="right")
-            ttk.Button(top, text="Complete case", command=lambda: case_action(self.app)).pack(side="right", padx=8)
-        if page == "Verification":
-            ttk.Button(top, text="Verify delivery", command=lambda: case_action(self.app, True)).pack(side="right")
-            ttk.Label(self.body, text="Recorded content checks only. Use job history to reverify. Signer identity is unchecked.").pack(anchor="w")
-        if page == "Chain of custody":
-            ttk.Button(top, text="Signed custody", command=self.signed).pack(side="right")
+            ttk.Button(top, text="Open packaging", style="Accent.TButton",
+                       command=lambda: self.show("Packaging")).pack(side="right")
+            actions = ttk.Menubutton(top, text="Case actions")
+            actions.pack(side="right", padx=8)
+            menu = tk.Menu(actions, tearoff=False)
+            menu.add_command(label="Set case details…", command=self.case_details)
+            menu.add_command(label="Complete case…", command=lambda: case_action(self.app))
+            menu.add_command(label="Recovery…", command=lambda: open_recovery(self))
+            actions.configure(menu=menu)
+        elif page == "Verification":
+            ttk.Button(top, text="Verify delivery", style="Accent.TButton",
+                       command=lambda: case_action(self.app, True)).pack(side="right")
+            ttk.Label(self.body, style="Muted.TLabel",
+                      text="Recorded checks only. Reverify from job history. Signer identity is unchecked.").pack(anchor="w")
+        else:
+            ttk.Button(top, text="Signed custody", style="Accent.TButton", command=self.signed).pack(side="right")
             ttk.Button(top, text="Add unsigned note", command=self.record).pack(side="right", padx=8)
-            ttk.Label(self.body, text="Timeline shows unsigned notes. Open Signed custody for signature verification and export.").pack(anchor="w")
-        bar = ttk.Frame(self.body)
-        bar.pack(fill="x", pady=(12, 6))
-        ttk.Label(bar, text="Case, evidence or run").pack(side="left")
-        search = ttk.Entry(bar, textvariable=self.query, width=24)
-        search.pack(side="left", padx=8)
-        search.bind("<Return>", lambda _: self.page(0))
+            ttk.Label(self.body, style="Muted.TLabel",
+                      text="Local records in UTC. Use Signed custody to verify signatures and export the signed chain.").pack(anchor="w")
+        if page in ("Dashboard", "Verification"):
+            height = (120 if self.expanded else 40) if page == "Dashboard" else 78
+            self.graph = tk.Canvas(self.body, height=height, bg=theme.BG, highlightthickness=0)
+            self.graph.pack(fill="x", pady=(2, 10))
+            self.graph.bind("<Configure>", lambda _: self.draw())
+            if page == "Dashboard":
+                self.graph.configure(cursor="hand2", takefocus=True, highlightthickness=1,
+                                     highlightbackground=theme.BG, highlightcolor=theme.ACCENT)
+                for event in ("<Button-1>", "<Return>", "<space>"):
+                    self.graph.bind(event, self.toggle_stats)
+
         def fulltext():
             from gui_components.search_window import search_window
             search_window(self.app)
 
-        for label, action in [("Search", lambda: self.page(0)), ("Refresh", self.refresh),
-                              ("Open in history", self.history), ("Full-text search", fulltext)]:
-            ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
+        bar = ttk.Frame(self.body)
+        bar.pack(fill="x", pady=(6, 8))
+        ttk.Label(bar, text="Find a run").pack(side="left")
+        search = ttk.Entry(bar, textvariable=self.query, width=12)
+        search.pack(side="left", fill="x", expand=True, padx=(10, 6), ipady=2)
+        search.bind("<Return>", lambda _: self.page(0))
+        search.bind("<Escape>", lambda _: self.clear_query())
+        for label, action in [("Search", lambda: self.page(0)), ("Clear", self.clear_query),
+                              ("Full-text search", fulltext), ("Refresh", self.refresh)]:
+            ttk.Button(bar, text=label, command=action).pack(side="left", padx=(4, 0))
         self.filter_name = "All"
         self.offset = 0
         strip = ttk.Frame(self.body)
         strip.pack(fill="x", pady=(0, 4))
         self.filters = {}
-        for label in FILTERS:
-            button = ttk.Button(strip, text=label, command=lambda key=label: self.filter_by(key))
-            button.pack(side="left", fill="x", expand=True, padx=2)
+        for n, label in enumerate(FILTERS):
+            strip.columnconfigure(n, weight=1)
+            button = ttk.Button(strip, text=label, style="Filter.TButton", command=lambda key=label: self.filter_by(key))
+            button.grid(row=0, column=n, sticky="ew", padx=1)
             self.filters[label] = button
-        self.summary = ttk.Label(self.body)
-        self.summary.pack(anchor="w", pady=(0, 6))
         footer = ttk.Frame(self.body)
-        footer.pack(side="bottom", fill="x", pady=6)
-        ttk.Button(footer, text="Previous", command=lambda: self.page(-1)).pack(side="left")
-        ttk.Button(footer, text="Next", command=lambda: self.page(1)).pack(side="left", padx=4)
-        self.range = ttk.Label(footer)
-        self.range.pack(side="right")
-        box = ttk.Frame(self.body)
-        box.pack(side="bottom", fill="x", pady=(6, 0))
-        ttk.Label(box, text="CUSTODY TIMELINE" if page == "Chain of custody" else "EVIDENCE DETAILS",
-                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(3,5))
-        self.detail = tk.Text(box, height=8 if page == "Chain of custody" else 6, wrap="word",
-                              bg=theme.BG2, fg=theme.FG, font=("Segoe UI", 10), relief="flat",
-                              padx=14, pady=9, state="disabled", spacing1=2)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        self.summary = ttk.Label(footer, style="Muted.TLabel", wraplength=420)
+        self.summary.pack(side="left")
+        self.next = ttk.Button(footer, text="Next", command=lambda: self.page(1))
+        self.next.pack(side="right")
+        self.prev = ttk.Button(footer, text="Previous", command=lambda: self.page(-1))
+        self.prev.pack(side="right", padx=5)
+        self.range = ttk.Label(footer, style="Muted.TLabel")
+        self.range.pack(side="right", padx=10)
+        self.split = ttk.PanedWindow(self.body, orient="vertical")
+        self.split.pack(fill="both", expand=True)
+        frame = ttk.Frame(self.split)
+        box = ttk.Frame(self.split)
+        self.split.add(frame, weight=3)
+        self.split.add(box, weight=2 if page == "Chain of custody" else 1)
+        header = ttk.Frame(box)
+        header.pack(fill="x", pady=(4, 6))
+        ttk.Label(header, text="Custody timeline" if page == "Chain of custody" else "Selected evidence",
+                  style="Heading.TLabel").pack(side="left")
+        self.open_run = ttk.Button(header, text="Open in history", command=self.history)
+        self.open_run.pack(side="right")
+        self.track = None
+        if page == "Chain of custody":
+            self.track = tk.Canvas(box, width=34, bg=theme.BG2, highlightthickness=0)
+            self.track.pack(side="left", fill="y")
+        self.detail = tk.Text(box, height=7 if self.track else 5, width=20, wrap="word",
+                              bg=theme.BG2, fg=theme.FG, font=BODY, relief="flat",
+                              padx=6 if self.track else 14, pady=9, state="disabled", spacing1=2)
         scroll = ttk.Scrollbar(box, command=self.detail.yview)
         self.detail.configure(yscrollcommand=scroll.set)
+        if self.track:
+            self.detail.configure(yscrollcommand=lambda *args: (scroll.set(*args), self.draw_track()))
+            self.detail.bind("<Configure>", self.draw_track)
         scroll.pack(side="right", fill="y")
-        self.detail.pack(fill="x", expand=True)
-        frame = ttk.Frame(self.body)
-        frame.pack(fill="both", expand=True)
-        cols = ["Case ID", "Evidence ID", "Item", "Run status", "Integrity", "Last check", "Started UTC"]
-        self.tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse",
-                                 style="Runs.Treeview", height=5)
-        for key, width in zip(cols, (102, 102, 150, 112, 98, 98, 160)):
-            self.tree.heading(key, text=key, anchor="w")
-            self.tree.column(key, width=width, minwidth=70)
+        self.detail.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(frame, columns=("item", "case", "evidence", "started"),
+                                 show="tree headings", selectmode="browse", style="Runs.Treeview", height=3)
+        for key, title, width in (("#0", "Integrity", 129), ("item", "Evidence item", 209),
+                                  ("case", "Case ID", 127), ("evidence", "Evidence ID", 124),
+                                  ("started", "Started (UTC)", 177)):
+            self.tree.heading(key, text=title, anchor="w")
+            self.tree.column(key, width=width, minwidth=85, stretch=key != "#0")
+        self.empty = ttk.Label(frame, text="", anchor="center", style="Empty.TLabel")
         scroll = ttk.Scrollbar(frame, command=self.tree.yview)
         scroll.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scroll.set)
@@ -363,14 +446,19 @@ class Workspace:
         self.refresh()
 
     def refresh(self):
+        if self.active in ("Packaging", "Operations center"):
+            return
         self.remember()
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
         self.range.configure(text="")
+        self.open_run.state(["disabled"])
+        self.empty.place_forget()
         self.write("No run selected.")
         self.totals = {}
         self.draw()
         self.summary.configure(text="Searching local history…")
+        self.paint_filters()
         for label, button in self.filters.items():
             button.configure(text=label, state="normal")
         for widget in self.range.master.winfo_children():
@@ -400,7 +488,8 @@ class Workspace:
             return
         if error:
             self.selected = None
-            self.summary.configure(text=f"History unavailable • {error}")
+            self.summary.configure(text="History unavailable")
+            self.write(error)
             return
         self.store, rows, totals, self.offset, self.usage = payload
         self.totals = totals
@@ -410,16 +499,15 @@ class Workspace:
         counts = [disposition(r) for r in rows]
         for label, button in self.filters.items():
             button.configure(text=f"{label}  {totals[label]:,}", state="disabled" if label == self.filter_name else "normal")
-        self.summary.configure(text=f"{self.filter_name}   /   {total:,} matching runs    •    Incomplete runs may also appear under Review or Failed.")
-        self.range.configure(text=f"{self.offset + bool(rows)}–{self.offset + len(rows)} of {total} runs")
-        for widget in self.range.master.winfo_children():
-            if isinstance(widget, ttk.Button):
-                enabled = self.offset > 0 if widget.cget("text") == "Previous" else self.offset + len(rows) < total
-                widget.configure(state="normal" if enabled else "disabled")
+        self.summary.configure(text="Also included in Review or Failed." if self.filter_name == "Incomplete"
+                               else "Search by case, evidence, item, archive or run ID.")
+        self.range.configure(text=f"{self.offset + bool(rows)}–{self.offset + len(rows)} of {total:,}")
+        self.prev.configure(state="normal" if self.offset else "disabled")
+        self.next.configure(state="normal" if self.offset + len(rows) < total else "disabled")
         for row, label in zip(rows, counts):
-            self.tree.insert("", "end", iid=row["run_id"], tags=(label,), values=(
-                row["case_id"], row["evidence_id"], row["case_name"], row["status"], label,
-                row["last_check"] or "—", row["started_utc"][:19].replace("T", " ")))
+            self.tree.insert("", "end", iid=row["run_id"], text=label, tags=(label,), values=(
+                row["case_name"], row["case_id"] or "—", row["evidence_id"] or "—",
+                row["started_utc"][:19].replace("T", " ")))
         if rows:
             rid = self.selected if self.selected in self.rows else rows[0]["run_id"]
             self.tree.selection_set(rid)
@@ -429,46 +517,77 @@ class Workspace:
         else:
             self.selected = None
             self.draw()
-            self.write("No matching jobs. Start a package or import prior runs from Job history.")
+            filtered = self.filter_name != "All" or self.request[1]
+            self.empty.configure(text="No matching runs" if filtered else "No packages recorded yet")
+            self.empty.place(relx=.5, rely=.6, anchor="center")
+            self.write("Change the filter or clear the search." if filtered else
+                       "Open Packaging to create a package, or import prior runs from Job history.")
 
     def write(self, text):
+        self.nodes = []
         self.detail.configure(state="normal")
         self.detail.delete("1.0", "end")
         self.detail.insert("end", text)
         self.detail.configure(state="disabled")
+
+    def draw_track(self, *_):
+        if not self.track or not self.track.winfo_exists():
+            return
+        self.track.delete("all")
+        nodes = getattr(self, "nodes", ())
+        height = self.track.winfo_height()
+        for n, (index, color) in enumerate(nodes):
+            info = self.detail.dlineinfo(index)
+            if info:
+                y = info[1] + info[3] / 2
+                self.track.create_line(18, y if n == 0 else 0, 18, y if n == len(nodes)-1 else height,
+                                       fill=theme.BORDER, width=2)
+        for index, color in nodes:
+            info = self.detail.dlineinfo(index)
+            if info:
+                y = info[1] + info[3] / 2
+                self.track.create_oval(13, y-5, 23, y+5, fill=color, outline=theme.BG2, width=2)
 
     def details(self, *_):
         self.remember()
         row = self.rows.get(self.selected)
         if not row:
             return
+        self.open_run.state(["!disabled"])
         self.draw()
         label = disposition(row)
-        color = {"Failed": theme.RED, "Verified": theme.GREEN, "Review": theme.YELLOW}.get(label, theme.FG2)
         d = self.detail
+        self.nodes = []
         d.configure(state="normal")
         d.delete("1.0", "end")
-        d.tag_configure("heading", foreground=theme.WHITE, font=("Segoe UI", 12, "bold"))
-        d.tag_configure("result", foreground=color, font=("Segoe UI", 11, "bold"))
-        d.tag_configure("field", foreground=theme.ACCENT, font=("Segoe UI", 10, "bold"))
-        d.tag_configure("stamp", foreground=theme.FG2)
+        d.tag_configure("heading", foreground=theme.WHITE, font=STRONG)
+        d.tag_configure("result", foreground=status_color(label), font=STRONG)
+        d.tag_configure("field", foreground=theme.FG2, font=SMALL)
+        d.tag_configure("digest", foreground=theme.FG, font=MONO)
+        d.tag_configure("event", foreground=theme.WHITE, font=STRONG, spacing1=9)
+        d.tag_configure("note", foreground=theme.FG, spacing3=6)
         d.insert("end", row["case_name"], "heading")
-        d.insert("end", f"     {label}\n", "result")
+        d.insert("end", f"     {label}     ", "result")
+        d.insert("end", f"Run status: {row['status']}     {self.selected}\n", "field")
         if self.active == "Chain of custody":
             try:
                 for stamp, kind, info in timeline(self.store, row):
-                    d.insert("end", "●   " + kind, "field")
-                    d.insert("end", f"     {stamp}\n", "stamp")
-                    d.insert("end", f"│    {info}\n")
+                    color = event_color(kind, info)
+                    self.nodes.append((d.index("end-1c"), color))
+                    d.insert("end", kind if kind != "Manual transfer" else "Transfer note · unsigned", "event")
+                    d.insert("end", "     " + (stamp or "Timestamp unavailable") + "\n", "field")
+                    d.insert("end", info + "\n", "note")
             except sqlite3.Error as exc:
                 d.insert("end", str(exc))
         else:
-            d.insert("end", f"Case  {row['case_id'] or '—'}     •     Evidence  {row['evidence_id'] or '—'}     •     Run  {self.selected}\n")
+            d.insert("end", f"Case  {row['case_id'] or '—'}     •     Evidence  {row['evidence_id'] or '—'}\n")
             d.insert("end", f"Original structure  {row['verification'] or '—'}     •     Members  {row['content_verification'] or '—'}     •     Latest check  {row['last_check'] or 'Not run'}\n")
-            for key, value in (("SHA-256  /  Manifest", row["manifest_sha256"]), ("Archive", row["archive_path"])):
+            for key, value in (("Manifest SHA-256", row["manifest_sha256"]), ("Archive", row["archive_path"])):
                 d.insert("end", key + "    ", "field")
-                d.insert("end", (value or "Unavailable") + "\n")
+                d.insert("end", (value or "Unavailable") + "\n", "digest" if key.startswith("Manifest") else "note")
         d.configure(state="disabled")
+        if self.track:
+            self.draw_track()
 
     def history(self, *_):
         self.remember()
@@ -492,7 +611,10 @@ class Workspace:
         if not row or not row["finished_utc"] or not row["manifest_sha256"]:
             messagebox.showinfo("Signed custody", "Select a finished run with a manifest.", parent=self.app)
             return
-        custody_dialog(self.app, self.store, row)
+        window = custody_dialog(self.app, self.store, row)
+        if window is not None:
+            window.bind("<Destroy>", lambda e: self.refresh() if e.widget is window and
+                        self.active == "Chain of custody" and self.app.winfo_exists() else None, add="+")
 
     def record(self):
         self.remember()
@@ -559,13 +681,6 @@ class Workspace:
             self.primed = False
             self.samples.clear()
         self.app.after(1000, self.tick)
-
-    def resize_overview(self, event):
-        if self.active in ("Dashboard", "Verification"):
-            height = 120 if event.height >= 735 else 84
-            if int(self.graph.cget("height")) != height:
-                self.graph.configure(height=height)
-            self.detail.configure(height=6 if height == 120 else 4)
 
     def draw(self):
         if self.active == "Verification":

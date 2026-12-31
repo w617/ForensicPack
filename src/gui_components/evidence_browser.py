@@ -20,65 +20,75 @@ class EvidenceBrowser(ttk.Frame):
         self.drag = None
         self.address = tk.StringVar(value=initial_path or str(Path.home()))
         self.status = tk.StringVar(value="Choose a drive or enter a folder / UNC share.")
-        ttk.Label(self, text="Evidence Browser", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        ttk.Label(self, text="Source files", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
         locations = ttk.Frame(self)
-        locations.pack(fill="x", pady=4)
+        locations.pack(fill="x")
         self.drives = ttk.Combobox(locations, values=[str(p) for p in available_locations()],
-                                   state="readonly", width=12)
-        self.drives.pack(side="left")
+                                   state="readonly", width=9)
+        self.drives.pack(side="left", fill="x", expand=True)
         self.drives.bind("<<ComboboxSelected>>", lambda _e: self.navigate(self.drives.get()))
-        self.up = ttk.Button(locations, text="Up", width=5, command=self.go_up)
-        self.up.pack(side="left", padx=4)
-        self.refresh_button = ttk.Button(locations, text="Refresh", command=lambda: self.navigate(self.address.get()))
+        self.up = ttk.Button(locations, text="Up", width=4, command=self.go_up)
+        self.up.pack(side="left", padx=6)
+        self.refresh_button = ttk.Button(locations, text="Refresh", width=9,
+                                         command=lambda: self.navigate(self.address.get()))
         self.refresh_button.pack(side="left")
         nav = ttk.Frame(self)
-        nav.pack(fill="x", pady=3)
-        self.entry = ttk.Entry(nav, textvariable=self.address)
+        nav.pack(fill="x", pady=6)
+        self.entry = ttk.Entry(nav, textvariable=self.address, width=10)
         self.entry.pack(side="left", fill="x", expand=True)
         self.entry.bind("<Return>", lambda _e: self.navigate(self.address.get()))
-        self.go = ttk.Button(nav, text="Go", width=5, command=lambda: self.navigate(self.address.get()))
-        self.go.pack(side="right", padx=4)
+        self.go = ttk.Button(nav, text="Go", width=4, command=lambda: self.navigate(self.address.get()))
+        self.go.pack(side="right", padx=(6, 0))
         filters = ttk.Frame(self)
-        filters.pack(fill="x", pady=4)
+        filters.pack(fill="x", pady=(0, 6))
         self.filter_text = tk.StringVar(self)
         self.applied = ""
         self.order = None
         self.descending = False
-        ttk.Label(filters, text="Name").pack(side="left")
-        self.filter_entry = ttk.Entry(filters, textvariable=self.filter_text, width=14)
-        self.filter_entry.pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Label(filters, text="Name", style="Muted.TLabel").pack(side="left")
+        self.filter_entry = ttk.Entry(filters, textvariable=self.filter_text, width=8)
+        self.filter_entry.pack(side="left", fill="x", expand=True, padx=6)
         self.filter_entry.bind("<Return>", lambda _: self.filter_names())
-        self.filter_button = ttk.Button(filters, text="Find", width=6, command=self.filter_names)
+        self.filter_entry.bind("<Escape>", lambda _: self.filter_names(True))
+        self.filter_button = ttk.Button(filters, text="Find", width=5, command=self.filter_names)
         self.filter_button.pack(side="left")
         self.clear_button = ttk.Button(filters, text="Clear", width=6, command=lambda: self.filter_names(True))
-        self.clear_button.pack(side="left", padx=3)
-        self.totals = tk.StringVar(self, "Select items to add or drag to the queue.")
-        ttk.Label(self, textvariable=self.totals, wraplength=350).pack(anchor="w")
+        self.clear_button.pack(side="left", padx=(6, 0))
+        self.totals = tk.StringVar(self, "Select files or folders to queue.")
+        actions = ttk.Frame(self)
+        actions.pack(fill="x", side="bottom", pady=(6, 0))
+        self.add = ttk.Button(actions, text="Add selected", width=-1, command=self.add_selected)
+        self.add.pack(side="left", expand=True, fill="x")
+        self.add_current = ttk.Button(actions, text="Add this folder", width=-1, command=self.add_folder)
+        self.add_current.pack(side="left", padx=5, expand=True, fill="x")
+        self.use_dest = ttk.Button(actions, text="Set destination", width=-1, command=self.set_destination)
+        self.use_dest.pack(side="left", expand=True, fill="x")
+        for var in (self.totals, self.status):
+            line = ttk.Label(self, textvariable=var, style="Muted.TLabel", wraplength=380)
+            line.pack(fill="x", side="bottom", pady=(4, 0))
+            line.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(100, e.width - 4)))
         panel = ttk.Frame(self)
         panel.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(panel, style="Runs.Treeview", columns=("name", "kind", "size"), show="headings", selectmode="extended")
-        for col, title, width in [("name", "Name", 190), ("kind", "Type", 85), ("size", "Bytes", 85)]:
-            self.tree.heading(col, text=title, command=lambda c=col: self.sort(c))
-            self.tree.column(col, width=width, minwidth=50)
+        self.tree = ttk.Treeview(panel, style="Runs.Treeview", columns=("name", "kind", "size"),
+                                 show="headings", selectmode="extended", height=6)
+        for col, title, width in [("name", "Name", 206), ("kind", "Type", 86), ("size", "Bytes", 102)]:
+            anchor = "e" if col == "size" else "w"
+            self.tree.heading(col, text=title, anchor=anchor, command=lambda c=col: self.sort(c))
+            self.tree.column(col, width=width, minwidth=64, anchor=anchor)
         bar = ttk.Scrollbar(panel, orient="vertical", command=self.tree.yview)
         bar.pack(side="right", fill="y")
-        self.tree.configure(yscrollcommand=bar.set)
+        across = ttk.Scrollbar(panel, orient="horizontal", command=self.tree.xview)
+        across.pack(side="bottom", fill="x")
+        self.tree.configure(yscrollcommand=bar.set, xscrollcommand=across.set)
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self.summary)
         self.tree.bind("<Double-1>", self.open_selected)
+        self.tree.bind("<Return>", self.open_focused)
+        self.tree.bind("<Alt-Up>", lambda _: self.go_up())
         self.tree.bind("<ButtonPress-1>", self.press)
         self.tree.bind("<B1-Motion>", self.motion)
         self.tree.bind("<ButtonRelease-1>", self.release)
         self.tree.bind("<Escape>", lambda _e: self.cancel_drag())
-        actions = ttk.Frame(self)
-        actions.pack(fill="x", pady=5)
-        self.add = ttk.Button(actions, text="Add selected →", command=self.add_selected)
-        self.add.pack(side="left")
-        self.use_dest = ttk.Button(actions, text="Set destination", command=self.set_destination)
-        self.use_dest.pack(side="left", padx=4)
-        self.add_current = ttk.Button(self, text="Add current folder", command=self.add_folder)
-        self.add_current.pack(anchor="w")
-        ttk.Label(self, textvariable=self.status, wraplength=360).pack(fill="x", pady=4)
         self.controls = [self.filter_entry, self.filter_button, self.clear_button, self.up, self.refresh_button, self.go, self.add, self.use_dest, self.add_current]
         self.poll_id = self.after(80, self.poll)
         self.bind("<Destroy>", self.on_destroy, add="+")
@@ -102,6 +112,16 @@ class EvidenceBrowser(ttk.Frame):
             button.configure(state="normal" if active else "disabled")
         self.entry.configure(state="normal" if active else "disabled")
         self.drives.configure(state="readonly" if active else "disabled")
+        if active:
+            paths = self.selected_paths()
+            if not paths:
+                self.add.state(["disabled"])
+            if self.current is None:
+                self.add_current.state(["disabled"])
+            if self.current is None or self.current.parent == self.current:
+                self.up.state(["disabled"])
+            if not self.destination_paths():
+                self.use_dest.state(["disabled"])
 
     def navigate(self, raw):
         if not self.enabled or self.pending:
@@ -144,6 +164,8 @@ class EvidenceBrowser(ttk.Frame):
                 self.filter_text.set(term)
                 self.current = path
                 self.address.set(str(path))
+                self.entry.xview_moveto(1)
+                self.drives.set(path.anchor)
                 self.tree.delete(*self.tree.get_children())
                 self.rows = {str(i): entry for i, entry in enumerate(entries)}
                 for iid, entry in self.rows.items():
@@ -187,11 +209,12 @@ class EvidenceBrowser(ttk.Frame):
 
     def summary(self, *_):
         selected = [self.rows[i] for i in self.tree.selection() if i in self.rows]
+        self.update_controls()
         files = [r for r in selected if r.kind == "File"]
         folders = sum(r.kind == "Folder" for r in selected)
         skipped = len(selected) - len(files) - folders
         if not selected:
-            self.totals.set("Select items to add or drag to the queue.")
+            self.totals.set("Select files or folders to queue.")
             return
         text = f"Files {len(files)} • File bytes {sum(r.size or 0 for r in files):,} • Folders {folders}"
         if skipped:
@@ -213,6 +236,15 @@ class EvidenceBrowser(ttk.Frame):
         if entry is not None and entry.kind == "Folder":
             self.navigate(str(entry.path))
 
+    def open_focused(self, _event):
+        if self.enabled and not self.pending:
+            entry = self.rows.get(self.tree.focus())
+            if entry and entry.kind == "Folder":
+                self.navigate(str(entry.path))
+            else:
+                self.add_selected()
+        return "break"
+
     def add_selected(self):
         if self.enabled and not self.pending:
             self.intake.add_paths(self.selected_paths())
@@ -221,10 +253,21 @@ class EvidenceBrowser(ttk.Frame):
         if self.enabled and not self.pending and self.current is not None:
             self.intake.add_paths([self.current])
 
+    def destination_paths(self):
+        selection = self.tree.selection()
+        if not selection:
+            return [self.current] if self.current else []
+        if len(selection) == 1:
+            item = self.rows.get(selection[0])
+            if item and item.selectable and item.kind == "Folder":
+                return [item.path]
+        return []
+
     def set_destination(self):
         if self.enabled and not self.pending:
-            paths = self.selected_paths()
-            self.intake.drop_destination(paths or ([self.current] if self.current else []))
+            paths = self.destination_paths()
+            if paths:
+                self.intake.drop_destination(paths)
 
     @staticmethod
     def bounds(widget):
