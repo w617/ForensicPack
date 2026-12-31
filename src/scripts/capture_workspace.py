@@ -84,7 +84,14 @@ def capture(target):
             app.geometry("1440x900+0+0")
             wait(lambda: not ws.loading)
             assert ws.totals["Failed"] == 1 and ws.totals["Verified"] == 4
+            ws.tree.selection_set(result.run_id)
+            wait()
+            assert result.run_id in ws.detail.get("1.0", "end")
             snap("Dashboard")
+            ws.graph.event_generate("<Button-1>", x=15, y=15)
+            wait()
+            assert ws.expanded and ws.graph.winfo_height() >= 120
+            ws.toggle_stats()
             app._toggle_theme()
             wait()
             app._toggle_theme()
@@ -115,6 +122,9 @@ def capture(target):
                 wait(lambda: not ws.loading)
                 ws.tree.selection_set(result.run_id)
                 wait()
+                if ws.track:
+                    assert "Transfer note · unsigned" in ws.detail.get("1.0", "end")
+                    assert sum(ws.track.type(i) == "oval" for i in ws.track.find_all()) == 4
                 snap(page.replace(" ", "-"))
             ws.show("Operations center")
             book = ws.enterprise

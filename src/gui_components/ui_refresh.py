@@ -204,7 +204,7 @@ def apply_ui_refresh(app_class) -> None:
         storage_bar.pack(fill="x", padx=16, pady=(10, 0))
         ttk.Label(storage_bar, text="Packaging", style="Title.TLabel").pack(side="left")
         ttk.Button(storage_bar, text="Open data folder", command=self._open_application_data).pack(side="right")
-        ttk.Label(storage_bar, text="Archives go to the destination. Reports and logs stay in app data.",
+        ttk.Label(storage_bar, text="Reports and logs stay in the app data folder.",
                   style="Muted.TLabel", wraplength=390, justify="left").pack(side="left", padx=16)
 
         footer = tk.Frame(package_host, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)

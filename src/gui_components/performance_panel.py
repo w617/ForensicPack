@@ -37,7 +37,7 @@ class PerformancePanel(ttk.Frame):
         ttk.Spinbox(row, from_=1, to=120, textvariable=self.idle_minutes,
                     width=4).pack(side="left")
         ttk.Label(row, text="min idle").pack(side="left", padx=(3, 6))
-        ttk.Button(row, text="ⓘ", width=3, command=lambda: open_help(self.winfo_toplevel(), "Live Performance")).pack(side="left")
+        ttk.Button(row, text="?", style="Help.TButton", command=lambda: open_help(self.winfo_toplevel(), "Live Performance")).pack(side="left")
         ttk.Label(self, textvariable=self.note, wraplength=950).pack(fill="x", pady=(3, 0))
         ttk.Label(self, textvariable=self.metrics, wraplength=950).pack(fill="x")
         self._poll_id = self.after(1000, self.poll)

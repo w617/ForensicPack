@@ -277,12 +277,14 @@ class Workspace:
         if self.active not in ("Packaging", "Operations center"):
             self.dots = {}
             for name in ("Verified", "Review", "Failed", "Unchecked"):
-                dot = tk.PhotoImage(master=self.tree, width=14, height=14)
+                dot = tk.PhotoImage(master=self.tree, width=19, height=14)
                 for y, pad in enumerate((3, 2, 1, 0, 0, 0, 0, 1, 2, 3)):
                     dot.put(status_color(name), to=(2+pad, y+2, 12-pad, y+3))
                 self.dots[name] = dot
                 self.tree.tag_configure(name, image=dot)
             self.paint_filters()
+            if self.track:
+                self.draw_track()
 
     def paint_filters(self):
         for key, button in self.filters.items():
@@ -406,7 +408,9 @@ class Workspace:
             self.track.pack(side="left", fill="y")
         self.detail = tk.Text(box, height=7 if self.track else 5, width=20, wrap="word",
                               bg=theme.BG2, fg=theme.FG, font=BODY, relief="flat",
-                              padx=6 if self.track else 14, pady=9, state="disabled", spacing1=2)
+                              padx=6 if self.track else 14, pady=9, state="disabled", spacing1=2 if self.track else 6)
+        if not self.track:
+            self.detail.configure(tabs=(self.detail.tk.call("font", "measure", SMALL, "Manifest SHA-256     "),))
         scroll = ttk.Scrollbar(box, command=self.detail.yview)
         self.detail.configure(yscrollcommand=scroll.set)
         if self.track:
@@ -535,18 +539,19 @@ class Workspace:
             return
         self.track.delete("all")
         nodes = getattr(self, "nodes", ())
-        height = self.track.winfo_height()
-        for n, (index, color) in enumerate(nodes):
+        if not nodes:
+            return
+        visible = []
+        for n, (index, kind, value) in enumerate(nodes):
             info = self.detail.dlineinfo(index)
             if info:
-                y = info[1] + info[3] / 2
-                self.track.create_line(18, y if n == 0 else 0, 18, y if n == len(nodes)-1 else height,
-                                       fill=theme.BORDER, width=2)
-        for index, color in nodes:
-            info = self.detail.dlineinfo(index)
-            if info:
-                y = info[1] + info[3] / 2
-                self.track.create_oval(13, y-5, 23, y+5, fill=color, outline=theme.BG2, width=2)
+                visible.append((n, info[1] + info[4] - 5, event_color(kind, value)))
+        if visible:
+            start = visible[0][1] if visible[0][0] == 0 else 0
+            end = visible[-1][1] if visible[-1][0] == len(nodes)-1 else self.track.winfo_height()
+            self.track.create_line(18, start, 18, end, fill=theme.BORDER, width=2)
+            for _, y, color in visible:
+                self.track.create_oval(12, y-6, 24, y+6, fill=color, outline=theme.BG2, width=2)
 
     def details(self, *_):
         self.remember()
@@ -568,23 +573,30 @@ class Workspace:
         d.tag_configure("note", foreground=theme.FG, spacing3=6)
         d.insert("end", row["case_name"], "heading")
         d.insert("end", f"     {label}     ", "result")
-        d.insert("end", f"Run status: {row['status']}     {self.selected}\n", "field")
+        d.insert("end", f"Run status  {row['status']}", "field")
         if self.active == "Chain of custody":
+            d.insert("end", f"     Run ID  {self.selected}\n", "field")
             try:
                 for stamp, kind, info in timeline(self.store, row):
-                    color = event_color(kind, info)
-                    self.nodes.append((d.index("end-1c"), color))
+                    self.nodes.append((d.index("end-1c"), kind, info))
                     d.insert("end", kind if kind != "Manual transfer" else "Transfer note · unsigned", "event")
                     d.insert("end", "     " + (stamp or "Timestamp unavailable") + "\n", "field")
                     d.insert("end", info + "\n", "note")
             except sqlite3.Error as exc:
                 d.insert("end", str(exc))
         else:
-            d.insert("end", f"Case  {row['case_id'] or '—'}     •     Evidence  {row['evidence_id'] or '—'}\n")
-            d.insert("end", f"Original structure  {row['verification'] or '—'}     •     Members  {row['content_verification'] or '—'}     •     Latest check  {row['last_check'] or 'Not run'}\n")
-            for key, value in (("Manifest SHA-256", row["manifest_sha256"]), ("Archive", row["archive_path"])):
-                d.insert("end", key + "    ", "field")
-                d.insert("end", (value or "Unavailable") + "\n", "digest" if key.startswith("Manifest") else "note")
+            d.insert("end", "\nCase ID\t", "field")
+            d.insert("end", row["case_id"] or "—")
+            d.insert("end", "        Evidence ID    ", "field")
+            d.insert("end", row["evidence_id"] or "—")
+            d.insert("end", "\nAt packaging\t", "field")
+            d.insert("end", f"Structure  {row['verification'] or '—'}        Members  {row['content_verification'] or '—'}")
+            d.insert("end", "        Latest check    ", "field")
+            d.insert("end", row["last_check"] or "Not run")
+            for key, value in (("Manifest SHA-256", row["manifest_sha256"]), ("Archive", row["archive_path"]),
+                               ("Run ID", self.selected)):
+                d.insert("end", "\n" + key + "\t", "field")
+                d.insert("end", value or "Unavailable", "path" if key == "Archive" else "digest")
         d.configure(state="disabled")
         if self.track:
             self.draw_track()

@@ -64,7 +64,7 @@ class PerformanceChart(ttk.Frame):
                                 width=19, state="readonly")
         selector.pack(side="left")
         selector.bind("<<ComboboxSelected>>", self.change_metric)
-        self.readout = ttk.Label(self.heading, text="", width=1, anchor="w")
+        self.readout = ttk.Label(self.heading, text="", width=1, anchor="w", style="Heading.TLabel")
         self.readout.pack(side="left", fill="x", expand=True, padx=10)
         self.axis_font = Font(root=self, family=FACE, size=10)
         self.plot = tk.Canvas(self, height=130, width=1, takefocus=True, bd=0, highlightthickness=1)
@@ -144,8 +144,8 @@ class PerformanceChart(ttk.Frame):
             text = f"{reading(value, unit)}    ·    {name}    ·    Run {focused[:10]}"
         self.readout.configure(text=text)
 
-        def label(x, y, anchor, value):
-            c.create_text(x, y, text=value, anchor=anchor, fill=theme.FG2, font=self.axis_font)
+        def label(x, y, anchor, value, color=theme.FG2):
+            c.create_text(x, y, text=value, anchor=anchor, fill=color, font=self.axis_font)
 
         if not values:
             label(width / 2, height / 2, "center", "No recorded measurements for this metric."
@@ -160,29 +160,40 @@ class PerformanceChart(ttk.Frame):
             return
         self.bounds = (left, right)
         bottom = height - 31
+        pitch = (right - left) / len(self.series)
+        show_values = pitch >= 115 and height >= 118
+        ceiling = 30 if show_values else 15
         c.create_line(left, bottom, right, bottom, fill=theme.BORDER)
         label(left - 9, bottom, "e", "0")
         if peak:
-            label(left - 9, 15, "e", top)
-            c.create_line(left, 15, right, 15, fill=theme.BORDER, dash=(3, 4))
-        pitch = (right - left) / len(self.series)
-        radius = min(23, pitch * 0.37)
+            label(left - 9, ceiling, "e", top)
+            c.create_line(left, ceiling, right, ceiling, fill=theme.BORDER, dash=(3, 4))
+        radius = min(42, pitch * 0.32)
         for i, (rid, value) in enumerate(self.series):
             x = left + (i + 0.5) * pitch
             color = theme.ACCENT if rid == self.active else theme.WHITE if i == self.hover else theme.FG2
+            y = bottom
             if value is None:
                 c.create_line(x - radius, bottom - 5, x + radius, bottom - 5, dash=(2, 2), fill=theme.BORDER)
             else:
                 # A zero is a tick on the baseline, never an invented positive bar.
-                y = bottom - (bottom - 15) * value / peak if peak else bottom
+                y = bottom - (bottom - ceiling) * (value / peak) if peak else bottom
                 if y == bottom:
                     c.create_line(x - radius, y, x + radius, y, fill=color, width=2)
                 else:
                     c.create_rectangle(x - radius, y, x + radius, bottom, fill=color, width=0)
             if rid == focused:
                 c.create_line(x - radius, bottom + 4, x + radius, bottom + 4, fill=color, width=2)
-        if len(self.series) > 1:
+            if show_values:
+                name = self.rows[rid]["case_id"] or self.rows[rid]["case_name"] or rid
+                if self.axis_font.measure(name) > pitch - 12:
+                    name = rid[:10]
+                label(x, height - 13, "center", name, color)
+                value_text = reading(value, unit)
+                if self.axis_font.measure(value_text) <= pitch - 8:
+                    label(x, y - 12, "center", value_text, color)
+        if not show_values and len(self.series) > 1:
             label(left, height - 13, "w", "Oldest")
             label(right, height - 13, "e", "Newest")
-        if width >= 600:
+        if not show_values and width >= 600:
             label(width / 2, height - 13, "center", "Select a run by clicking or using the arrow keys")

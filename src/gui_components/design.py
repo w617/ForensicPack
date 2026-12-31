@@ -47,6 +47,8 @@ def styles(root):
     s.configure("Title.TLabel", foreground=theme.WHITE, font=TITLE)
     s.configure("Heading.TLabel", foreground=theme.WHITE, font=STRONG)
     s.configure("TButton", font=(FACE, 10, "bold"), padding=(9, 7), relief="flat", anchor="center")
+    s.configure("Help.TButton", font=STRONG, foreground=theme.ACCENT, width=2, padding=(3, 3))
+    s.map("Help.TButton", foreground=[("active", theme.WHITE)], background=[("active", theme.BORDER)])
     s.configure("TMenubutton", font=(FACE, 10, "bold"), padding=(9, 7), relief="flat",
                 background=theme.BG3, arrowcolor=theme.FG, bordercolor=theme.BORDER,
                 lightcolor=theme.BG3, darkcolor=theme.BG3, foreground=theme.WHITE)
@@ -76,7 +78,7 @@ def styles(root):
     s.configure("Current.Filter.TButton", font=(FACE, 10, "bold"))
     s.configure("TSeparator", background=theme.BORDER)
     s.configure("Treeview", rowheight=max(34, font.nametofont("TkTextFont", root=root).metrics("linespace") + 12),
-                font=BODY, relief="flat", borderwidth=0)
+                font=BODY, relief="flat", borderwidth=0, lightcolor=theme.BORDER, darkcolor=theme.BORDER)
     s.configure("Treeview.Heading", font=(FACE, 10, "bold"), padding=(6, 8), relief="flat")
     s.map("Treeview", background=[("selected", theme.BORDER)], foreground=[("selected", theme.WHITE)])
     s.map("TEntry", fieldbackground=[("readonly", theme.BG2), ("disabled", theme.BG3)],

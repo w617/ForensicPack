@@ -472,11 +472,8 @@ class ForensicPackApp(tk.Tk):
             else:
                 messagebox.showinfo(title, message or "", parent=self)
 
-        btn = tk.Button(
-            parent, text="ⓘ", font=(design.FACE, 10), fg=theme.ACCENT, bg=theme.BG2,
-            relief="flat", bd=0, activebackground=theme.BG2, activeforeground=theme.ACCENT,
-            cursor="hand2", takefocus=True, command=show,
-        )
+        btn = ttk.Button(parent, text="?", style="Help.TButton", cursor="hand2",
+                         takefocus=True, command=show)
         btn.pack(side="left", padx=(4, 0))
         if title in TOPICS:
             attach_tooltip(btn, title, get_selected)
