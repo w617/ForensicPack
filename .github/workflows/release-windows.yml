@@ -10,7 +10,6 @@ on:
     paths:
       - "src/release_version.txt"
       - "RELEASE_NOTES.md"
-      - ".github/workflows/release-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -23,12 +22,11 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: windows-latest
-    env:
-      RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -87,18 +85,22 @@ jobs:
           "SBOM_PATH=ForensicPack-${{ env.RELEASE_TAG }}-sbom.cdx.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Sign release checksum
-        if: env.RELEASE_SIGNING_KEY_B64 != ''
+        env:
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
         shell: pwsh
+        working-directory: src
         run: |
-          $keyPath = Join-Path $env:RUNNER_TEMP "release-signing.key"
-          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
-          Push-Location src
+          if (-not $env:RELEASE_SIGNING_KEY_B64) { exit 0 }
+          $keyPath = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
           try {
-            .\.venv-build\Scripts\python.exe forensicpack.py sign-release --archive "../${{ env.ARTIFACT_PATH }}" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
+            [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
+            Remove-Item Env:RELEASE_SIGNING_KEY_B64
+            .\.venv-build\Scripts\python.exe forensicpack.py sign-release --archive "../$env:ARTIFACT_PATH" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
             if ($LASTEXITCODE -ne 0) { throw "Release checksum signing failed" }
-          } finally { Pop-Location }
-          "SIGNATURE_PATH=${{ env.ARTIFACT_PATH }}.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Remove-Item $keyPath -Force
+          } finally {
+            if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Force }
+          }
+          "SIGNATURE_PATH=$env:ARTIFACT_PATH.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -124,7 +126,7 @@ jobs:
             release-keys/release-signing.pem
 
       - name: Publish signed release checksum
-        if: env.RELEASE_SIGNING_KEY_B64 != ''
+        if: env.SIGNATURE_PATH != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
