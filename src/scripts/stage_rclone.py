@@ -12,7 +12,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from urllib.request import urlopen
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 # https://rclone.org/release_signing/ and rclone/rclone@v1.76.1 docs/content/KEYS
@@ -35,8 +36,17 @@ def fetch(filename, offline, limit):
     if offline:
         stream = (offline / filename).open("rb")
     else:
-        url = f"https://downloads.rclone.org/{VERSION}/{filename}"
-        stream = urlopen(url, timeout=120)  # nosec B310 -- fixed HTTPS origin and build constants
+        # Both distribution sites must pass identical offline authentication.
+        origins = (f"https://github.com/rclone/rclone/releases/download/{VERSION}",
+                   f"https://downloads.rclone.org/{VERSION}")
+        for origin in origins:
+            try:
+                request = Request(f"{origin}/{filename}", headers={"User-Agent": "ForensicPack-build"})
+                stream = urlopen(request, timeout=120)  # nosec B310 -- fixed HTTPS origins and build constants
+                break
+            except (URLError, TimeoutError):
+                if origin == origins[-1]:
+                    raise
     with stream:
         data = stream.read(limit + 1)
     if not data or len(data) > limit:

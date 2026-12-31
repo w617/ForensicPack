@@ -7,6 +7,41 @@ import traceback
 from pathlib import Path
 
 
+def local_delivery(root, run_id):
+    """Exercise the real SFTP transport only on loopback with ephemeral keys."""
+    import socket
+    import subprocess
+    from transfer_profiles import save_profile, send_profile, run_profile
+    from remote_storage import rclone_executable
+    destination = root / "receiver"
+    destination.mkdir()
+    for key in ("host", "client"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(root / key)], check=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    known = root / "known_hosts"
+    known.write_text(f"[127.0.0.1]:{port} " + (root / "host.pub").read_text())
+    connection = save_profile("LocalLab", "sftp", "incoming", root / "client", host="127.0.0.1",
+                              user="demo", port=port, known_hosts=known, bandwidth=25, retries=1)
+    command = [rclone_executable(), "serve", "sftp", str(destination), "--addr", f"127.0.0.1:{port}",
+               "--key", str(root / "host"), "--authorized-keys", str(root / "client.pub"), "--config", os.devnull]
+    with subprocess.Popen(command) as server:
+        try:
+            for _ in range(100):
+                with socket.socket() as sock:
+                    if not sock.connect_ex(("127.0.0.1", port)):
+                        break
+                time.sleep(.03)
+            pin = connection["fingerprint"]
+            receipt = send_profile("LocalLab", run_id, expected_fingerprint=pin, chunked=True)
+            verified = run_profile("LocalLab", run_id, expected_fingerprint=pin,
+                                   operation="check", transfer_id=receipt["id"])
+            assert verified["status"] == "verified"
+        finally:
+            server.terminate()
+
+
 def capture(target):
     # Never capture a user's active desktop. CI supplies a fresh Xvfb and isolated HOME.
     if not sys.platform.startswith("linux") or os.getenv("FP_ISOLATED_XVFB") != "1" or not os.getenv("DISPLAY"):
@@ -134,8 +169,8 @@ def capture(target):
             chart.step(-1)
             wait()
             snap("Performance")
-            # Use disposable references only. This review never tests a network
-            # endpoint, starts the scheduler or installs an operating system task.
+            # No external endpoints, persistent runner or operating system task.
+            local_delivery(root, result.run_id)
             from cli import build_parser
             from local_schedule import schedule
             from transfer_profiles import save_profile
@@ -145,6 +180,8 @@ def capture(target):
             save_profile("LabArchive", "s3", "example-bucket/verified", credential,
                          region="us-east-1", bandwidth=25, retries=2)
             ws.show("Transfers")
+            ws.transfers.refresh("LocalLab")
+            assert len(ws.transfers.attempts) == 2
             ws.transfers.query.set("")
             ws.transfers.search()
             wait()
@@ -154,7 +191,8 @@ def capture(target):
             schedule(parse(["schedule", "watch", "--watch", str(source), str(out), "--name", "Intake",
                             "--cadence", "daily", "--delay", "86400", "--upload-profile", "LabArchive", "--chunked"]))
             schedule(parse(["schedule", "scrub", "--name", "Integrity review", "--run", result.run_id,
-                            "--cadence", "monthly", "--delay", "604800"]))
+                            "--cadence", "monthly"]))
+            assert schedule(parse(["schedule", "tick"]))["status"] == "pass"
             ws.show("Scheduler")
             wait(lambda: any(isinstance(w, ttk.Treeview) and len(w.get_children()) == 2
                              for w in descendants(ws.scheduler)))

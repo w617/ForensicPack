@@ -165,13 +165,16 @@ class TransfersWindow(ttk.Frame):
         self.store = HistoryStore()
         self.offset = 0
         self.profiles, self.attempts = {}, {}
+        self.eligible = set()
         top = ttk.Frame(self)
         top.pack(fill="x", pady=(0, 10))
         ttk.Label(top, text="Transfers", style="Title.TLabel").pack(side="left")
         try:
             rclone_executable()
+            self.available = True
             info = "SFTP and S3  ·  SHA-256 readback required"
-        except RuntimeError:
+        except (RuntimeError, OSError, ValueError):
+            self.available = False
             info = "Transfer engine unavailable"
         ttk.Label(top, text=info, style="Muted.TLabel").pack(side="left", padx=14)
         self.add = ttk.Button(top, text="New connection", command=lambda: edit_connection(app, None, self.refresh))
@@ -260,10 +263,15 @@ class TransfersWindow(ttk.Frame):
         self.offset = max(0, self.offset + delta * 50) if delta else 0
         rows, count = self.store.search(self.query.get().strip(), "success", limit=50, offset=self.offset)
         self.packages.delete(*self.packages.get_children())
+        self.eligible = set()
         for row in rows:
-            self.packages.insert("", "end", iid=row["run_id"], values=(
+            if (row["content_verification"] == "PASS" and row["verification"] == "PASS"
+                    and (row["last_check"] or "pass").lower() == "pass"):
+                self.eligible.add(row["run_id"])
+            ready = row["run_id"] in self.eligible
+            self.packages.insert("", "end", iid=row["run_id"], tags=() if ready else ("review",), values=(
                 row["case_id"], row["case_name"], row["evidence_id"], row["started_utc"][:19].replace("T", " "),
-                row["last_check"] or "At packaging"))
+                row["last_check"] or ("At packaging" if ready else "Review")))
         self.back.configure(state="normal" if self.offset else "disabled")
         self.next.configure(state="normal" if self.offset + len(rows) < count else "disabled")
         if rows:
@@ -286,9 +294,12 @@ class TransfersWindow(ttk.Frame):
         ready = self.connection() and not self.session.running
         self.add.configure(state="disabled" if self.session.running else "normal")
         self.selector.configure(state="disabled" if self.session.running else "readonly")
-        for button in (self.edit, self.remove, self.test):
+        for button in (self.edit, self.remove):
             button.configure(state="normal" if ready else "disabled")
-        self.send.configure(state="normal" if ready and self.packages.selection() else "disabled")
+        ready = ready and self.available
+        self.test.configure(state="normal" if ready else "disabled")
+        eligible = self.eligible.intersection(self.packages.selection())
+        self.send.configure(state="normal" if ready and eligible else "disabled")
         choice = self.history.selection()
         record = self.attempts.get(choice[0]) if choice else None
         for operation, button in self.actions.items():

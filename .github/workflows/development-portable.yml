@@ -24,12 +24,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Verify signed rclone release and stage native helper
+        run: python scripts/stage_rclone.py
       - name: Install pinned dependencies
         run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt -r requirements-token.txt
       - name: Run tests
         run: python -m pytest -q
-      - name: Verify signed rclone release and stage native helper
-        run: python scripts/stage_rclone.py
       - name: Build independent recipient verifier
         run: >-
           python -m PyInstaller --noconfirm --onedir --name ForensicPackVerifier
@@ -86,7 +86,7 @@ jobs:
       - name: Prepare isolated display
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth fonts-liberation
+          sudo apt-get install -y xvfb xauth fonts-liberation rclone
           python -m pip install -r src/requirements-dev.txt
       - name: Exercise native examiner views on a fresh virtual display
         working-directory: src
