@@ -11,3 +11,4 @@ mypy==1.19.0
 bandit==1.9.2
 pip-audit==2.10.0
 cyclonedx-bom==7.2.1
+-r requirements-7z.txt

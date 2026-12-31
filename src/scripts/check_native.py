@@ -85,9 +85,27 @@ def check(dist):
             stream.write(b"deliberate synthetic damage")
         if b"mismatched archive" not in invoke(*args, expected=1):
             raise RuntimeError("Verifier did not identify the damaged archive")
+        # Exercise the sender's external-only format with a fresh recipient profile.
+        external, records = root / "external delivery", root / "external state"
+        external.mkdir()
+        env["FORENSICPACK_APPDATA"] = str(records)
+        invoke(desktop, "pack", "--format", "ZIP", "--source", root / "disconnected",
+               "--output", external, "--strict-result", "--no-embed-manifest")
+        sidecar, = records.glob("Cases/*/Runs/*/*.manifest.json")
+        raw = sidecar.read_bytes()
+        if json.loads(raw)["embedded_manifest"] is not None:
+            raise RuntimeError("Expected explicit external-only delivery")
+        transferred = external / "recipient.json"
+        transferred.write_bytes(raw)
+        records.rename(root / "external sender records")
+        env["FORENSICPACK_APPDATA"] = str(root / "external recipient")
+        report = json.loads(invoke(verifier, "--manifest", transferred, "--archive-dir", external,
+                                   "--manifest-sha256", hashlib.sha256(raw).hexdigest()))
+        if report.get("content_status") != "verified" or report.get("members") != 1:
+            raise RuntimeError("External-only delivery failed independent verification")
         if (root / "disconnected" / sample.name).read_bytes() != original:
             raise RuntimeError("Synthetic evidence changed")
-        print(f"{system} packaged round trip and damage detection passed")
+        print(f"{system} packaged embedded and external-only round trips and damage detection passed")
 
 
 if __name__ == "__main__":

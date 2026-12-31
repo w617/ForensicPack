@@ -2,13 +2,12 @@ import hashlib
 import json
 import os
 
+import py7zr
 import pytest
 
 from case_workflow import verify_delivery
 from chunk_recovery import recover
 from delivery_volumes import verified_parts
-
-py7zr = pytest.importorskip("py7zr")
 
 
 def sha(data):
