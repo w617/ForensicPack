@@ -817,3 +817,9 @@ Retention review combines capitalization variants conservatively. Any matching h
 Reject requests for workstation verification on a policy-only snapshot and incomplete completed jobs. Verify historical assignments against replayed administrator keys, station enrollment and signed package reports. Optionally pin a snapshot SHA-256 independently of the policy head. Fleet distinguishes a recorded contact, server policy changes and a workstation's declared administrator pin. An interrupted validated claim can return a signed review without another scrub. Stop older runners before the upgrade as they do not participate in the new lock. See docs/LAB_NETWORK.md.
 
 27 focused Linux tests passed with one Windows-only token skip. Covered mutual TLS over loopback, wrong pins, rotation, missing receipts, interrupted claims, live worker contention and policy-only refusal. The declaration does not establish policy enforcement or current availability. No external credentials or lab deployment.
+
+#### Desktop verification and recovery
+
+Preserve the chosen index, trusted digest, local or remote source, output, manifest, signer and password prompt through wizard handoff. Expose chain, trusted roots and CRLs in both recovery and verification. Confirmation states the intended checks. Use new output paths, default to policy-only lab exports unless audit is selected, and accept multiple scrub IDs on separate lines. Busy controls remain locked through worker completion.
+
+On a 1366 × 768 Linux virtual display 65 desktop tests passed. Integrated GUI, storage, history and lab checks passed 96 with one Windows token skip. Tests include worker start failure, real spawned ZIP verification, wizard-to-parser handoff, password handling, trust options, direct schedule shortcuts and long case IDs. Native platform display scaling and accessibility still require workstation checks.

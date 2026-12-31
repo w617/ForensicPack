@@ -74,6 +74,59 @@ def worker(args, pipe, secret=None):
     pipe.close()
 
 
+def run_isolated(win, args, controls, status, show, confirm):
+    """Confirm once, keep private input outside argv, and lock the form until the worker finishes."""
+    if not messagebox.askyesno("Confirm operation", confirm, parent=win, default="no"):
+        return
+    prompt = secret_prompt(args)
+    secret = None
+    if prompt:
+        secret = simpledialog.askstring("Private input", prompt, show="*", parent=win)
+        if not secret:
+            status.configure(text="Cancelled before starting")
+            return
+    rx = tx = None
+    try:
+        ctx = multiprocessing.get_context("spawn")
+        rx, tx = ctx.Pipe(False)
+        job = ctx.Process(target=worker, args=(args, tx, secret))
+        job.start()
+    except (OSError, RuntimeError, ValueError) as exc:
+        if rx is not None:
+            rx.close()
+        status.configure(text="Review required")
+        show(f"Worker could not start ({type(exc).__name__}). Check system resources and permissions.")
+        return
+    finally:
+        secret = None
+        if tx is not None:
+            tx.close()
+
+    states = [(w, str(w.cget("state"))) for w in controls if not isinstance(w, ttk.Label)]
+    for widget, _ in states:
+        widget.configure(state="disabled")
+    win.protocol("WM_DELETE_WINDOW", win.bell)
+    status.configure(text="Running • Keep ForensicPack open")
+    show("")
+
+    def poll():
+        try:
+            if not rx.poll() and job.is_alive():
+                win.after(100, poll)
+                return
+            code, report = rx.recv()
+        except (EOFError, OSError):
+            code, report = 1, "Worker stopped unexpectedly. Inspect retained records before retrying."
+        rx.close()
+        job.join()
+        status.configure(text="Review required" if code or job.exitcode else "Command completed • Review results below")
+        show(report)
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        for widget, state in states:
+            widget.configure(state=state)
+    win.after(100, poll)
+
+
 SCHEDULE_FIELDS = {
     "check-in": {"config", "allow_scrub"},
     "tiering": {"case_id", "hot", "warm", "cold", "warm_after", "cold_after"},
@@ -88,6 +141,12 @@ LABELS = {"hot": "Hot folder | media ID", "warm": "Warm folder | media ID", "col
 
 
 def operations(parent, initial="storage-catalog", first_run="", receipt=None, *, preset=None):
+    from gui_components import workflows
+    dedicated = {"verify-delivery": workflows.verify_delivery, "chunk-recover": workflows.chunk_recover,
+                 "lab-snapshot": workflows.lab_snapshot, "scrub": workflows.scrub}
+    if initial in dedicated:
+        return dedicated[initial](parent, preset)
+
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Operations")
     win.geometry(f"900x{min(780, win.winfo_screenheight()-90)}")
@@ -116,11 +175,29 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         result.insert("1.0", value)
         result.configure(state="disabled")
 
+    dialogs = {}
+
+    def open_form(key, opener, settings):
+        dialog = dialogs.get(key)
+        if dialog is None or not dialog.winfo_exists():
+            dialogs[key] = opener(parent, settings)
+        else:
+            dialog.deiconify()
+            dialog.lift()
+
     def render(event=None, action="watch"):
         fields.clear()
         for widget in form.winfo_children():
             widget.destroy()
-        parser = choices[selector.get()]
+        command = selector.get()
+        parser = choices[command]
+        show(parser.format_help())
+        status.configure(text="Ready")
+        button.configure(text="Review and run", command=start)
+        if command in dedicated:
+            description.configure(text="Open the form to choose inputs and review settings before running.")
+            button.configure(text="Open form", command=lambda: open_form(command, dedicated[command], None))
+            return
         description.configure(text="* Required   •   Use separate lines for multiple entries. Separate paired values with |. "
                               "Use independently trusted keys and digests. Stop all runners before acknowledging a crash.")
         if selector.get() == "lab-directory":
@@ -144,14 +221,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         if selector.get() == "chunk-export":
             description.configure(text="Export the verified chunk map to a new file. Protect the archive names and "
                                   "retain the reported SHA-256 separately from the index.")
-        if selector.get() == "chunk-recover":
-            description.configure(text="Use an independently trusted index digest. Select either the offline chunks "
-                                  "folder or a trusted profile and remote prefix. Add a manifest to check members before release.")
         if selector.get() == "remote-resume":
             description.configure(text="Select the original trusted profile. Confirm all previous writers and rclone "
                                   "processes have stopped. Existing volumes must pass SHA-256 readback.")
-        show(parser.format_help())
-        status.configure(text="Ready")
         scheduled = selector.get() == "schedule"
         required = set()
         visible = {"action"}
@@ -169,12 +241,14 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                 description.configure(text="Select a protected JSON lab profile. Allow scrub opts in to one "
                                       "administrator-signed integrity check per contact. Failures pause the job.")
             if action == "tiering":
-                description.configure(text="Copies current and future successful packages for this case. Enter folder | media ID. "
-                                      "Ages are measured from completion. Earlier copies and held originals remain intact.")
+                visible = {"action"}
+                settings = {"at_utc": first_run}
+                if command == initial and preset and preset.get("action") == action:
+                    settings.update(preset)
+                description.configure(text="Open the tiering form to choose the case, media, timing and age thresholds.")
+                button.configure(text="Open tiering form", command=lambda: open_form(action, workflows.tiering, settings))
         # Leave room for the verification report on smaller desktop displays.
         second_column = {
-            "chunk-recover": {"manifest", "ask_password", "trusted_public_key", "signature",
-                              "signer_chain", "trust_roots", "crls"},
             "lab-sync": {"station", "report", "admin_public", "station_key", "station_public"},
         }.get(selector.get(), set())
         form.columnconfigure(4, weight=int(bool(second_column)))
@@ -189,9 +263,6 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             row = rows[side]
             rows[side] += 1
             label = LABELS.get(a.dest, a.dest.replace("_", " ").capitalize())
-            if selector.get() == "chunk-recover":
-                label = {"input": "Index file", "index_sha256": "Index SHA-256", "output": "New folder",
-                         "crls": "CRLs", "config": "Remote profile"}.get(a.dest, label)
             if a.required or a.dest in required:
                 label += " *"
             ttk.Label(form, text=label).grid(row=row, column=offset, sticky="w", padx=(16 if side else 5, 5))
@@ -221,15 +292,13 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                 getter = var.get
                 if a.type is Path:
                     pickers = [("File", filedialog.askopenfilename), ("Folder", filedialog.askdirectory)]
-                    if selector.get() == "lab-snapshot" and a.dest == "output":
-                        pickers = [("Save as", filedialog.asksaveasfilename)]
-                    elif second_column:
-                        pickers = [pickers[int(a.dest in {"chunks", "output"})]]
+                    if second_column:
+                        pickers = pickers[:1]
                     for col, (title, picker) in enumerate(pickers, 2 + offset):
-                        def choose(p=picker, v=var, new=bool(second_column) and a.dest == "output"):
+                        def choose(p=picker, v=var):
                             path = p(parent=win)
                             if path:
-                                v.set(str(Path(path) / "Recovered") if new else path)
+                                v.set(path)
                         ttk.Button(form, text=title, command=choose, width=6 if second_column else 9).grid(
                             row=row, column=col)
             if selector.get() == initial and preset and a.dest in preset:
@@ -242,25 +311,6 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                     var.set(proposed)
             widget.grid(row=row, column=1 + offset, sticky="ew", pady=2)
             fields.append((a, getter))
-        dedicated = {"verify-delivery", "chunk-recover", "lab-snapshot", "scrub"}
-        tiering = selector.get() == "schedule" and action == "tiering"
-        if selector.get() in dedicated or tiering:
-            from gui_components import workflows
-            if selector.get() in dedicated:
-                for widget in form.winfo_children():
-                    widget.destroy()
-                fields.clear()
-            opener = {"verify-delivery": lambda: workflows.verify_delivery(parent, preset),
-                      "chunk-recover": lambda: workflows.chunk_recover(parent, preset),
-                      "lab-snapshot": lambda: workflows.lab_snapshot(parent),
-                      "scrub": lambda: workflows.scrub(parent, preset),
-                      "schedule": lambda: workflows.tiering(parent, preset)}[selector.get()]
-            ttk.Button(form, text="Open dedicated form", command=opener).grid(row=rows[0] + 1, column=0,
-                                                                             columnspan=3, sticky="w", pady=4)
-            description.configure(text="A dedicated workflow form with labelled fields, browse buttons and a "
-                                  "confirm step is available for this command.")
-            if preset and selector.get() in dedicated:
-                opener()
 
     def start():
         try:
@@ -274,53 +324,8 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             args = arguments(selector.get(), values)
         except ValueError as exc:
             return messagebox.showerror("Check fields", str(exc), parent=win)
-        if not messagebox.askyesno("Confirm operation", "\n".join(args), parent=win, default="no"):
-            return
-        prompt = secret_prompt(args)
-        secret = None
-        if prompt:
-            secret = simpledialog.askstring("Private input", prompt, show="*", parent=win)
-            if not secret:
-                status.configure(text="Cancelled before starting")
-                return
-        ctx = multiprocessing.get_context("spawn")
-        rx, tx = ctx.Pipe(False)
-        job = ctx.Process(target=worker, args=(args, tx, secret))
-        try:
-            job.start()
-        except OSError as exc:
-            rx.close()
-            return show(str(exc))
-        finally:
-            secret = None
-            tx.close()
-        states = [(w, str(w.cget("state"))) for w in form.winfo_children() if not isinstance(w, ttk.Label)]
-        for widget, _ in states:
-            widget.configure(state="disabled")
-        selector.configure(state="disabled")
-        button.configure(state="disabled")
-        win.protocol("WM_DELETE_WINDOW", win.bell)
-        status.configure(text="Running • Keep ForensicPack open")
-        show("")
-
-        def poll():
-            if not rx.poll() and job.is_alive():
-                win.after(100, poll)
-                return
-            try:
-                code, report = rx.recv()
-            except (EOFError, OSError):
-                code, report = 1, "Worker stopped unexpectedly. Inspect retained records before retrying."
-            rx.close()
-            job.join()
-            status.configure(text="Review required" if code or job.exitcode else "Command completed • Review results below")
-            show(report)
-            win.protocol("WM_DELETE_WINDOW", win.destroy)
-            for widget, state in states:
-                widget.configure(state=state)
-            selector.configure(state="readonly")
-            button.configure(state="normal")
-        win.after(100, poll)
+        controls = [selector, button, *form.winfo_children()]
+        run_isolated(win, args, controls, status, show, "\n".join(args))
 
     button = ttk.Button(bar, text="Review and run", command=start)
     button.pack(side="right")
