@@ -67,21 +67,7 @@ def _accept(station, data, trusted, store, expected_seq=None):
         raise ValueError("Invalid report envelope")
     body = envelope["report"]
     fingerprint = verify_bytes(canonical(body), base64.b64decode(envelope["signature"], validate=True), trusted)
-    if (set(body) != {"schema", "station", "sequence", "utc", "runs"} or body["schema"] != SCHEMA
-            or body["station"] != station or type(body["sequence"]) is not int
-            or not 0 < body["sequence"] < 2**63 or not isinstance(body["runs"], list) or not body["runs"]):
-        raise ValueError("Invalid workstation report")
-    if expected_seq is not None and body["sequence"] != expected_seq:
-        raise ValueError("Report filename sequence mismatch")
-    seen = set()
-    for item in body["runs"]:
-        if (set(item) != {"run", "manifest", "volumes", "status", "content_check"}
-                or not re.fullmatch("[0-9a-f]{64}", item["manifest"])
-                or type(item["volumes"]) is not int or not 0 < item["volumes"] < 2**63
-                or any(not isinstance(item[k], str) or not item[k].isprintable() or not 1 <= len(item[k]) <= 128
-                       for k in ("run", "status", "content_check")) or item["run"] in seen):
-            raise ValueError("Invalid or duplicate package entry")
-        seen.add(item["run"])
+    validate_report(body, station, expected_seq)
     with (store or HistoryStore()).connect() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS lab_reports(
@@ -97,7 +83,26 @@ def _accept(station, data, trusted, store, expected_seq=None):
             raise ValueError("Station key changed or sequence already superseded")
         db.execute("INSERT INTO lab_reports VALUES(?,?,?,?,?)",
                    (station, body["sequence"], fingerprint, utc_now(), data))
-    return {"station": station, "sequence": body["sequence"], "key": fingerprint, "accepted": len(seen)}
+    return {"station": station, "sequence": body["sequence"], "key": fingerprint, "accepted": len(body["runs"])}
+
+
+def validate_report(body, station, expected_seq=None):
+    """Apply the same format checks to an authenticated report on ingest and offline replay."""
+    if (not isinstance(body, dict) or set(body) != {"schema", "station", "sequence", "utc", "runs"}
+            or body["schema"] != SCHEMA or body["station"] != station or type(body["sequence"]) is not int
+            or not 0 < body["sequence"] < 2**63 or not isinstance(body["runs"], list) or not body["runs"]):
+        raise ValueError("Invalid workstation report")
+    if expected_seq is not None and body["sequence"] != expected_seq:
+        raise ValueError("Report filename sequence mismatch")
+    seen = set()
+    for item in body["runs"]:
+        if (not isinstance(item, dict) or set(item) != {"run", "manifest", "volumes", "status", "content_check"}
+                or not re.fullmatch("[0-9a-f]{64}", item["manifest"])
+                or type(item["volumes"]) is not int or not 0 < item["volumes"] < 2**63
+                or any(not isinstance(item[k], str) or not item[k].isprintable() or not 1 <= len(item[k]) <= 128
+                       for k in ("run", "status", "content_check")) or item["run"] in seen):
+            raise ValueError("Invalid or duplicate package entry")
+        seen.add(item["run"])
 
 
 def register(*, store=None):

@@ -12,6 +12,7 @@ from lab_policy import read_state
 from lab_registry import register, station_name
 from lifecycle import scrub
 from provenance import sign_bytes, verify_bytes
+from resumable import _lock
 from signed_custody import canonical
 from transfer import publish_new
 
@@ -72,16 +73,50 @@ def execute(station, source, admin_public, station_private, station_public, *, s
     run = req["run"]
     if store.get(run)["manifest_sha256"].lower() != req["manifest"]:
         raise ValueError("Assignment manifest mismatch")
-    with store.connect() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS lab_claims(
-            job TEXT PRIMARY KEY, admin TEXT, request BLOB, proof BLOB, updated TEXT, status TEXT)""")
-        if not db.execute("INSERT OR IGNORE INTO lab_claims VALUES(?,?,?,?,?,?)",
-                          (req["job"], admin, data, proof, utc_now(), "claimed")).rowcount:
-            raise ValueError("Assignment already claimed")
-    outcome = scrub([run], store=store)
-    if store.get(run)["manifest_sha256"].lower() != req["manifest"]:
-        raise ValueError("History changed during integrity check")
-    with store.connect() as db:
-        db.execute("UPDATE lab_claims SET updated=?,status=? WHERE job=?",
-                   (utc_now(), outcome["status"], req["job"]))
+    # Keep the OS lock across the committed claim, readback and final status. A
+    # concurrent check-in must never mark a live reader as interrupted.
+    with _lock(store.path.with_suffix(".lab-claims.lock")):
+        with store.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS lab_claims(
+                job TEXT PRIMARY KEY, admin TEXT, request BLOB, proof BLOB, updated TEXT, status TEXT)""")
+            if not db.execute("INSERT OR IGNORE INTO lab_claims VALUES(?,?,?,?,?,?)",
+                              (req["job"], admin, data, proof, utc_now(), "claimed")).rowcount:
+                raise ValueError("Assignment already claimed")
+        outcome = scrub([run], store=store)
+        if store.get(run)["manifest_sha256"].lower() != req["manifest"]:
+            raise ValueError("History changed during integrity check")
+        with store.connect() as db:
+            if not db.execute("UPDATE lab_claims SET updated=?,status=? WHERE job=? AND status='claimed'",
+                              (utc_now(), outcome["status"], req["job"])).rowcount:
+                raise ValueError("Claim changed during integrity check")
     return {"job": req["job"], "station": req["station"], **outcome}
+
+
+def previous_outcome(store, station, assignment, admin_public, station_public):
+    """Recover an authenticated claim without repeating a scrub or inferring a pass."""
+    lab_roles.require("Execute")
+    req = assignment["request"]
+    with _lock(store.path.with_suffix(".lab-claims.lock")), store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_claims'").fetchone():
+            return None
+        prior = db.execute("SELECT * FROM lab_claims WHERE job=?", (req["job"],)).fetchone()
+        if not prior:
+            return None
+        raw = canonical(req)
+        if (prior["request"] != canonical(assignment) or req["station"] != station or req["schema"] != SCHEMA
+                or verify_bytes(raw, base64.b64decode(assignment["signature"], validate=True),
+                                admin_public) != prior["admin"]
+                or verify_bytes(b"ForensicPack station acceptance\0" + raw, prior["proof"], station_public) != req["key"]):
+            raise ValueError("Inconsistent previous claim needs review")
+        if prior["status"] in ("pass", "review"):
+            return prior["status"]
+        if prior["status"] != "claimed":
+            raise ValueError("Unexpected claim status needs review")
+        stamp = utc_now()
+        db.execute("""CREATE TABLE IF NOT EXISTS lab_interrupted_claims(
+            job TEXT PRIMARY KEY, claimed TEXT, reviewed TEXT, reason TEXT)""")
+        db.execute("INSERT INTO lab_interrupted_claims VALUES(?,?,?,?)",
+                   (req["job"], prior["updated"], stamp, "No final scrub result. Signed review required."))
+        db.execute("UPDATE lab_claims SET updated=?,status='review' WHERE job=?", (stamp, req["job"]))
+        return "review"

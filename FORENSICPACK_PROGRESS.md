@@ -811,3 +811,9 @@ Check every configured destination against all known sources, package locations,
 Retention review combines capitalization variants conservatively. Any matching hold wins and the latest date applies. An undated release requires review. Expiration never authorizes deletion. Full case IDs remain available in the desktop review without first selecting a replica.
 
 37 focused tests passed on Linux with virtual display, including two held-source scenarios, pre-existing output overlap, evidence registered during planning, CLI capacity shortfall, failed verification ties, media change, SFTP loopback and S3 emulator. The expanded media-change check was also rerun in the desktop tests. Isolation depends on protected local history and recognizable filesystem paths. Independent NAS aliases, concurrent external writers, true disk exhaustion and physical tape remain external validation items.
+
+#### Lab verification and contact state
+
+Reject requests for workstation verification on a policy-only snapshot and incomplete completed jobs. Verify historical assignments against replayed administrator keys, station enrollment and signed package reports. Optionally pin a snapshot SHA-256 independently of the policy head. Fleet distinguishes a recorded contact, server policy changes and a workstation's declared administrator pin. An interrupted validated claim can return a signed review without another scrub. Stop older runners before the upgrade as they do not participate in the new lock. See docs/LAB_NETWORK.md.
+
+27 focused Linux tests passed with one Windows-only token skip. Covered mutual TLS over loopback, wrong pins, rotation, missing receipts, interrupted claims, live worker contention and policy-only refusal. The declaration does not establish policy enforcement or current availability. No external credentials or lab deployment.
