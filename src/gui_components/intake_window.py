@@ -107,7 +107,12 @@ class IntakeWindow(tk.Toplevel):
         from gui_components.performance_panel import PerformancePanel
         self.performance_panel = PerformancePanel(self, lambda msg: self.status.set(msg))
         self.performance_panel.pack(fill="x", padx=10)
-        ttk.Label(self, textvariable=self.status, wraplength=900, padding=(10, 4)).pack(fill="x")
+        status_line = ttk.Label(self, textvariable=self.status, wraplength=900, padding=(10, 4))
+        status_line.pack(fill="x")
+        # Reserve the action and destination rows before assigning remaining height to the browser.
+        for widget in (status_line, self.performance_panel, footer, pathrow, options):
+            widget.pack_configure(side="bottom", before=body)
+
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self.poll)
 

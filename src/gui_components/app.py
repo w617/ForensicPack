@@ -108,6 +108,16 @@ class ForensicPackApp(tk.Tk):
         style.theme_use("clam")
         style.configure("TFrame", background=theme.BG)
         style.configure("Card.TFrame", background=theme.BG2, relief="flat")
+        style.configure("TNotebook", background=theme.BG, bordercolor=theme.BORDER, borderwidth=1)
+        style.configure("TNotebook.Tab", background=theme.BG3, foreground=theme.FG,
+                        padding=(14, 9), font=FONT_MAIN)
+        style.map("TNotebook.Tab", background=[("selected", theme.BG2), ("active", theme.BG3)],
+                  foreground=[("selected", theme.ACCENT), ("active", theme.WHITE)])
+        style.configure("TLabelframe", background=theme.BG2, bordercolor=theme.BORDER,
+                        lightcolor=theme.BORDER, darkcolor=theme.BORDER)
+        style.configure("TLabelframe.Label", background=theme.BG2, foreground=theme.FG2, font=FONT_MAIN)
+        style.configure("Metric.TLabel", background=theme.BG2, foreground=theme.WHITE)
+
         style.configure("TLabel", background=theme.BG, foreground=theme.FG, font=FONT_MAIN)
         # Uniform controls in all ttk workspaces and modal tools.
         style.configure("TButton", background=theme.BG3, foreground=theme.WHITE,

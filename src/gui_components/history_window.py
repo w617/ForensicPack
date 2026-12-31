@@ -114,6 +114,9 @@ class HistoryWindow(tk.Toplevel):
         help_button = ttk.Button(footer, text="Help (F1)", command=lambda: open_help(self, "Job History"))
         help_button.pack(side="right", padx=6)
         attach_tooltip(help_button, "Job History")
+        # Keep controls reachable when the desktop uses larger fonts or a small viewport.
+        for widget in (footer, lock_row, tools, actions, self.details):
+            widget.pack_configure(side="bottom", before=frame)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         self._poll_id = self.after(100, self.poll)
@@ -139,7 +142,7 @@ class HistoryWindow(tk.Toplevel):
             self.tree.delete(*self.tree.get_children())
             for row in rows:
                 failed = (row["last_check"] or "").lower() in ("fail", "failed") or row["status"] == "failed"
-                self.tree.insert("", "end", iid=row["run_id"], tags=("failed",) if failed else (), values=(row["started_utc"], row["case_id"],
+                self.tree.insert("", "end", iid=row["run_id"], tags=("failed",) if failed else (), values=(row["started_utc"][:19].replace("T", " "), row["case_id"],
                     row["evidence_id"], row["case_name"], row["status"], row["content_verification"], row["last_check"] or "Not checked"))
             self.status.set(f"Showing {len(rows)} of {total} runs. Import Prior Runs indexes retained v2.2.2 records.")
         except Exception as exc:

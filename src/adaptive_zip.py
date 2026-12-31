@@ -56,15 +56,28 @@ def profile(source):
     if not records:
         raise ValueError("No regular files to sample")
     kinds, methods = Counter(), Counter()
+    groups = {}
     sampled = estimate = 0
     for record in records:
         method, kind, count, predicted = sample(record.path, record.size)
         sampled += count
         estimate += predicted
         kinds[kind] += 1
-        methods["deflate" if method == ZIP_DEFLATED else "store"] += 1
+        name = "deflate" if method == ZIP_DEFLATED else "store"
+        methods[name] += 1
+        group = groups.setdefault(kind, dict(files=0, source_bytes=0, sampled_bytes=0,
+                                            estimated_payload_bytes=0, deflate_bytes=0))
+        group["files"] += 1
+        group["source_bytes"] += record.size
+        group["sampled_bytes"] += count
+        group["estimated_payload_bytes"] += predicted
+        group["deflate_bytes"] += record.size if method == ZIP_DEFLATED else 0
     return {"files": len(records), "source_bytes": total, "sampled_bytes": sampled,
             "estimated_payload_bytes": estimate, "estimated_savings_bytes": total - estimate,
             "signature_hints": dict(kinds), "methods": dict(methods),
+            "signature_breakdown": groups,
+            "recommendation": "Adaptive ZIP" if methods["deflate"] and methods["store"] else
+                              "ZIP deflate" if methods["deflate"] else "ZIP store",
+            "sample_coverage": sampled / total if total else 1.0,
             "scope": "All regular files under selection. Sample estimate excludes ZIP overhead and manifest. "
                      "No integrity verification or disk space guarantee."}

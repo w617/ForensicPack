@@ -173,6 +173,7 @@ class Workspace:
             ("Verification", lambda: self.show("Verification")),
             ("Chain of custody", lambda: self.show("Chain of custody")),
             ("Storage activity", lambda: monitor(app)),
+            ("Operations center", lambda: self.show("Operations center")),
         ]:
             btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=11,
                             highlightthickness=0, width=17, font=("Segoe UI", 10, "bold"), command=action, cursor="hand2")
@@ -229,7 +230,7 @@ class Workspace:
         self.rail.configure(bg=theme.BG2)
         self.rail_title.configure(fg=theme.WHITE, bg=theme.BG2)
         for index, (title, button) in enumerate(self.buttons.items()):
-            button.glyph = icon(button, index, theme.ACCENT if title == self.active else theme.FG2)
+            button.glyph = icon(button, index % 7, theme.ACCENT if title == self.active else theme.FG2)
             button.configure(image=button.glyph, compound="left", width=178, text="  " + title)
             button.configure(bg=theme.BG3 if title == self.active else theme.BG2,
                              fg=theme.ACCENT if title == self.active else theme.FG,
@@ -241,13 +242,13 @@ class Workspace:
                         font=("Segoe UI", 10, "bold"), padding=7)
         style.map("Runs.Treeview", background=[("selected", theme.BG3)],
                   foreground=[("selected", theme.WHITE)])
-        if self.active != "Packaging":
+        if self.active not in ("Packaging", "Operations center"):
             for label, color in [("Verified", theme.FG), ("Review", theme.YELLOW),
                                  ("Failed", theme.RED), ("Unchecked", theme.FG)]:
                 self.tree.tag_configure(label, foreground=color)
 
     def show(self, page):
-        if self.active != "Packaging" and self.active:
+        if self.active not in ("Packaging", "Operations center") and self.active:
             self.remember()
         self.request = None
         self.active = page
@@ -260,6 +261,12 @@ class Workspace:
             self.colors()
             return
         self.body.pack(fill="both", expand=True, padx=18, pady=12)
+        if page == "Operations center":
+            from gui_components.enterprise_window import enterprise_workspace
+            self.body.unbind("<Configure>")
+            self.enterprise = enterprise_workspace(self.body, self.app)
+            self.colors()
+            return
         top = tk.Frame(self.body, bg=theme.BG)
         top.pack(fill="x")
         tk.Label(top, text=page, font=("Segoe UI", 18, "bold"), fg=theme.WHITE,
@@ -527,7 +534,7 @@ class Workspace:
         intake = getattr(self.app, "_intake_window", None)
         busy = bool(running or any(getattr(win, "worker", None) and win.worker.is_alive()
                                    for win in (history, intake)))
-        if self.was_busy and not busy and self.active != "Packaging":
+        if self.was_busy and not busy and self.active not in ("Packaging", "Operations center"):
             self.refresh()
         self.was_busy = busy
         self.live.configure(text="Packaging workspace\n" + self.app._status_var.get() if running else "Local workspace")

@@ -371,6 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
     recover.add_argument("--output", type=Path, required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
+    health = sub.add_parser("evidence-health", help="Review recorded evidence verification ages")
+    health.add_argument("--days", type=int, default=90)
+    health.add_argument("--category", choices=["All", "Failed", "Review", "Unchecked", "Due", "Current"], default="All")
+    health.add_argument("--offset", type=int, default=0)
+    sub.add_parser("validate-installation", help="Run isolated synthetic evidence checks and save a validation report")
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
     sub.add_parser("drive-health", help="Read-only local drive health hints")
@@ -641,6 +646,18 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         print(json.dumps({"topology": hint, "storage_job_cap": 2 if hint == "distinct-os-disks" else 1,
                           "scope": "OS disk hints only. CPU, pending jobs and live limits may reduce concurrency."}))
         return 0
+
+    if args.command in {"evidence-health", "validate-installation"}:
+        from enterprise import evidence_health
+        from validation_suite import validation_suite
+        try:
+            result = (validation_suite() if args.command == "validate-installation" else
+                      evidence_health(days=args.days, category=args.category, offset=args.offset))
+            print(json.dumps(result, indent=2))
+            return 1 if result.get("status") == "review" else 0
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
 
     if args.command == "profile-zip":
         from adaptive_zip import profile
