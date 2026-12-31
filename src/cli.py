@@ -375,6 +375,8 @@ def build_parser() -> argparse.ArgumentParser:
     health.add_argument("--days", type=int, default=90)
     health.add_argument("--category", choices=["All", "Failed", "Review", "Unchecked", "Due", "Current"], default="All")
     health.add_argument("--offset", type=int, default=0)
+    performance = sub.add_parser("performance-review", help="Review historical measured packaging performance")
+    performance.add_argument("--limit", type=int, default=100)
     sub.add_parser("validate-installation", help="Run isolated synthetic evidence checks and save a validation report")
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
@@ -647,11 +649,12 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
                           "scope": "OS disk hints only. CPU, pending jobs and live limits may reduce concurrency."}))
         return 0
 
-    if args.command in {"evidence-health", "validate-installation"}:
-        from enterprise import evidence_health
+    if args.command in {"evidence-health", "validate-installation", "performance-review"}:
+        from enterprise import evidence_health, measured_performance
         from validation_suite import validation_suite
         try:
             result = (validation_suite() if args.command == "validate-installation" else
+                      measured_performance(limit=args.limit) if args.command == "performance-review" else
                       evidence_health(days=args.days, category=args.category, offset=args.offset))
             print(json.dumps(result, indent=2))
             return 1 if result.get("status") == "review" else 0

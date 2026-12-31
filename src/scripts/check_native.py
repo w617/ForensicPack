@@ -39,6 +39,13 @@ def check(dist):
             return process.stdout
 
         invoke(desktop, "scheduler-service", "plan")
+        # Validate the actual shipped installation against a synthetic, isolated profile.
+        invoke(desktop, "validate-installation")
+        record, = (state / "Validation").glob("*.json")
+        acceptance = json.loads(record.read_bytes())
+        if acceptance.get("status") != "pass" or len(acceptance.get("checks", [])) != 8:
+            raise RuntimeError("Packaged installation validation did not pass all eight checks")
+
         invoke(desktop, "complete-case", "--source", source, "--output", delivery, "--case-id", "SYNTHETIC")
         receipt_path, = state.rglob("case-review.json")
         receipt = json.loads(receipt_path.read_bytes())

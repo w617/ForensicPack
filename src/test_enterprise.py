@@ -45,7 +45,7 @@ def test_validation_isolated(tmp_path, monkeypatch):
         before = list(db.execute("SELECT * FROM runs"))
     report = validation_suite()
     assert os.environ["FORENSICPACK_APPDATA"] == str(state)
-    assert report["status"] == "pass" and len(report["checks"]) == 6
+    assert report["status"] == "pass" and len(report["checks"]) == 8
     with store.connect() as db:
         assert list(db.execute("SELECT * FROM runs")) == before
     reports = list((state / "Validation").glob("*.json"))
@@ -109,3 +109,19 @@ def test_native_operations_navigation(tmp_path, monkeypatch):
         assert not errors
     finally:
         app.destroy()
+
+
+def test_measured_performance_preserves_missing_and_negative_savings(tmp_path):
+    from enterprise import measured_performance
+    store = HistoryStore(tmp_path / "history.db")
+    store.begin("demo", tmp_path, tmp_path / "input", tmp_path / "out.zip",
+                config_for(tmp_path, tmp_path / "out"))
+    with store.connect() as db:
+        data = {"Archive Creation Seconds": 4.5, "Verification Seconds": 8,
+                "Archive Hash MiB/s": "unavailable", "Storage Saved Percent": -2}
+        db.execute("UPDATE runs SET finished_utc=?,result_json=? WHERE run_id='demo'",
+                   (NOW.isoformat(), json.dumps(data)))
+    row, = measured_performance(store)["rows"]
+    assert row["slowest"] == "Verification Seconds"
+    assert row["metrics"]["Storage Saved Percent"] == -2
+    assert "Archive Hash MiB/s" not in row["metrics"]

@@ -6,7 +6,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from adaptive_zip import profile
-from enterprise import evidence_health
+from enterprise import evidence_health, measured_performance
 from gui_components.themes import theme
 from lab_network import fleet
 
@@ -229,15 +229,17 @@ def enterprise_workspace(parent, app):
     lbar = ttk.Frame(lab)
     lbar.pack(fill="x")
     ttk.Label(lab, textvariable=lstatus, wraplength=850).pack(anchor="w", pady=8)
-    stations = _table(lab, ("Station", "Contact", "Administrator pin", "Last contact"),
-                      (160, 100, 140, 210))
+    stations = _table(lab, ("Station", "Contact", "Administrator pin", "Policy changed", "Last contact"),
+                      (150, 100, 130, 130, 180))
     jobs = _table(lab, ("Station", "Run", "Status", "Completed"), (120, 210, 100, 170))
     def render_lab(data):
         for tree in (stations, jobs):
             tree.delete(*tree.get_children())
         for row in data["stations"]:
             stations.insert("", "end", tags=(row["reported_admin_pin"],), values=(
-                row["station"], row["live"], row["reported_admin_pin"], row["last_contact"] or "Never"))
+                row["station"], row["live"], row["reported_admin_pin"],
+                {True: "Yes", False: "No", None: "Unknown"}[row["server_policy_changed_since_contact"]],
+                row["last_contact"] or "Never"))
         for row in data["jobs"]:
             jobs.insert("", "end", values=(row["station"], row["run"], row["status"], row["completed"] or "—"))
         lstatus.set(f"{len(data['stations'])} enrolled  •  {len(data['jobs'])} recent jobs (up to 500)\n"
@@ -264,5 +266,43 @@ def enterprise_workspace(parent, app):
     ttk.Button(validation, text="Run synthetic validation", command=lambda: operations(app, "validate-installation")).pack(anchor="w")
     ttk.Label(validation, text="Hardware, metadata fidelity and operational acceptance need separate tests.",
               wraplength=780).pack(anchor="w", pady=14)
+    measured = ttk.Frame(notebook, padding=14)
+    notebook.add(measured, text="Performance")
+    mstatus = tk.StringVar(measured, "Refresh to read recent per-run phase measurements.")
+    toolbar = ttk.Frame(measured)
+    toolbar.pack(fill="x")
+    ttk.Label(measured, textvariable=mstatus, wraplength=850).pack(anchor="w", pady=9)
+    mtree = _table(measured, ("Case", "Status", "Format", "Slowest phase", "Create MiB/s", "Hash MiB/s", "Saved %"),
+                   (100, 90, 90, 180, 105, 105, 85))
+    phase_detail = tk.StringVar(measured, "Select a run for its recorded phase timings.")
+    ttk.Label(measured, textvariable=phase_detail, wraplength=850).pack(fill="x", pady=8)
+    measured_rows = {}
+    def number(row, name):
+        value = row["metrics"].get(name)
+        return f"{value:,.2f}" if value is not None else "—"
+    def render_measured(data):
+        mtree.delete(*mtree.get_children())
+        measured_rows.clear()
+        phase_detail.set("Select a run for its recorded phase timings.")
+        for row in data["rows"]:
+            rid = row["run_id"]
+            measured_rows[rid] = row
+            mtree.insert("", "end", iid=rid, values=(row["case_id"], row["status"], row["archive_format"],
+                (row["slowest"] or "Unavailable").removesuffix(" Seconds"), number(row, "Archive Creation MiB/s"),
+                number(row, "Archive Hash MiB/s"), number(row, "Storage Saved Percent")))
+        mstatus.set(f"{len(data['rows'])} recent completed records  •  " + data["scope"])
+    def phase_selected(*_):
+        row = measured_rows.get(mtree.selection()[0]) if mtree.selection() else None
+        if row:
+            phase_detail.set(row["case_name"] + "\n" + "   •   ".join(
+                f"{key.removesuffix(' Seconds')} {value:.3f}s" for key, value in row["metrics"].items()
+                if key.endswith(" Seconds")))
+    mtree.bind("<<TreeviewSelect>>", phase_selected)
+    def load_measured():
+        _async(measured, mstatus, measured_performance, render_measured, (refresh_measured,))
+    refresh_measured = ttk.Button(toolbar, text="Refresh measurements", command=load_measured)
+    refresh_measured.pack(side="left")
+    ttk.Button(toolbar, text="Scratch benchmark", command=lambda: operations(app, "benchmark")).pack(side="left", padx=4)
+    ttk.Button(toolbar, text="Concurrency plan", command=lambda: operations(app, "storage-plan")).pack(side="left")
     load_health()
     return notebook

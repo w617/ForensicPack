@@ -45,8 +45,16 @@ def validation_suite():
                 path.write_bytes(contents)
             expected = {name: hashlib.sha256(contents).hexdigest() for name, contents in fixtures.items()}
             receipt = {}
+            key, public = root / "synthetic.key", root / "synthetic.pem"
             def package():
-                receipt.update(complete_case(source, delivery, "VALIDATION"))
+                from cryptography.hazmat.primitives import serialization
+                from cryptography.hazmat.primitives.asymmetric import ec
+                private = ec.generate_private_key(ec.SECP256R1())
+                key.write_bytes(private.private_bytes(serialization.Encoding.PEM,
+                                serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+                public.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,
+                                   serialization.PublicFormat.SubjectPublicKeyInfo))
+                receipt.update(complete_case(source, delivery, "VALIDATION", signing_key=key))
                 return receipt.get("source_retained") and receipt["verification"]["members"] == len(fixtures)
             check("Create verified ZIP from fixed synthetic dataset", package)
             if receipt:
@@ -68,6 +76,9 @@ def validation_suite():
                 check("Independent member SHA-256 comparison", members)
                 received = root / "recipient.json"
                 received.write_bytes(raw)
+                signature = root / "recipient.sig"
+                signature.write_bytes(Path(receipt["signature_path"]).read_bytes())
+                key.unlink()
                 # Move records out of the configured profile, and disconnect source.
                 source.rename(root / "retained")
                 (root / "profile").rename(root / "sender-profile")
@@ -82,6 +93,13 @@ def validation_suite():
                         return True
                     return False
 
+                signed_check = lambda: verify_delivery(received, delivery, trusted_public_key=public, signature=signature)
+                check("Verify signed manifest with separately pinned synthetic public key",
+                      lambda: signed_check()["members"] == len(fixtures))
+                sig = signature.read_bytes()
+                signature.write_bytes(sig + b"\x00")
+                check("Reject altered detached signature", lambda: rejects(signed_check))
+                signature.write_bytes(sig)
                 received.write_bytes(raw + b" ")
                 check("Reject altered manifest", lambda: rejects(lambda: verify_delivery(received, delivery, pin)))
                 received.write_bytes(raw)
@@ -92,6 +110,8 @@ def validation_suite():
                 source = root / "retained"
             check("Original fixture bytes retained", lambda: all(
                 hashlib.sha256((source / name).read_bytes()).hexdigest() == digest for name, digest in expected.items()))
+        except Exception as exc:
+            checks.append({"check": "Validation workflow completion", "status": "failed", "detail": str(exc)})
         finally:
             if old_profile is None:
                 os.environ.pop("FORENSICPACK_APPDATA", None)
@@ -100,8 +120,8 @@ def validation_suite():
     report = dict(schema="org.forensicpack.validation/v1", checked_utc=utc_now(),
                   platform=platform.platform(), fixture_sha256=expected, checks=checks,
                   elapsed_seconds=round(time.monotonic()-start, 3),
-                  status="pass" if len(checks) == 6 and all(x["status"] == "pass" for x in checks) else "review",
-                  scope="Synthetic ZIP workflow only. No certification or hardware validation. "
+                  status="pass" if len(checks) == 8 and all(x["status"] == "pass" for x in checks) else "review",
+                  scope="Synthetic signed ZIP workflow only. No certification or hardware validation. "
                         "Use controlled platform-specific acceptance tests before live evidence.")
     report["report_path"] = _write_json(destination, report)
     return report

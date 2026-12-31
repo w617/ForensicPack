@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 from cli import build_parser, run_cli
 
 COMMANDS = """storage-catalog drive-health retention-report tier-forecast media-inventory media-check media-restore tape-library scheduler-service schedule watch-once scrub set-case-policy vault-store vault-restore
-chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip evidence-health validate-installation ntfs-capture ntfs-verify
+chunk-export chunk-recover remote-send remote-restore remote-check remote-resume replicate storage-plan benchmark profile-zip evidence-health validate-installation performance-review ntfs-capture ntfs-verify
 ntfs-restore par2-create par2-recover inspect-publications recover-publication verify-delivery
 verify-signed-custody export-records verify-records transfer-verify complete-case lab-export
 lab-import lab-list lab-policy lab-succession lab-assign lab-check lab-queue lab-sync lab-directory lab-fleet lab-snapshot lab-verify-snapshot token-sign check-release sign-release""".split()

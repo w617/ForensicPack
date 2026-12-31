@@ -59,3 +59,37 @@ def evidence_health(store=None, *, days=90, now=None, limit=200, offset=0, categ
                 checked_utc=now.isoformat(),
                 scope="Recorded local outcomes only. Current means within the chosen review interval. "
                       "Archive availability, signer trust and legal hold require separate checks.")
+
+
+def measured_performance(store=None, limit=100):
+    """Recent per-run phase observations; unavailable metrics stay missing."""
+    import json
+    import math
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Choose 1–500 recent runs")
+    store = store or HistoryStore()
+    fields = ("Inventory Seconds", "Source Hash Seconds", "Archive Creation Seconds",
+              "Verification Seconds", "Archive Hash Seconds", "Finalization Seconds",
+              "Archive Creation MiB/s", "Archive Hash MiB/s", "Storage Saved Percent")
+    rows = []
+    with store.connect() as db:
+        for record in db.execute("""SELECT run_id,case_id,case_name,status,archive_format,result_json
+            FROM runs WHERE finished_utc!='' ORDER BY started_utc DESC,run_id DESC LIMIT ?""", (limit,)):
+            row = dict(record)
+            try:
+                raw = json.loads(row.pop("result_json"))
+                if not isinstance(raw, dict):
+                    raw = {}
+            except (ValueError, TypeError):
+                raw = {}
+            metrics = {}
+            for field in fields:
+                value = raw.get(field)
+                if (type(value) in (int, float) and math.isfinite(value)
+                        and (value >= 0 or field == "Storage Saved Percent")):
+                    metrics[field] = value
+            phases = {k: v for k, v in metrics.items() if k.endswith(" Seconds")}
+            row.update(metrics=metrics, slowest=max(phases, key=phases.get) if phases else None)
+            rows.append(row)
+    return {"rows": rows, "limit": limit, "scope": "Recorded run measurements, affected by source mix, cache and hardware. "
+            "Missing metrics are unavailable; no automatic change to verification or thread limits."}
