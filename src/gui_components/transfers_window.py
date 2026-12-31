@@ -4,12 +4,69 @@ import sqlite3
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from gui_components.themes import theme
 from history import HistoryStore
 from remote_storage import rclone_executable
 from transfer_profiles import list_profiles, probe_profile, remove_profile, run_profile, save_profile
+
+
+FTP_WARNING = "Plain FTP sends the username, password and files without encryption. Use FTPS when available."
+
+
+def protocol_label(profile):
+    backend = profile["backend"]
+    if backend == "ftp":
+        return "FTP (unencrypted)"
+    if backend == "ftps":
+        return f"FTPS ({profile['tls_mode']})"
+    return backend.upper()
+
+
+def connection_address(profile):
+    if "host" in profile:
+        return f"{profile['host']}:{profile['port']}"
+    return profile.get("endpoint") or profile["region"]
+
+
+def confirm_ftp(parent, profile, question):
+    return messagebox.askyesno("Unencrypted FTP",
+                               f"{FTP_WARNING}\n\n{profile['name']}   ·   {connection_address(profile)}\n\n{question}",
+                               icon="warning", parent=parent, default="no")
+
+
+def confirm_scheduled_ftp(parent, profile, args):
+    """Add consent to this specific pinned job only after an affirmative operator decision."""
+    if profile.get("backend") == "ftp":
+        if not confirm_ftp(parent, profile, "Allow unencrypted transfers on every run of this schedule?"):
+            return False
+        args.append("--allow-plaintext-ftp")
+    return True
+
+
+def create_password_file(win, field):
+    from transfer_profiles import write_ftp_password
+
+    path = filedialog.asksaveasfilename(parent=win, title="Create a new FTP password file",
+                                       defaultextension=".pass", confirmoverwrite=False)
+    if not path:
+        return
+    password = simpledialog.askstring("FTP password",
+                                      "Enter the FTP password. Protect the file like the original password.",
+                                      show="*", parent=win)
+    if password is None:
+        return
+    try:
+        write_ftp_password(Path(path), password)
+    except (ValueError, OSError, RuntimeError):
+        messagebox.showerror("Password file not created",
+                             "Use a nonempty, single-line password and a new file path. Check folder permissions "
+                             "and the transfer engine.", parent=win)
+        return
+    finally:
+        password = None
+    field.set(path)
 
 
 class TransferSession:
@@ -57,10 +114,13 @@ def edit_connection(parent, selected, refresh):
     frame.columnconfigure(1, weight=1)
     existing = selected or {}
     fields, entries = {}, {}
-    defaults = dict(port=22, aws_profile="default", region="us-east-1", retries=2, bandwidth=0, backend="sftp")
+    defaults = dict(port=22, aws_profile="default", region="us-east-1", retries=2, bandwidth=0,
+                    backend="sftp", tls_mode="explicit")
+    choices = {"backend": ("sftp", "s3", "ftps", "ftp"), "tls_mode": ("explicit", "implicit")}
     for i, (key, title) in enumerate((
             ("name", "Connection name"), ("backend", "Protocol"), ("destination", "Folder or bucket/prefix"),
-            ("host", "Host"), ("port", "Port"), ("user", "SSH user"), ("known_hosts", "Known hosts file"),
+            ("host", "Host"), ("tls_mode", "TLS mode"), ("port", "Port"), ("user", "SSH user"),
+            ("known_hosts", "Known hosts file"),
             ("region", "Region"), ("endpoint", "Custom HTTPS endpoint"), ("aws_profile", "AWS profile"),
             ("credential", "Credential file"), ("bandwidth", "MiB/s limit (0 = unlimited)"),
             ("retries", "Extra attempts (0–5)"))):
@@ -68,8 +128,8 @@ def edit_connection(parent, selected, refresh):
         label = ttk.Label(frame, text=title)
         label.grid(row=i, column=0, sticky="w", pady=4, padx=(0, 12))
         button = None
-        if key == "backend":
-            entry = ttk.Combobox(frame, textvariable=var, values=("sftp", "s3"), state="readonly")
+        if key in choices:
+            entry = ttk.Combobox(frame, textvariable=var, values=choices[key], state="readonly")
         else:
             entry = ttk.Entry(frame, textvariable=var, width=38)
         if key == "name" and selected:
@@ -84,26 +144,59 @@ def edit_connection(parent, selected, refresh):
             button.grid(row=i, column=2, padx=(8, 0))
         entries[key] = (label, entry, button)
 
-    note = ttk.Label(frame, style="Muted.TLabel", wraplength=555)
-    note.grid(row=13, columnspan=3, sticky="w", pady=(8, 10))
+    create = ttk.Button(frame, text="Create…", command=lambda: create_password_file(win, fields["credential"]),
+                        width=8)
+    create.grid(row=11, column=3, padx=(6, 0))
+    note = ttk.Label(frame, wraplength=530)
+    note.grid(row=14, columnspan=4, sticky="w", pady=(8, 10))
+    visibility = {"host": ("sftp", "ftp", "ftps"), "port": ("sftp", "ftp", "ftps"),
+                  "user": ("sftp", "ftp", "ftps"), "known_hosts": ("sftp",), "tls_mode": ("ftps",),
+                  "region": ("s3",), "endpoint": ("s3",), "aws_profile": ("s3",)}
+    last = None
 
     def protocol(*_):
-        sftp = fields["backend"].get() == "sftp"
-        for key in ("host", "port", "user", "known_hosts", "region", "endpoint", "aws_profile"):
-            visible = sftp == (key in ("host", "port", "user", "known_hosts"))
+        nonlocal last
+        backend, mode = fields["backend"].get(), fields["tls_mode"].get()
+        if last and last != (backend, mode):
+            if last[0] != backend:
+                fields["credential"].set("")
+            if backend != "s3":
+                port = 22 if backend == "sftp" else 990 if backend == "ftps" and mode == "implicit" else 21
+                fields["port"].set(str(port))
+        last = (backend, mode)
+        for key, protocols in visibility.items():
             for widget in entries[key]:
                 if widget is not None:
-                    widget.grid() if visible else widget.grid_remove()
-        entries["credential"][0].configure(text="SSH private key" if sftp else "AWS credentials file")
-        note.configure(text=("Use a private key usable without a prompt and independently verified host keys. "
-                             if sftp else "Use an AWS shared credentials file. Leave the endpoint empty for AWS. ")
-                       + "Only file references are saved. Changes to credentials require review and a new schedule.")
+                    widget.grid() if backend in protocols else widget.grid_remove()
+        create.grid() if backend in ("ftps", "ftp") else create.grid_remove()
+        entries["user"][0].configure(text="SSH user" if backend == "sftp" else "FTP user")
+        entries["destination"][0].configure(text="Bucket/prefix" if backend == "s3" else "Remote folder")
+        if backend == "sftp":
+            title = "SSH private key"
+            hint = "Use a private key usable without a prompt and independently verified host keys."
+        elif backend == "s3":
+            title = "AWS credentials file"
+            hint = "Use an AWS shared credentials file. Leave the endpoint empty for AWS."
+        else:
+            title = "Password file"
+            hint = FTP_WARNING if backend == "ftp" else "FTPS requires a trusted certificate for the server name."
+            hint += " Choose or create an rclone-obscured password file. Protect it like the original password."
+        entries["credential"][0].configure(text=title)
+        note.configure(text=hint + " Credential changes require a new schedule.",
+                       foreground=theme.YELLOW if backend == "ftp" else theme.FG2)
 
     def save():
-        options = {key: value.get().strip() for key, value in fields.items()}
+        backend = fields["backend"].get()
+        options = {key: value.get().strip() for key, value in fields.items()
+                   if key not in visibility or backend in visibility[key]}
         try:
             for key in ("port", "bandwidth", "retries"):
-                options[key] = int(options[key]) if key != "port" or options["backend"] == "sftp" else 22
+                if key in options:
+                    options[key] = int(options[key])
+            if backend == "ftp":
+                if not confirm_ftp(win, options, "Save this unencrypted connection?"):
+                    return
+                options["allow_plaintext"] = True
             item = save_profile(previous=existing.get("fingerprint"), **options)
         except (ValueError, OSError, sqlite3.Error) as exc:
             messagebox.showerror("Connection not saved", str(exc), parent=win)
@@ -112,9 +205,10 @@ def edit_connection(parent, selected, refresh):
         refresh(item["name"])
 
     fields["backend"].trace_add("write", protocol)
+    fields["tls_mode"].trace_add("write", protocol)
     protocol()
     buttons = ttk.Frame(frame)
-    buttons.grid(row=14, columnspan=3, sticky="e")
+    buttons.grid(row=15, columnspan=4, sticky="e")
     ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=6)
     ttk.Button(buttons, text="Save connection", style="Accent.TButton", command=save).pack(side="left")
     win.bind("<Escape>", lambda _: win.destroy())
@@ -172,7 +266,7 @@ class TransfersWindow(ttk.Frame):
         try:
             rclone_executable()
             self.available = True
-            info = "SFTP and S3  ·  SHA-256 readback required"
+            info = "SFTP, S3, FTPS and FTP  ·  SHA-256 readback required"
         except (RuntimeError, OSError, ValueError):
             self.available = False
             info = "Transfer engine unavailable"
@@ -283,11 +377,12 @@ class TransfersWindow(ttk.Frame):
         self.app.last_connection = self.name.get()
         if data:
             speed = f"{data['bandwidth']} MiB/s" if data["bandwidth"] else "Unrestricted"
-            location = data.get("host") or data.get("endpoint") or data.get("region")
-            message = f"{data['backend'].upper()}   ·   {location}   /   {data['destination']}   ·   {speed}   ·   {data['retries']} retries"
+            retry = "retry" if data["retries"] == 1 else "retries"
+            message = (f"{protocol_label(data)}   ·   {connection_address(data)}   /   {data['destination']}"
+                       f"   ·   {speed}   ·   {data['retries']} {retry}")
         else:
-            message = "Add an SFTP or S3 connection to send packages. Credentials stay in external files."
-        self.summary.configure(text=message)
+            message = "Add a connection to send packages. Credentials stay in external files."
+        self.summary.configure(text=message, foreground=theme.YELLOW if data and data["backend"] == "ftp" else theme.FG2)
         self.enable()
 
     def enable(self, *_):
@@ -320,6 +415,8 @@ class TransfersWindow(ttk.Frame):
 
     def probe(self):
         data = self.connection()
+        if data["backend"] == "ftp" and not confirm_ftp(self.app, data, "Send the login to test folder access?"):
+            return
         self.session.start("Testing list access…", lambda _: probe_profile(data["name"], data["fingerprint"]))
         self.enable()
 
@@ -337,9 +434,10 @@ class TransfersWindow(ttk.Frame):
                 return
             output = Path(path) / f"restored-{transfer_id}"
         details = self.store.get(run)
-        endpoint = profile.get("host") or profile.get("endpoint") or profile.get("region")
         text = (f"{details['case_name']}   ·   {details['case_id']}\nRun {run}\n\n"
-                f"{profile['backend'].upper()}  {endpoint}\n{profile['destination']}\n")
+                f"{protocol_label(profile)}  {connection_address(profile)}\n{profile['destination']}\n")
+        if profile["backend"] == "ftp":
+            text = FTP_WARNING + "\n\n" + text
         if output:
             text += f"\nRestore into {output}"
         if operation == "resume":

@@ -2,15 +2,17 @@
 import configparser
 import hashlib
 import json
+import os
 import re
 import sqlite3
+import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
-from remote_storage import client, remote_copy, validate_transfer_id
+from remote_storage import client, ftp_password, rclone_executable, remote_copy, validate_transfer_id
 from vault import digest
 
 
@@ -27,8 +29,29 @@ def _file(value, label):
     return path
 
 
-def _prepare(name, backend, destination, credential, *, host="", user="", port=22, known_hosts="",
-             endpoint="", region="", aws_profile="default", bandwidth=0, retries=2):
+def write_ftp_password(path, password):
+    """Create a new private file. Never put the password in argv or the profile database."""
+    path = Path(path)
+    if (not path.is_absolute() or not isinstance(password, str) or not password or
+            len(password.encode("utf-8")) > 4096 or any(c in password for c in "\r\n\0")):
+        raise ValueError("Choose a new file and a nonempty, single-line password.")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
+    try:
+        result = subprocess.run([rclone_executable(), "--config", os.devnull, "obscure", "-"],
+                                input=password.encode("utf-8") + b"\n", capture_output=True, env=env,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=15)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Creating the FTP password file timed out.") from None
+    token = result.stdout.rstrip(b"\r\n")
+    if result.returncode or not re.fullmatch(rb"[A-Za-z0-9_-]{23,}", token):
+        raise RuntimeError("Could not create an FTP password file.")
+    with open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
+        stream.write(token + b"\n")
+
+
+def _prepare(name, backend, destination, credential, *, host="", user="", port=None, known_hosts="",
+             endpoint="", region="", aws_profile="default", bandwidth=0, retries=2,
+             tls_mode=None, allow_plaintext=False):
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,39}", name):
         raise ValueError("Use 2–40 letters, digits, underscores or dashes, starting with a letter.")
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_./-]{0,510}", destination) or any(
@@ -39,7 +62,35 @@ def _prepare(name, backend, destination, credential, *, host="", user="", port=2
     key = _file(credential, "credential")
     values = {"name": name, "backend": backend, "destination": destination, "credential": str(key),
               "bandwidth": bandwidth, "retries": retries}
-    if backend == "sftp":
+    if allow_plaintext is not False and backend != "ftp":
+        raise ValueError("Plaintext approval is valid only for FTP.")
+    if tls_mode is not None and backend != "ftps":
+        raise ValueError("Select a TLS mode only for FTPS.")
+    if backend in ("ftp", "ftps"):
+        if backend == "ftp":
+            if allow_plaintext is not True:
+                raise ValueError("Unencrypted FTP exposes passwords and data. Confirm plaintext FTP explicitly.")
+            values.update(allow_plaintext=True)
+        else:
+            tls_mode = "explicit" if tls_mode is None else tls_mode
+            if tls_mode not in ("explicit", "implicit"):
+                raise ValueError("Choose explicit or implicit FTPS.")
+            values.update(tls_mode=tls_mode)
+        if port is None:
+            port = 990 if tls_mode == "implicit" else 21
+        if (not re.fullmatch(r"[a-zA-Z0-9._:-]+", host) or type(port) is not int
+                or not 1 <= port <= 65535):
+            raise ValueError("Enter a valid FTP host and port between 1 and 65535.")
+        user = _text(user, "FTP username", 128)
+        values.update(host=host, user=user, port=port)
+        # Keep even the reversible rclone token out of the temporary config.
+        section = dict(type="ftp", host=host, user=user, port=str(port),
+                       tls=str(tls_mode == "implicit").lower(), explicit_tls=str(tls_mode == "explicit").lower(),
+                       no_check_certificate="false")
+        files = [key]
+        ftp_password(key)
+    elif backend == "sftp":
+        port = 22 if port is None else port
         if not re.fullmatch(r"[a-zA-Z0-9._:-]+", host) or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Enter the SFTP host and a port between 1 and 65535.")
         user = _text(user, "SSH user", 128)
@@ -75,7 +126,7 @@ def _prepare(name, backend, destination, credential, *, host="", user="", port=2
             section.update(endpoint=endpoint, force_path_style="true")
         files = [key]
     else:
-        raise ValueError("Only SFTP and S3 are supported.")
+        raise ValueError("Choose SFTP, S3, FTPS or FTP.")
     text = f"[{name}]\n" + "".join(f"{k} = {v}\n" for k, v in section.items())
     pins = [hashlib.sha256(text.encode()).hexdigest(), *(digest(p) for p in files)]
     fingerprint = hashlib.sha256(json.dumps([values, pins], sort_keys=True).encode()).hexdigest()
@@ -147,14 +198,42 @@ def load_profile(name):
     return _resolve(name)[0]
 
 
+def confirm_protocol(profile, allow_plaintext):
+    if profile["backend"] == "ftp":
+        if allow_plaintext is not True:
+            raise ValueError("FTP exposes passwords and files. Explicitly approve with --allow-plaintext-ftp.")
+    elif allow_plaintext is not False:
+        raise ValueError("Use --allow-plaintext-ftp only for a saved unencrypted FTP connection.")
+
+
+def transfer_command(args):
+    profile = load_profile(args.connection)
+    confirm_protocol(profile, args.allow_plaintext_ftp)
+    if args.chunked and args.action != "send":
+        raise ValueError("Use --chunked only for a new upload.")
+    if args.writers_stopped != (args.action == "resume"):
+        raise ValueError("Confirm --writers-stopped only when resuming an interrupted upload.")
+    if bool(args.transfer_id) != (args.action in ("check", "restore", "resume")):
+        raise ValueError("Supply --transfer-id only for check, restore and resume.")
+    if args.action == "test":
+        if args.run or args.output:
+            raise ValueError("A connection test takes no package or output.")
+        return {"result": probe_profile(profile["name"], profile["fingerprint"])}
+    if not args.run:
+        raise ValueError("Supply the package --run ID.")
+    return run_profile(profile["name"], args.run, expected_fingerprint=profile["fingerprint"],
+                       operation=args.action, transfer_id=args.transfer_id, output=args.output, chunked=args.chunked)
+
+
 @contextmanager
 def _connection(name, expected, progress):
     item, config, pins = _resolve(name, expected)
     with tempfile.TemporaryDirectory(prefix="fp-connection-") as folder:
         path = Path(folder) / "rclone.conf"
         path.write_bytes(config.encode())
+        options = {"ftp_profile": item} if item["backend"] in ("ftp", "ftps") else {}
         connection = client(path, item["remote"], bandwidth=item["bandwidth"], retries=item["retries"],
-                            expected_pins=pins, managed=True, progress=progress)
+                            expected_pins=pins, managed=True, progress=progress, **options)
         yield item, path, connection
 
 

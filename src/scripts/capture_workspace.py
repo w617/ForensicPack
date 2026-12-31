@@ -187,6 +187,20 @@ def capture(target):
             wait()
             assert len(ws.transfers.packages.get_children()) == 5
             snap("Transfers")
+            # Show both editors with disposable, offline-only profiles.
+            from gui_components.transfers_window import edit_connection
+            from transfer_profiles import write_ftp_password
+            password_file = root / "training.pass"
+            write_ftp_password(password_file, "synthetic-test-only")
+            for mode, name in (("ftps", "SecureArchive"), ("ftp", "LegacyLab")):
+                profile = save_profile(name, mode, "training/incoming", password_file, user="examiner",
+                                       host="archive.example.test", allow_plaintext=mode == "ftp")
+                editor = edit_connection(app, profile, ws.transfers.refresh)
+                editor.minsize(700, 440)
+                wait(editor.winfo_viewable)
+                snap(mode.upper(), editor)
+                editor.destroy()
+                wait()
             parse = build_parser().parse_args
             schedule(parse(["schedule", "watch", "--watch", str(source), str(out), "--name", "Intake",
                             "--cadence", "daily", "--delay", "86400", "--upload-profile", "LabArchive", "--chunked"]))

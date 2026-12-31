@@ -58,6 +58,9 @@ def schedule(args):
     store = HistoryStore()
     action = args.action
     upload = getattr(args, "upload_profile", None)
+    plaintext = getattr(args, "allow_plaintext_ftp", False)
+    if plaintext and not upload:
+        raise ValueError("--allow-plaintext-ftp requires a saved FTP upload profile.")
     expected = getattr(args, "upload_fingerprint", None)
     if expected is not None and not upload:
         raise ValueError("Supply an upload profile for this fingerprint")
@@ -97,10 +100,13 @@ def schedule(args):
                 config = {"watch": [str(p.absolute()) for p in args.watch]}
                 if upload:
                     from scheduled_delivery import destination
+                    from transfer_profiles import confirm_protocol
                     profile = destination(upload, config["watch"])
+                    confirm_protocol(profile, plaintext)
                     if expected is not None and expected != profile["fingerprint"]:
                         raise ValueError("Transfer profile changed before scheduling. Review its destination.")
                     config.update(upload_profile=profile["name"], fingerprint=profile["fingerprint"],
+                                  upload_protocol=profile["backend"], allow_plaintext_ftp=plaintext,
                                   upload_remote=profile["remote"], chunked=args.chunked)
             else:
                 if not args.run or args.watch:

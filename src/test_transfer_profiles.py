@@ -51,10 +51,111 @@ def test_invalid_settings(key, kw):
         save(key, **kw)
 
 
-def test_no_ftp_or_unsafe_path(key):
+def test_unsafe_paths_and_incomplete_profiles(key):
     for kind, path in (("ftp", "test"), ("ftps", "test"), ("s3", "a/../b"), ("s3", "bad\npath")):
         with pytest.raises(ValueError):
             profiles.save_profile("Vault", kind, path, key, region="us-east-1")
+
+
+@pytest.fixture
+def ftp_key(tmp_path):
+    key = tmp_path / "private.pass"
+    key.write_bytes(b"X" * 32 + b"\n")
+    return key
+
+
+def test_ftp_password_file_creation(tmp_path, monkeypatch):
+    secret = "dummy password"
+    path = tmp_path / "vault.pass"
+
+    def run(args, **kwargs):
+        assert args[-2:] == ["obscure", "-"] and secret not in str(args)
+        assert kwargs["input"] == secret.encode() + b"\n"
+        assert not any(k.upper().startswith("RCLONE_") for k in kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout=b"X" * 32 + b"\n")
+
+    monkeypatch.setenv("RCLONE_FTP_PASS", "ignore")
+    monkeypatch.setattr(profiles, "rclone_executable", lambda: "rclone")
+    monkeypatch.setattr(profiles.subprocess, "run", run)
+    for password in ("", "name\nsecond", "a\rb", "a\0b"):
+        with pytest.raises(ValueError):
+            profiles.write_ftp_password(path, password)
+    profiles.write_ftp_password(path, secret)
+    with pytest.raises(FileExistsError):
+        profiles.write_ftp_password(path, secret)
+    assert path.read_bytes() == b"X" * 32 + b"\n"
+    if remote_storage.os.name == "posix":
+        assert path.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("protocol,options,port", [
+    ("ftp", {"allow_plaintext": True}, 21),
+    ("ftps", {}, 21),
+    ("ftps", {"tls_mode": "implicit"}, 990),
+])
+def test_ftp_profile_pins_and_config(ftp_key, protocol, options, port, monkeypatch):
+    token = ftp_key.read_text().strip()
+    profile = profiles.save_profile("Lab", protocol, "incoming", ftp_key, host="localhost", user="demo", **options)
+    assert profile["port"] == port and token not in json.dumps(profiles.list_profiles())
+    assert token.encode() not in HistoryStore().path.read_bytes()
+    monkeypatch.setattr(remote_storage, "rclone_executable", lambda: "rclone")
+    monkeypatch.setenv("RCLONE_FTP_NO_CHECK_CERTIFICATE", "true")
+    monkeypatch.setenv("RCLONE_FTP_PASS", "wrong")
+
+    def invoke(args, **kwargs):
+        assert token not in str(args)
+        assert kwargs["env"]["RCLONE_FTP_PASS"] == token
+        assert "RCLONE_FTP_NO_CHECK_CERTIFICATE" not in kwargs["env"]
+        assert "--ftp-no-check-certificate=false" in args
+        assert f"--ftp-explicit-tls={str(profile.get('tls_mode') == 'explicit').lower()}" in args
+        assert f"--ftp-tls={str(profile.get('tls_mode') == 'implicit').lower()}" in args
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(remote_storage.subprocess, "run", invoke)
+    with profiles._connection("Lab", profile["fingerprint"], None) as (_, path, client):
+        assert token not in path.read_text()
+        with pytest.raises(ValueError, match="saved FTP"):
+            remote_storage.client(path, "Lab:incoming")
+        client.probe()
+        ftp_key.write_bytes(b"Y" * 32)
+        with pytest.raises(ValueError, match="changed"):
+            client.probe()
+    with pytest.raises(ValueError, match="changed"):
+        profiles.load_profile("Lab")
+
+
+def test_insecure_ftp_requires_consent_and_valid_credentials(ftp_key):
+    for protocol, options in [("ftp", {}), ("ftp", {"allow_plaintext": 1}),
+                              ("ftps", {"tls_mode": "off"}), ("ftps", {"allow_plaintext": True}),
+                              ("ftp", {"allow_plaintext": True, "tls_mode": "explicit"}),
+                              ("ftps", {"port": 65536})]:
+        with pytest.raises(ValueError):
+            profiles.save_profile("Lab", protocol, "out", ftp_key, host="localhost", user="demo", **options)
+    ftp_key.write_text("raw password\nmore")
+    with pytest.raises(ValueError, match="password file"):
+        profiles.save_profile("Lab", "ftps", "out", ftp_key, host="localhost", user="demo")
+
+
+def test_ftp_job_consent_checked_again_before_intake(ftp_key, tmp_path, monkeypatch):
+    from cli import build_parser, run_cli
+    from local_schedule import schedule
+
+    profiles.save_profile("Lab", "ftp", "out", ftp_key, host="localhost", user="demo", allow_plaintext=True)
+    monkeypatch.setattr(profiles, "client", lambda *a, **kw: pytest.fail("Unexpected connection"))
+    assert run_cli(["transfer", "test", "--connection", "Lab"]) == 1
+    args = ["schedule", "watch", "--name", "trial", "--watch", str(tmp_path / "watch"),
+            str(tmp_path / "out"), "--upload-profile", "Lab"]
+    parse = build_parser().parse_args
+    with pytest.raises(ValueError, match="allow-plaintext"):
+        schedule(parse(args))
+    job, = schedule(parse(args + ["--allow-plaintext-ftp"]))["schedules"]
+    config = json.loads(job["settings"])
+    assert config.pop("allow_plaintext_ftp") is True and config["upload_protocol"] == "ftp"
+    with HistoryStore().connect() as db:
+        db.execute("UPDATE local_schedule SET settings=? WHERE name='trial'", (json.dumps(config),))
+    outcome = schedule(parse(["schedule", "tick"]))
+    assert outcome["status"] == "review" and "allow-plaintext" in outcome["jobs"][0]["error"]
+    assert schedule(parse(["schedule", "list"]))["schedules"][0]["state"] == "paused"
 
 
 def test_read_only_probe_and_bound_copy(key, monkeypatch):

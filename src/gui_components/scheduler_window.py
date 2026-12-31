@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from cli import build_parser
 from gui_components.themes import theme
+from gui_components.transfers_window import FTP_WARNING, confirm_scheduled_ftp, connection_address, protocol_label
 from local_schedule import schedule
 from operations import operations
 from schedule_calendar import calendar_window, frequency
@@ -66,6 +67,10 @@ def summary(job):
         lines.extend((f"Watch folder    {watch}", f"Output folder   {output}"))
     if settings.get("upload_profile"):
         lines.append(f"Destination      {settings['upload_profile']}    {settings.get('upload_remote', '')}")
+        if settings.get("upload_protocol") == "ftp" or settings.get("allow_plaintext_ftp"):
+            lines.append("Unencrypted FTP    Credentials and files travel in plain text.")
+        elif settings.get("upload_protocol"):
+            lines.append(f"Protocol          {settings['upload_protocol'].upper()}")
     if "remote" in settings:
         lines.append(f"Destination      {settings['remote']}")
     if settings.get("run"):
@@ -155,7 +160,7 @@ def watch_editor(parent, refresh, first_run=""):
         profiles = []
         warning = "Saved destinations unavailable. Check Transfers."
     destination = field(9, "After verification", options=["Keep locally"] + [
-        f"Upload to {p['name']}   •   {p['remote']}" for p in profiles])
+        f"{protocol_label(p)}   •   {p['remote']}" for p in profiles])
     destination.current(0)
     chunked = tk.BooleanVar(win)
     chunks = ttk.Checkbutton(panel, text="Use 64 MiB upload checkpoints", variable=chunked)
@@ -199,11 +204,14 @@ def watch_editor(parent, refresh, first_run=""):
         notice = (f"Enable {name.get()}?\n\n{source.get()}\nPackage into {output.get()}\n"
                   f"{timing} starting {first.get()} UTC.\n\n")
         if profile:
-            notice += (f"Automatically upload new verified packages to {profile['name']} ({profile['remote']}) "
+            notice += (f"{protocol_label(profile)}    {connection_address(profile)}\n"
+                       f"Automatically upload new verified packages to {profile['remote']} "
                        "and verify by SHA-256 readback. Review interrupted deliveries before resuming.")
         else:
             notice += "Local packaging only. No remote upload."
         if not messagebox.askyesno("Enable schedule", notice, parent=win, default="no"):
+            return
+        if profile and not confirm_scheduled_ftp(win, profile, args):
             return
         for widget in controls:
             widget.configure(state="disabled")
@@ -455,6 +463,8 @@ def scheduler_workspace(parent, app):
         prompt = f"{action.title()} {name}?"
         if action == "resume":
             prompt += " Overdue jobs can run on the next poll, including configured uploads."
+            if json.loads(current()[0]["settings"]).get("allow_plaintext_ftp"):
+                prompt += f"\n\n{FTP_WARNING}"
         if messagebox.askyesno("Confirm schedule change", prompt, default="no", parent=app):
             refresh(action, name)
 

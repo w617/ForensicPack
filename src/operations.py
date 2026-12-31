@@ -358,7 +358,11 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
         controls = [selector, button, *form.winfo_children()]
         confirm = "\n".join(args)
         if destination:
-            confirm += f"\n\nAutomatically upload each new verified package to {destination['remote']}?"
+            from gui_components.transfers_window import confirm_scheduled_ftp, connection_address, protocol_label
+            if not confirm_scheduled_ftp(win, destination, args):
+                return
+            confirm += (f"\n\n{protocol_label(destination)}   ·   {connection_address(destination)}"
+                        f"\nAutomatically upload each new verified package to {destination['remote']}?")
             args.extend(["--upload-fingerprint", destination["fingerprint"]])
         run_isolated(win, args, controls, status, show, confirm)
 

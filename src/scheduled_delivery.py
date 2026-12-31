@@ -66,7 +66,11 @@ class _Delivery:
 
 
 def watch_and_send(store, config, attempt, deliveries):
+    from transfer_profiles import confirm_protocol
     profile = destination(config["upload_profile"], config["watch"])
+    confirm_protocol(profile, config.get("allow_plaintext_ftp", False))
+    if config.get("upload_protocol", profile["backend"]) != profile["backend"]:
+        raise ValueError("Transfer protocol changed. Review the destination and create a new schedule.")
     if profile["fingerprint"] != config["fingerprint"] or profile["remote"] != config["upload_remote"]:
         raise ValueError("Transfer profile changed. Review the destination and create a new schedule.")
     delivery = _Delivery(store, config, attempt, deliveries)

@@ -1,6 +1,7 @@
 """Optional rclone transfer with local SHA-256 readback against retained history."""
 import configparser
 from contextlib import nullcontext
+import hashlib
 import json
 import os
 import re
@@ -47,7 +48,22 @@ def _stats(line, phase, progress):
         progress(phase, current, total)
 
 
-def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pins=None, managed=False):
+def ftp_password(path):
+    """Read and fingerprint the same bytes. An obscured token is a transferable secret."""
+    before = _identity(path)
+    if not path.is_file() or not 23 <= before[3] <= 8192:
+        raise ValueError("Select an FTP password file created in Transfers.")
+    data = path.read_bytes()
+    if _identity(path) != before:
+        raise ValueError("FTP credential changed while reading it.")
+    token = data.removesuffix(b"\n").removesuffix(b"\r")
+    if not re.fullmatch(rb"[a-zA-Z0-9_-]{23,}", token) or len(token) % 4 == 1:
+        raise ValueError("Select an FTP password file created in Transfers.")
+    return token.decode("ascii"), hashlib.sha256(data).hexdigest()
+
+
+def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pins=None, managed=False,
+           ftp_profile=None):
     if type(bandwidth) is not int or type(retries) is not int or not 0 <= bandwidth <= 1048576 or not 0 <= retries <= 5:
         raise ValueError("Invalid bandwidth or retry limit")
     executable = rclone_executable()
@@ -65,6 +81,8 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
         raise ValueError("Invalid remote path or profile")
     section = parser[profile]
     backend = section.get("type")
+    protocol = backend
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
     flags = []
     if backend == "sftp":
         hosts = Path(section.get("known_hosts_file", ""))
@@ -76,9 +94,25 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
         endpoint = section.get("endpoint", "")
         if endpoint and urlsplit(endpoint).scheme != "https":
             raise ValueError("Require HTTPS for custom S3 endpoints")
+    elif backend == "ftp":
+        if not managed or not ftp_profile or not expected_pins:
+            raise ValueError("Use a saved FTP or FTPS connection in Transfers.")
+        protocol = ftp_profile["backend"]
+        mode = ftp_profile.get("tls_mode")
+        if protocol == "ftp":
+            if ftp_profile.get("allow_plaintext") is not True or mode is not None:
+                raise ValueError("Unencrypted FTP requires explicit approval.")
+        elif protocol != "ftps" or mode not in ("explicit", "implicit"):
+            raise ValueError("Invalid FTPS mode.")
+        # Explicit TLS must fail closed if AUTH TLS is refused. Never inherit
+        # rclone settings or let a config choose a weaker TLS mode.
+        flags = [f"--ftp-tls={str(mode == 'implicit').lower()}",
+                 f"--ftp-explicit-tls={str(mode == 'explicit').lower()}",
+                 "--ftp-no-check-certificate=false"]
+        key = Path(ftp_profile["credential"])
+        env["RCLONE_FTP_PASS"], pinned[key] = ftp_password(key)
     else:
-        raise ValueError("Only SFTP and S3 profiles supported")
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
+        raise ValueError("Use a dedicated SFTP or S3 profile, or a saved transfer connection.")
     if managed:
         # A named, shared credentials file must not be displaced by ambient AWS credentials.
         env = {k: v for k, v in env.items() if not k.upper().startswith("AWS_")}
@@ -112,7 +146,7 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
         except subprocess.TimeoutExpired:
             raise RuntimeError("Connection test timed out") from None
         if result.returncode:
-            raise RuntimeError(f"{backend.upper()} listing failed (exit {result.returncode}). Check the path, trust and list access.")
+            raise RuntimeError(f"{protocol.upper()} listing failed (exit {result.returncode}). Check the path, trust and list access.")
         check_pins()
         return "Read-only listing succeeded. Write access was not tested."
 
@@ -123,6 +157,10 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
                 "--retries-sleep", "2s", *flags]
         if uploading:
             args.append("--ignore-existing")
+            if backend == "ftp" and not getattr(sys, "frozen", False):
+                # Some older PATH helpers treat MLSD 501 on a new transfer
+                # directory as fatal before they can create it. Use LIST there.
+                args.append("--ftp-disable-mlsd")
         if progress is None:
             code = subprocess.run(args, **settings, stderr=subprocess.DEVNULL).returncode
         else:
@@ -134,10 +172,13 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
                     _stats(line, phase, progress)
                 code = process.wait()
         if code:
-            raise RuntimeError(f"{backend} transfer failed (rclone exit {code})")
+            raise RuntimeError(f"{protocol} transfer failed (rclone exit {code})")
         check_pins()
     transfer.probe = probe
     transfer.pins = list(pinned.values())
+    transfer.protocol = protocol
+    if backend == "ftp":
+        transfer.tls_mode = mode
     return transfer
 
 
@@ -176,6 +217,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
     transfer = connection if connection is not None else client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
               "operation": "remote check" if check_only else "restore" if output else "send", "volumes": len(volumes)}
+    if getattr(transfer, "protocol", None) in ("ftp", "ftps"):
+        record.update(protocol=transfer.protocol, tls_mode=transfer.tls_mode)
     sending = output is None and not check_only
     completed = 0
     attempt = uuid.uuid4().hex

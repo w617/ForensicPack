@@ -12,6 +12,26 @@ from local_schedule import schedule
 from schedule_calendar import frequency
 
 
+def test_insecure_schedule_requires_separate_consent(monkeypatch):
+    from gui_components.transfers_window import confirm_scheduled_ftp
+    profile = dict(name="lab", remote="lab:test", fingerprint="3" * 64, backend="ftp", host="localhost", port=21)
+    args = watch_arguments("lab", "watch", "out", "daily", "2030-01-05 01:10", "", profile)
+    prompts = []
+
+    def confirm(title, text, **kw):
+        assert "every run" in text and "localhost:21" in text and kw["default"] == "no"
+        prompts.append(title)
+        return len(prompts) == 2
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", confirm)
+    assert not confirm_scheduled_ftp(None, profile, args)
+    for backend in ("sftp", "s3", "ftps"):
+        assert confirm_scheduled_ftp(None, dict(profile, backend=backend), args)
+    assert len(prompts) == 1 and "--allow-plaintext-ftp" not in args
+    assert confirm_scheduled_ftp(None, profile, args)
+    assert "--allow-plaintext-ftp" in args and profile["fingerprint"] in args
+
+
 @pytest.mark.parametrize("cadence", ["daily", "weekly", "monthly", "custom"])
 def test_editor_pins_confirmed_destination(cadence):
     confirm = dict(name="lab", remote="lab:test", fingerprint="3" * 64)

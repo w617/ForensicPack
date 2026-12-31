@@ -219,6 +219,16 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--transfer-id", required=True)
     index.add_argument("--output", type=Path, required=True)
     recovery_arguments(sub.add_parser("chunk-recover", help="Recover archive volumes without sender history"))
+    managed = sub.add_parser("transfer", help="Use a saved SFTP, S3, FTPS or FTP connection")
+    managed.add_argument("action", choices=["test", "send", "check", "restore", "resume"])
+    managed.add_argument("--connection", required=True, help="Name saved in Transfers")
+    managed.add_argument("--run")
+    managed.add_argument("--transfer-id")
+    managed.add_argument("--output", type=Path)
+    managed.add_argument("--chunked", action="store_true")
+    managed.add_argument("--writers-stopped", action="store_true")
+    managed.add_argument("--allow-plaintext-ftp", action="store_true",
+                         help="Allow this operation to use unencrypted FTP, exposing credentials and data")
     for operation in ("remote-send", "remote-restore", "remote-check", "remote-resume"):
         remote = sub.add_parser(operation, help="Verified rclone SFTP/S3 archive transfer")
         remote.add_argument("--run", required=True)
@@ -357,6 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--upload-profile", help="Send verified new watched packages to this saved profile. "
                        "Failures pause for review. No automatic resubmission.")
     timer.add_argument("--upload-fingerprint", help="Require the exact transfer profile reviewed before scheduling")
+    timer.add_argument("--allow-plaintext-ftp", action="store_true",
+                       help="Allow unencrypted FTP on every run of this watch job, exposing credentials and data")
     timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
@@ -618,10 +630,13 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
+    if args.command in {"transfer", "remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
-            if args.command.startswith("remote-"):
+            if args.command == "transfer":
+                from transfer_profiles import transfer_command
+                report = transfer_command(args)
+            elif args.command.startswith("remote-"):
                 from remote_storage import remote_copy
                 report = remote_copy(args.run, args.config, args.remote, getattr(args, "output", None),
                                      getattr(args, "transfer_id", None), check_only=args.command == "remote-check",
