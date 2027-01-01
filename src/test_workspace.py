@@ -441,3 +441,24 @@ def test_integrity_chart_excludes_overlapping_incomplete_runs(monkeypatch):
                        if graph.type(i) == "text")
     finally:
         root.destroy()
+
+
+def test_compact_integrity_summary_stays_in_its_panel():
+    from gui_components.overview import draw_overview
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    try:
+        canvas = tk.Canvas(root, width=784, height=76, highlightthickness=0)
+        canvas.pack()
+        root.update()
+        counts = dict(All=50000, Verified=25974, Review=14286, Failed=7143, Unchecked=2597, Incomplete=7143)
+        draw_overview(canvas, counts, None, [])
+        right = (canvas.winfo_width()+10)/3 - 11
+        labels = [(canvas.itemcget(i, "text"), canvas.bbox(i)[2]) for i in canvas.find_all()
+                  if canvas.type(i) == "text" and canvas.coords(i)[0] < right]
+        assert any("failed" in label.lower() for label, _ in labels)
+        assert all(x < right for _, x in labels), labels
+    finally:
+        root.destroy()

@@ -57,14 +57,18 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
     for i in range(3):
         _panel(canvas, 1+i*step, 1, (i+1)*step-11, h-1)
 
-    def text(x, y, value, color=theme.FG2, face=SMALL, anchor="w", room=None):
+    def text(x, y, value, color=theme.FG2, face=SMALL, anchor="w", room=None, alternatives=()):
+        # Use the actual rendered width. Counts may reach millions and fonts differ by OS.
         item = canvas.create_text(x, y, text=value, fill=color, anchor=anchor, font=face)
-        if room:
-            for smaller in (STRONG, SMALL):
-                box = canvas.bbox(item)
-                if box[2]-box[0] <= room:
-                    break
-                canvas.itemconfigure(item, font=smaller)
+        if room is None:
+            return
+        fonts = (STRONG, SMALL) if face != SMALL else ()
+        choices = [(value, font) for font in fonts] + [(short, SMALL) for short in alternatives]
+        for label, font in [*choices, ("", SMALL)]:
+            box = canvas.bbox(item)
+            if box[2] - box[0] <= room:
+                return
+            canvas.itemconfigure(item, text=label, font=font)
 
     total, good = counts.get("All", 0), counts.get("Verified", 0)
     size = 52 if compact else 64 if narrow else 76
@@ -73,9 +77,9 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
     _integrity(canvas, counts, pad+size/2, h/2, size)
     left = pad+size+pad
     room = step-10-left-8
-    text(left, sub, "Package integrity", room=room)
+    text(left, sub, "Package integrity", room=room, alternatives=("Integrity",))
     text(left, h/2+1, f"{good:,} / {total:,} verified" if total else "No runs" if counts else "—",
-         theme.WHITE, face, room=room)
+         theme.WHITE, face, room=room, alternatives=(f"{good:,} verified", "Verified share"))
     failed, review = counts.get("Failed", 0), counts.get("Review", 0)
     if failed:
         note, tone = f"{failed:,} failed", theme.RED
@@ -87,13 +91,15 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
         note, tone = f"{counts['Unchecked']:,} unchecked", theme.FG2
     else:
         note, tone = ("All verified", theme.GREEN) if total else ("Local history", theme.FG2)
-    text(left, h-sub, note, tone, SMALL, room=room)
+    short = (f"{failed:,} failed", "Failed runs") if failed else ("See filters",)
+    text(left, h-sub, note, tone, SMALL, room=room, alternatives=short)
 
     left, right = step+pad, 2*step-10-pad
     available = usage and usage.total > 0
     text(left, sub, "App data volume")
     if available and not narrow:
-        text(right, sub, f"{usage.total / 2**30:,.1f} GiB total", anchor="e")
+        text(right, sub, f"{usage.total / 2**30:,.1f} GiB total", anchor="e",
+             room=right-left-canvas.tk.call("font", "measure", SMALL, "App data volume   "))
     text(left, h/2+1, f"{usage.free / 2**30:,.1f} GiB free" if available else "Unavailable",
          theme.WHITE, face, room=right-left)
     _meter(canvas, left+3, right-3, h-sub, usage.free/usage.total if available else None, theme.ACCENT)
