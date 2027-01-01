@@ -72,3 +72,42 @@ def test_replicate_cancellation(evidence, tmp_path):
     copied = replicate_run(result.run_id, [target], token=token)
     assert copied["status"] == "cancelled"
     assert not list(target.iterdir())
+
+
+def test_benchmark_rejects_held_evidence_and_bad_readback(tmp_path, monkeypatch):
+    import pytest
+    import lab_tools
+    from test_hardening_core import config_for
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "metadata"))
+    evidence = tmp_path / "held"
+    evidence.mkdir()
+    original = evidence / "original.bin"
+    original.write_bytes(b"evidence")
+    store = HistoryStore()
+    store.begin("held-run", tmp_path / "records", evidence, tmp_path / "package" / "archive.zip",
+                config_for(evidence, tmp_path / "package"))
+    with pytest.raises(ValueError, match="overlaps"):
+        benchmark_storage(evidence, 1)
+    assert list(evidence.iterdir()) == [original]
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(lab_tools, "hash_file", lambda *a, **k: {"SHA256": "0"*64})
+    with pytest.raises(ValueError, match="readback"):
+        benchmark_storage(scratch, 1)
+    assert not list(scratch.iterdir())
+
+
+def test_replication_blocks_unrelated_evidence(evidence, tmp_path):
+    import pytest
+    from test_hardening_core import config_for
+    result = package(evidence)
+    protected = tmp_path / "protected"
+    protected.mkdir()
+    store = HistoryStore()
+    store.begin("another-case", tmp_path / "records", protected, tmp_path / "other-delivery" / "other.zip",
+                config_for(protected, tmp_path / "other-delivery"))
+    valid = tmp_path / "valid-copy"
+    valid.mkdir()
+    with pytest.raises(ValueError, match="overlaps"):
+        replicate_run(result.run_id, [valid, protected], store=store)
+    assert not list(valid.iterdir()) and not list(protected.iterdir())

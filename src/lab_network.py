@@ -13,7 +13,7 @@ from pathlib import Path
 
 import lab_roles
 from history import HistoryStore, utc_now
-from lab_assignment import execute, issue
+from lab_assignment import execute, issue, previous_outcome
 from lab_policy import public_id, read_state
 from lab_registry import LIMIT, _accept, station_name
 from provenance import sign_bytes, verify_bytes
@@ -27,9 +27,20 @@ RESULT = "org.forensicpack.lab-result/v1"
 def _tables(db):
     db.execute("""CREATE TABLE IF NOT EXISTS lab_contacts(
         station TEXT PRIMARY KEY, fingerprint TEXT, seen TEXT, policy TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS lab_contact_pins(
+        station TEXT PRIMARY KEY, fingerprint TEXT, admin TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS lab_dispatch(
         job TEXT PRIMARY KEY, station TEXT, fingerprint TEXT, admin TEXT, expires INTEGER,
         envelope BLOB, outcome TEXT, completed TEXT, receipt BLOB)""")
+
+
+def completion_state(outcome, completed, receipt):
+    """Missing receipts are permissible only for assignments with no recorded result."""
+    if outcome is None and completed is None and receipt is None:
+        return "pending"
+    if outcome not in ("pass", "review") or not isinstance(completed, str) or not completed or not receipt:
+        return "incomplete"
+    return outcome
 
 
 def enqueue(station, run, private, public, *, store=None):
@@ -61,7 +72,8 @@ def fleet(store=None, live_seconds=300):
         _tables(db)
         db.execute("BEGIN")
         state = read_state(db)
-        contacts = {r["station"]: dict(r) for r in db.execute("SELECT * FROM lab_contacts")}
+        contacts = {r["station"]: dict(r) for r in db.execute("""SELECT c.*, p.admin FROM lab_contacts c
+            LEFT JOIN lab_contact_pins p ON c.station=p.station AND c.fingerprint=p.fingerprint""")}
         stations = []
         for station, key in state.get("stations", {}).items():
             row = contacts.get(station, {})
@@ -76,13 +88,16 @@ def fleet(store=None, live_seconds=300):
                     age = None
                 live = "live" if age is not None and age <= live_seconds else "stale"
                 drift = row.get("policy") != state.get("head") if row.get("policy") else None
-            stations.append(dict(station=station, key=key, last_contact=seen, live=live,
+            admin_pin = "unknown"
+            if seen and row.get("admin"):
+                admin_pin = "matches" if row["admin"] == state["administrator"] else "differs"
+            stations.append(dict(station=station, key=key, last_contact=seen, live=live, reported_admin_pin=admin_pin,
                                  policy_head_at_contact=row.get("policy") if seen else None,
-                                 policy_drift=drift))
+                                 server_policy_changed_since_contact=drift, policy_drift=drift))
         jobs = []
         for row in db.execute("SELECT * FROM lab_dispatch ORDER BY rowid DESC LIMIT 500"):
-            status = row["outcome"]
-            if not status:
+            status = completion_state(row["outcome"], row["completed"], row["receipt"])
+            if status == "pending":
                 if state["stations"].get(row["station"]) != row["fingerprint"] or state["administrator"] != row["admin"]:
                     status = "superseded"
                 else:
@@ -92,7 +107,9 @@ def fleet(store=None, live_seconds=300):
                              status=status, completed=row["completed"], expires=row["expires"]))
     return {"stations": stations, "jobs": jobs, "policy_head": state.get("head"),
             "live_window_seconds": live_seconds,
-            "scope": "Live means a recorded contact within the window, not proof of availability."}
+            "scope": ("Live means recent contact, not proof of availability. Policy drift tracks server changes "
+                      "since contact. The administrator pin comparison uses the workstation's last declaration. "
+                      "Neither establishes applied policy. Use snapshot verification for signed results.")}
 
 
 def exchange(store, keys, peer, message):
@@ -105,6 +122,9 @@ def exchange(store, keys, peer, message):
     if ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii").strip()) != peer:
         raise ValueError("Unrecognized workstation certificate")
     fingerprint = public_id(public.read_bytes())
+    pin = message.get("admin_pin")
+    if pin is not None and (not isinstance(pin, str) or len(pin) != 64 or any(c not in "0123456789abcdef" for c in pin)):
+        raise ValueError("Invalid administrator pin fingerprint")
     action = message["action"]
     if action == "report":
         report = message["report"]
@@ -122,10 +142,14 @@ def exchange(store, keys, peer, message):
             raise ValueError("Active enrollment required")
         _tables(db)
         db.execute("INSERT OR REPLACE INTO lab_contacts VALUES(?,?,?,?)", (station, fingerprint, utc_now(), state["head"]))
+        db.execute("INSERT OR REPLACE INTO lab_contact_pins VALUES(?,?,?)", (station, fingerprint, pin))
         response = {"station": station, "head": state["head"], "status": "accepted"}
+        if action == "poll" and pin is not None and pin != state["administrator"]:
+            return {"station": station, "status": "pin_mismatch"}
         if action == "poll":
             row = db.execute("""SELECT envelope FROM lab_dispatch WHERE station=? AND fingerprint=?
-                AND admin=? AND outcome IS NULL AND expires>? ORDER BY rowid LIMIT 1""",
+                AND admin=? AND outcome IS NULL AND completed IS NULL AND receipt IS NULL
+                AND expires>? ORDER BY rowid LIMIT 1""",
                 (station, fingerprint, state["administrator"], int(time.time()))).fetchone()
             if row:
                 response["assignment"] = json.loads(row[0])
@@ -136,6 +160,7 @@ def exchange(store, keys, peer, message):
                 raise ValueError("Receipt signer mismatch")
             row = db.execute("SELECT * FROM lab_dispatch WHERE station=? AND job=?", (station, result["job"])).fetchone()
             if (not row or row["fingerprint"] != fingerprint or row["admin"] != state["administrator"]
+                    or completion_state(row["outcome"], row["completed"], row["receipt"]) == "incomplete"
                     or result["schema"] != RESULT or result["station"] != station
                     or result["request_sha256"] != hashlib.sha256(row["envelope"]).hexdigest()
                     or result["status"] not in ("pass", "review")):
@@ -235,12 +260,15 @@ def sync(host, port, context, station, *, report=None, admin=None, private=None,
         lab_roles.require("Execute")
         if not all((admin, private, public)):
             raise ValueError("Explicit approval requires administrator pin and station signing pair")
+    pin = public_id(admin.read_bytes()) if admin else None
 
     def request(action, **values):
         with socket.create_connection((host, port), timeout=20) as client:
             with context.wrap_socket(client, server_hostname=host) as sock:
-                _send(sock, dict(station=station, action=action, **values))
+                _send(sock, dict(station=station, action=action, admin_pin=pin, **values))
                 response = _read(sock)
+        if response.get("status") == "pin_mismatch":
+            raise ValueError("Administrator pin differs. Check the current key independently.")
         if response.get("status") != "accepted" or response.get("station") != station:
             raise ValueError("Lab rejected request. Check enrollment, keys and report sequence.")
         return response
@@ -266,16 +294,8 @@ def sync(host, port, context, station, *, report=None, admin=None, private=None,
     raw = canonical(assignment)
     job = assignment["request"]["job"]
     # If the reply was lost, re-send a prior completion without executing a second scrub.
-    with store.connect() as db:
-        prior = None
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='lab_claims'").fetchone():
-            prior = db.execute("SELECT * FROM lab_claims WHERE job=?", (job,)).fetchone()
-    if prior:
-        if (prior["request"] != raw or prior["admin"] != public_id(admin.read_bytes())
-                or prior["status"] not in ("pass", "review") or assignment["request"]["station"] != station):
-            raise ValueError("Incomplete or inconsistent previous claim needs review")
-        status = prior["status"]
-    else:
+    status = previous_outcome(store, station, assignment, admin, public)
+    if status is None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "request"
             path.write_bytes(raw)

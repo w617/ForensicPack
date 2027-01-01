@@ -155,6 +155,7 @@ def write_package_sidecars(
         "case_name": item_path.name,
         "source_item": str(item_path),
         "archive_format": config.archive_fmt,
+        **({"archive_encryption": "7z-aes256-headers"} if config.protected_7z else {}),
         "compression_setting": config.compress_level_label,
         "archive_parts": archive_part_hashes,
         "content_verification": content_verify,

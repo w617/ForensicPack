@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Keep the glibc baseline compatible with Ubuntu 24.04 and Debian 13.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -24,13 +25,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Verify signed rclone release and stage native helper
+        run: python scripts/stage_rclone.py
       - name: Install pinned dependencies
         run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt -r requirements-token.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Generate Windows file properties
+        if: runner.os == 'Windows'
+        run: python scripts/windows_version.py
       - name: Build independent recipient verifier
         run: >-
           python -m PyInstaller --noconfirm --onedir --name ForensicPackVerifier
+          --add-data release_version.txt:.
+          ${{ runner.os == 'Windows' && '--version-file build/ForensicPackVerifier.version' || '' }}
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           recipient_verify.py
       - name: Verify command startup
@@ -42,27 +50,78 @@ jobs:
           fi
       - name: Build desktop application on Windows
         if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm ForensicPack.spec
+        run: |
+          python -m PyInstaller --noconfirm ForensicPack.spec
+          python scripts/stage_rclone.py --check-tools dist/ForensicPack/_internal/tools
       - name: Build desktop application on Linux and macOS
         if: runner.os != 'Windows'
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed --name ForensicPack
           --add-data assets:assets --add-data release_version.txt:.
+          --add-binary build/rclone-tools/rclone:tools --add-data build/rclone-tools/rclone-LICENSE.txt:tools
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           forensicpack.py
       - name: Build standard-user single-file Windows application
         if: runner.os == 'Windows'
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed --name ForensicPackPortable
+          --version-file build/ForensicPackPortable.version
           --icon assets/forensicpack_icon.ico --add-data assets:assets --add-data release_version.txt:.
+          --add-binary build/rclone-tools/rclone.exe:tools --add-data build/rclone-tools/rclone-LICENSE.txt:tools
+          --upx-exclude rclone.exe
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           --collect-all tkinterdnd2 --collect-all reportlab forensicpack.py
       - name: Check packaged case creation, independent verification and damage detection
         run: python scripts/check_native.py dist
       - name: Assemble native bundle and SHA-256
         run: python scripts/package_native.py dist bundles
+      - name: Exercise shipped transfers and scheduler against isolated local services
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install "moto[server]==5.2.7" pyftpdlib==2.2.0 pyOpenSSL==26.5.1
+          export PATH="$PWD/dist/ForensicPack/_internal/tools:$PATH"
+          export FP_TEST_PACKAGED_CLI="$PWD/dist/ForensicPack/ForensicPack"
+          test "$(command -v rclone)" = "$PWD/dist/ForensicPack/_internal/tools/rclone"
+          command -v ssh-keygen && command -v openssl
+          python -c 'from moto.server import create_backend_app'
+          python -m pytest -q test_vault.py::test_loopback_sftp test_vault.py::test_loopback_s3 test_ftp_loopback.py test_transfer_recovery.py::test_ftps_pending_chunk_real_readback test_destination_loopback.py --junitxml=build/loopback.xml
+          python -c 'import xml.etree.ElementTree as et; assert len(et.parse("build/loopback.xml").findall(".//testcase")) == 15 and not et.parse("build/loopback.xml").findall(".//skipped")'
       - uses: actions/upload-artifact@v4
         with:
           name: ForensicPack-development-${{ runner.os }}
           path: src/bundles/
           if-no-files-found: error
+
+  desktop-review:
+    name: Synthetic desktop review
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare isolated display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth fonts-liberation rclone
+          python -m pip install -r src/requirements-dev.txt
+      - name: Exercise native examiner views on a fresh virtual display
+        working-directory: src
+        run: |
+          FP_ISOLATED_XVFB=1 xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python scripts/capture_workspace.py ../desktop-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ForensicPack-synthetic-desktop
+          path: desktop-review/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run display tests
+        working-directory: src
+        run: |
+          xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python -m pytest -q \
+            test_workspace.py test_gui_components.py test_intake_layout.py test_evidence_browser.py \
+            test_performance_chart.py test_enterprise.py test_transfer_profiles.py test_transfers_window.py \
+            test_scheduler_window.py test_schedule_calendar.py test_operations.py test_scheduled_delivery.py \
+            test_pack_field_states.py test_operation_field_states.py test_drive_health_dialog.py

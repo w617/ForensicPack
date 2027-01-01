@@ -91,7 +91,10 @@ def reverify_run(run_id: str, *, archive_dir: Path | None = None, verify_temp_di
             if hash_file(path, ["SHA256"], job_id=0, token=token)["SHA256"] != parts[path.name].upper():
                 raise ValueError(f"Archive SHA256 mismatch: {path.name}")
         fmt = payload["archive_format"]
-        if not verify_archive(first, fmt, callbacks, job_id=0, token=token, password=password):
+        protected = payload.get("archive_encryption") == "7z-aes256-headers"
+        if protected and (fmt != "7z" or len(paths) != 1 or not password):
+            raise ValueError("Protected archive verification requires a single 7z volume and a password")
+        if not protected and not verify_archive(first, fmt, callbacks, job_id=0, token=token, password=password):
             raise ValueError("Archive structural verification failed.")
         records, hashes = [], {}
         for entry in payload["files"]:
@@ -103,7 +106,8 @@ def reverify_run(run_id: str, *, archive_dir: Path | None = None, verify_temp_di
         cfg = JobConfig(source_dir=Path(row["source_path"]), output_dir=root, archive_fmt=fmt,
                         compress_level_label="Normal (5)", split_enabled=first.name.endswith(".001"),
                         split_size_str="", hash_algorithms=["SHA256"], password=password,
-                        delete_source=False, skip_existing=False, verify_temp_dir=verify_temp_dir)
+                        delete_source=False, skip_existing=False, verify_temp_dir=verify_temp_dir,
+                        stream_7z=protected, protected_7z=protected)
         ok, message, count = verify_archive_member_hashes(first, records, hashes, cfg, token, callbacks, 0, embedded=payload.get("embedded_manifest", "legacy"))
         if not ok or count != len(records) or not records:
             raise ValueError(message)

@@ -5,6 +5,7 @@ import math
 from engine import ARCHIVE_FORMATS, COMPRESSION_LEVELS, HASH_NAMES
 from gui_components.themes import theme
 from gui_components.common import FONT_MAIN, FONT_HEAD
+from gui_components.design import SMALL
 
 def register_mutable(app, widget, enabled_state="normal", disabled_state="disabled"):
     from gui_state import WidgetStateBinding
@@ -98,13 +99,13 @@ def build_paths_panel(app, parent):
     app._selected_items_var = tk.StringVar()
     app._update_selected_items_label()
     
-    app._selected_lbl = tk.Label(inner, textvariable=app._selected_items_var, fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left")
+    app._selected_lbl = tk.Label(inner, textvariable=app._selected_items_var, fg=theme.FG2, bg=theme.BG2, font=SMALL, wraplength=420, justify="left")
     app._selected_lbl.pack(anchor="w", pady=(4, 0))
     
     app._desc_lbl1 = tk.Label(
         inner,
         text="Basic step 1: choose source/output, then optionally scan and pick specific direct children to process.",
-        fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left"
+        fg=theme.FG2, bg=theme.BG2, font=SMALL, wraplength=420, justify="left"
     )
     app._desc_lbl1.pack(anchor="w", pady=(4, 0))
 
@@ -135,7 +136,7 @@ def build_archive_panel(app, parent):
     level_cb.pack(side="left")
     register_mutable(app, level_cb, enabled_state="readonly", disabled_state="disabled")
 
-    app._desc_lbl2 = tk.Label(inner, text="Basic step 2: choose archive format and compression. Advanced behavior is below.", fg=theme.FG2, bg=theme.BG2, font=("Segoe UI", 9), wraplength=420, justify="left")
+    app._desc_lbl2 = tk.Label(inner, text="Basic step 2: choose archive format and compression. Advanced behavior is below.", fg=theme.FG2, bg=theme.BG2, font=SMALL, wraplength=420, justify="left")
     app._desc_lbl2.pack(anchor="w", pady=(4, 8))
 
 

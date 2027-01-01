@@ -1,6 +1,7 @@
 """UTC calendar of recorded next runs. No predictions about job duration."""
 import calendar
 import datetime as dt
+import json
 import sqlite3
 import tkinter as tk
 from collections import Counter
@@ -11,6 +12,19 @@ from local_schedule import schedule
 from operations import operations
 
 
+def frequency(job):
+    """The interval column is only authoritative for legacy and custom jobs."""
+    cadence = json.loads(job["settings"]).get("cadence", "custom")
+    if cadence in {"daily", "weekly", "monthly"}:
+        return cadence.capitalize()
+    if cadence != "custom":
+        return "Review"
+    seconds = int(job["period"])
+    for scale, unit in ((86400, "d"), (3600, "h"), (60, "min"), (1, "s")):
+        if not seconds % scale:
+            return f"Every {seconds // scale} {unit}"
+
+
 def calendar_window(parent):
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Schedule calendar")
@@ -19,7 +33,7 @@ def calendar_window(parent):
     panel.pack(fill="both", expand=True)
     top = ttk.Frame(panel)
     top.pack(fill="x")
-    title = ttk.Label(top, font=("Segoe UI", 16, "bold"))
+    title = ttk.Label(top, style="Title.TLabel")
     title.pack(side="left")
     notice = ttk.Label(panel, wraplength=870)
     notice.pack(fill="x", pady=8)
@@ -33,8 +47,8 @@ def calendar_window(parent):
     controls.pack(fill="x", pady=10)
     area = ttk.Frame(panel)
     area.pack(fill="both", expand=True)
-    tree = ttk.Treeview(area, columns=("Name", "Next due (UTC)", "State", "Interval", "Last result"),
-                        show="headings", selectmode="browse", height=6)
+    tree = ttk.Treeview(area, columns=("Name", "Next due (UTC)", "State", "Frequency", "Last result"),
+                        show="headings", selectmode="browse", height=6, style="Runs.Treeview")
     for col, width in zip(tree["columns"], [220, 180, 110, 100, 130]):
         tree.heading(col, text=col, anchor="w")
         tree.column(col, width=width, anchor="w")
@@ -48,7 +62,6 @@ def calendar_window(parent):
     rows = {}
 
     def refresh():
-        import json
         tree.delete(*tree.get_children())
         rows.clear()
         for widget in grid.winfo_children()[7:]:
@@ -65,7 +78,7 @@ def calendar_window(parent):
                     continue
                 outcome = json.loads(job["result"]).get("status", "—")
                 item = tree.insert("", "end", values=(job["name"], due.strftime("%Y-%m-%d %H:%M:%S"),
-                                                     job["state"], str(job["period"]) + " s", outcome))
+                                                     job["state"], frequency(job), outcome))
                 rows[item] = job
             scope = selected.isoformat() if selected else "All dates"
             notice.configure(text=f"{scope}   •   {len(rows)} schedules   •   Counts show enabled next runs only. "

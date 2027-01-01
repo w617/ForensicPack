@@ -1,16 +1,15 @@
 name: Release Windows EXE
 
-# Version or release-note changes on main publish the corresponding release automatically.
+# Version branches stage drafts; matching tags can publish. Main integration never publishes.
 on:
   push:
     branches:
-      - "main"
+      - "release/v*"
     tags:
       - "v*"
     paths:
       - "src/release_version.txt"
       - "RELEASE_NOTES.md"
-      - ".github/workflows/release-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -22,18 +21,18 @@ concurrency:
 
 jobs:
   build-and-release:
+    if: startsWith(github.ref, 'refs/heads/release/v') || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-    env:
-      RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: src/requirements-dev.txt
 
@@ -41,17 +40,23 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content "src/release_version.txt" -Raw).Trim()
-          if (-not $version) { throw "Release version not found in src/release_version.txt" }
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid release version" }
           $releaseTag = "v$version"
-          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne $releaseTag) {
-            throw "Tag ${{ github.ref_name }} does not match application version $version"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne $releaseTag) {
+            throw "Tag does not match application version $version"
+          }
+          if ($env:GITHUB_REF -like "refs/heads/release/*" -and $env:GITHUB_REF_NAME -ne "release/$releaseTag") {
+            throw "Release branch does not match the application version"
+          }
+          if ((Get-Content RELEASE_NOTES.md -First 1) -ne "# ForensicPack $releaseTag") {
+            throw "Release notes version mismatch"
           }
           "RELEASE_TAG=$releaseTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build executable and run tests
         shell: pwsh
         working-directory: src
-        run: ./scripts/build_windows.ps1
+        run: ./scripts/build_windows.ps1 -IncludePortable
 
       - name: Smoke launch packaged executable
         shell: pwsh
@@ -79,7 +84,16 @@ jobs:
         shell: pwsh
         run: |
           $artifactName = "ForensicPack-${{ env.RELEASE_TAG }}-windows"
-          Compress-Archive -Path "src/dist/ForensicPack/*" -DestinationPath "$artifactName.zip" -Force
+          $package = "src/dist/ForensicPack"
+          New-Item -ItemType Directory "$package/Portable" | Out-Null
+          Copy-Item "src/dist/ForensicPackPortable.exe" "$package/Portable/"
+          Copy-Item "src/dist/ForensicPackVerifier" "$package/ForensicPackVerifier" -Recurse
+          Copy-Item LICENSE.txt, RELEASE_NOTES.md, docs/TRANSFERS_AND_SCHEDULING.md "$package/"
+          & "src/.venv-build/Scripts/python.exe" -c "from importlib.metadata import distribution; import shutil; d=distribution('python-pkcs11'); f,=[p for p in d.files if p.name=='LICENSE' and '.dist-info' in str(p)]; shutil.copyfile(d.locate_file(f), 'src/dist/ForensicPack/python-pkcs11-LICENSE.txt')"
+          if ($LASTEXITCODE -ne 0) { throw "Dependency license missing" }
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $package).Path, (Join-Path $PWD "$artifactName.zip"))
+          python -m zipfile --test "$artifactName.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Windows ZIP validation failed" }
           $hash = (Get-FileHash "$artifactName.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $artifactName.zip" | Out-File "$artifactName.zip.sha256" -Encoding ascii
           "ARTIFACT_PATH=$artifactName.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -87,18 +101,30 @@ jobs:
           "SBOM_PATH=ForensicPack-${{ env.RELEASE_TAG }}-sbom.cdx.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Sign release checksum
-        if: env.RELEASE_SIGNING_KEY_B64 != ''
+        env:
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
+        shell: pwsh
+        working-directory: src
+        run: |
+          if (-not $env:RELEASE_SIGNING_KEY_B64) { exit 0 }
+          $keyPath = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
+          try {
+            [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
+            Remove-Item Env:RELEASE_SIGNING_KEY_B64
+            .\.venv-build\Scripts\python.exe forensicpack.py sign-release --archive "../$env:ARTIFACT_PATH" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
+            if ($LASTEXITCODE -ne 0) { throw "Release checksum signing failed" }
+          } finally {
+            if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Force }
+          }
+          "SIGNATURE_PATH=$env:ARTIFACT_PATH.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify detached signature against the repository release key
+        if: env.SIGNATURE_PATH != ''
+        working-directory: src
         shell: pwsh
         run: |
-          $keyPath = Join-Path $env:RUNNER_TEMP "release-signing.key"
-          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:RELEASE_SIGNING_KEY_B64))
-          Push-Location src
-          try {
-            .\.venv-build\Scripts\python.exe forensicpack.py sign-release --archive "../${{ env.ARTIFACT_PATH }}" --trusted-public-key "../release-keys/release-signing.pem" --signing-key "$keyPath"
-            if ($LASTEXITCODE -ne 0) { throw "Release checksum signing failed" }
-          } finally { Pop-Location }
-          "SIGNATURE_PATH=${{ env.ARTIFACT_PATH }}.sha256.sig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Remove-Item $keyPath -Force
+          .\.venv-build\Scripts\python.exe forensicpack.py check-release --archive "../$env:ARTIFACT_PATH" --trusted-public-key "../release-keys/release-signing.pem"
+          if ($LASTEXITCODE -ne 0) { throw "Detached verification failed" }
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -108,8 +134,22 @@ jobs:
             ${{ env.ARTIFACT_PATH }}
             ${{ env.CHECKSUM_PATH }}
             ${{ env.SBOM_PATH }}
+            ${{ env.SIGNATURE_PATH }}
+            release-keys/release-signing.pem
+
+      - name: Stage a new draft for a version branch
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @($env:ARTIFACT_PATH, $env:CHECKSUM_PATH, $env:SBOM_PATH, "release-keys/release-signing.pem")
+          if ($env:SIGNATURE_PATH) { $files += $env:SIGNATURE_PATH }
+          gh release create $env:RELEASE_TAG @files --draft --target $env:GITHUB_SHA --title "ForensicPack $env:RELEASE_TAG" --notes-file RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Draft creation failed" }
 
       - name: Publish GitHub release assets
+        if: "!startsWith(github.ref, 'refs/heads/release/v')"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -124,7 +164,7 @@ jobs:
             release-keys/release-signing.pem
 
       - name: Publish signed release checksum
-        if: env.RELEASE_SIGNING_KEY_B64 != ''
+        if: "!startsWith(github.ref, 'refs/heads/release/v') && env.SIGNATURE_PATH != ''"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}

@@ -31,6 +31,11 @@ def layout(db, transfer_id, run, remote, row, volumes, create):
         return None
     if entry["binding"] != binding:
         raise ValueError("Chunked transfer does not match the retained package or remote")
+    # A serial uploader can have one unverified write outstanding. Keep this
+    # separate from the verified map, including for pre-upgrade transfers.
+    db.execute("""CREATE TABLE IF NOT EXISTS remote_pending_chunks(
+        id TEXT PRIMARY KEY, volume INTEGER NOT NULL, part INTEGER NOT NULL,
+        object_id TEXT NOT NULL, sha TEXT NOT NULL)""")
     sizes = json.loads(entry["sizes"])
     if len(sizes) != len(volumes) or any(type(n) is not int or n <= 0 for n in sizes):
         raise ValueError("Invalid chunk layout")
@@ -53,19 +58,40 @@ def _write_part(source, path, offset, length):
     return digest(path)
 
 
+def read_if_present(transfer, key, path):
+    """Only a definite missing key permits a create-only retry under the same name."""
+    try:
+        transfer(key, path)
+    except (FileNotFoundError, KeyError) as exc:
+        # Mapping-backed transports signal absence with the exact object key.
+        if isinstance(exc, KeyError) and exc.args != (key,):
+            raise
+        if path.exists() or path.is_symlink():
+            raise ValueError("Interrupted remote readback. Review before retrying.") from exc
+        return False
+    return True
+
+
 def process_volume(store, transfer, record, volume, size, source, target, expected, scratch, *, upload, restore, mapping=None):
-    """Retry only uncommitted blocks, re-reading every committed object."""
+    """Read every checkpoint and reconcile a pending write before creating any new objects."""
     transfer_id = record["id"]
     whole = hashlib.sha256()
     part = scratch / "chunk"
+    pending = None
     if mapping is not None:
         if upload:
             raise ValueError("Portable recovery is read-only")
         known = dict(enumerate(mapping))
     else:
         with store.connect() as db:
+            db.execute("BEGIN")
             known = {r["part"]: r for r in db.execute(
                 "SELECT * FROM remote_chunks WHERE id=? AND volume=?", (transfer_id, volume))}
+            pending = db.execute("SELECT * FROM remote_pending_chunks WHERE id=? AND volume=?",
+                                 (transfer_id, volume)).fetchone()
+        if (set(known) != set(range(len(known))) or len(known) > (size + BLOCK - 1) // BLOCK
+                or (pending and (pending["part"] != len(known) or pending["part"] * BLOCK >= size))):
+            raise ValueError("Inconsistent remote chunk checkpoints. Inspect transfer history.")
     if upload and len(known) < (size + BLOCK - 1) // BLOCK:
         if _identity(source)[3] != size or digest(source) != expected:
             raise ValueError("Local source changed before chunk upload")
@@ -73,20 +99,32 @@ def process_volume(store, transfer, record, volume, size, source, target, expect
         for index, offset in enumerate(range(0, size, BLOCK)):
             length = min(BLOCK, size - offset)
             prior = known.get(index)
-            if prior is None:
+            intent = pending if pending and pending["part"] == index else None
+            checkpoint = prior or intent
+            if checkpoint is None:
                 if not upload:
                     raise ValueError("Missing remote chunk checkpoint")
                 object_id = uuid.uuid4().hex
                 sha = _write_part(source, part, offset, length)
+                with store.connect() as db:
+                    db.execute("INSERT INTO remote_pending_chunks VALUES(?,?,?,?,?)",
+                               (transfer_id, volume, index, object_id, sha))
             else:
-                object_id, sha = prior["object_id"], prior["sha"]
-                if not re.fullmatch("[0-9a-f]{32}", object_id):
-                    raise ValueError("Invalid chunk object identifier")
+                object_id, sha = checkpoint["object_id"], checkpoint["sha"]
+                if not re.fullmatch("[0-9a-f]{32}", object_id) or not re.fullmatch("[0-9a-f]{64}", sha):
+                    raise ValueError("Invalid chunk identifier or digest")
             key = f"{record['remote']}/{transfer_id}/chunks/{object_id}"
-            if prior is None:
-                transfer(part, key)
-                part.unlink()
-            transfer(key, part)
+            if intent and upload:
+                present = read_if_present(transfer, key, part)
+                if not present and _write_part(source, part, offset, length) != sha:
+                    raise ValueError("Source does not match the pending chunk digest")
+            else:
+                present = False
+            if not present:
+                if prior is None and upload:
+                    transfer(part, key)
+                    part.unlink()
+                transfer(key, part)
             if _identity(part)[3] != length:
                 raise ValueError("Remote chunk length mismatch")
             check = hashlib.sha256()
@@ -99,8 +137,12 @@ def process_volume(store, transfer, record, volume, size, source, target, expect
             if check.hexdigest() != sha:
                 raise ValueError("Remote chunk SHA-256 mismatch")
             part.unlink()
-            if prior is None:
+            if prior is None and upload:
                 with store.connect() as db:
+                    if not db.execute("""DELETE FROM remote_pending_chunks
+                            WHERE id=? AND volume=? AND part=? AND object_id=? AND sha=?""",
+                                      (transfer_id, volume, index, object_id, sha)).rowcount:
+                        raise ValueError("Chunk checkpoint changed during readback")
                     db.execute("INSERT INTO remote_chunks VALUES(?,?,?,?,?)",
                                (transfer_id, volume, index, object_id, sha))
             record["checked_bytes"] += length

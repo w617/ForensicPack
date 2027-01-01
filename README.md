@@ -11,8 +11,6 @@
   <p><strong><a href="https://github.com/w617/ForensicPack/releases/download/v2.6.0/ForensicPack-v2.6.0-windows.zip">Download for Windows</a></strong> &nbsp;·&nbsp; <a href="https://github.com/w617/ForensicPack/releases/latest">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/w617/ForensicPack/tree/v2.6.0">v2.6.0 source</a> &nbsp;·&nbsp; <a href="docs/README.md">Documentation</a></p>
 </div>
 
-> **Source:** the default branch retains the earlier v2.4.0 implementation. Use the [v2.6.0 tag](https://github.com/w617/ForensicPack/tree/v2.6.0) for the released source or the [development branch](https://github.com/w617/ForensicPack/tree/dev/forensicpack-integrity) for active work.
-
 [![ForensicPack v2.6.0 dashboard showing verified evidence, a failed recheck and system resources](docs/images/dashboard.png)](docs/images/dashboard.png)
 
 <sub>ForensicPack v2.6.0 on Linux with synthetic evidence. <a href="docs/SCREENSHOTS.md">View the desktop gallery.</a></sub>

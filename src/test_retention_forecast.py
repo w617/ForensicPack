@@ -1,12 +1,13 @@
 """Report-only retention review and dry-run tier forecasting tests."""
 import datetime as dt
 import json
-import types
+from pathlib import Path
 
 import pytest
 
+from cli import build_parser, run_cli
 from history import HistoryStore, utc_now
-from lifecycle import retention_report, set_policy
+from lifecycle import retirement_guard, retention_report, set_policy
 
 
 def seed(db, run_id, case_id, size):
@@ -57,21 +58,42 @@ def test_retention_report_cli(tmp_path, monkeypatch, capsys):
     assert payload["cases"][0]["case"] == "CASE1" and payload["cases"][0]["status"] == "no-policy"
 
 
-def tier_config(tmp_path, case="DEMO"):
-    args = types.SimpleNamespace(case_id=case, run=None, watch=None, warm_after=0, cold_after=1)
+def test_hold_variants_and_undated_release(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path))
+    db = HistoryStore()
+    seed(db, "r1", "Case-A", 42)
+    seed(db, "r2", "Case-B", 43)
+    seed(db, "r3", "Case-C", 44)
+    for case, hold, date in (("CASE-A", "on", ""), ("case-a", "off", "2000-01-01"),
+                             ("case-b", "off", "2099-01-01"), ("CASE-B", "off", "2000-01-01"),
+                             ("Case-C", "on", ""), ("Case-C", "off", "")):
+        args = ["set-case-policy", "--case-id", case, "--hold", hold, "--reason", "test"]
+        assert run_cli(args + (["--retain-until", date] if date else [])) == 0
+    capsys.readouterr()
+    assert run_cli(["retention-report"]) == 0
+    cases = {item["case"]: item for item in json.loads(capsys.readouterr().out)["cases"]}
+    assert cases["Case-A"]["hold"] and cases["Case-A"]["status"] == "held"
+    assert cases["Case-B"]["status"] == "retained" and cases["Case-B"]["retain_until"] == "2099-01-01"
+    assert cases["Case-C"]["status"] == "released" and cases["Case-C"]["recommendation"] == "review"
+    for case, entry in cases.items():
+        with retirement_guard(case, store=db) as block:
+            assert bool(block) == (entry["recommendation"] == "retain")
+
+
+def tier_args(tmp_path, case="DEMO", **roots):
+    args = ["--case-id", case, "--warm-after", "0", "--cold-after", "1"]
     for tier in ("hot", "warm", "cold"):
-        root = tmp_path / tier
-        root.mkdir()
+        root = roots.get(tier, tmp_path / tier)
+        root.mkdir(parents=True, exist_ok=True)
         (root / ".forensicpack-media").write_text(tier)
-        setattr(args, tier, (str(root), tier))
-    from tier_storage import tier_plan
-    return tier_plan(args)
+        args.extend(["--" + tier, str(root), tier])
+    return args
 
 
 def test_tier_forecast_and_dry_run(tmp_path, monkeypatch):
     import engine
     from test_hardening_core import config_for, callbacks
-    from tier_storage import advance, forecast
+    from tier_storage import advance, forecast, tier_plan
     monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
     source = tmp_path / "source"
     source.mkdir()
@@ -80,9 +102,9 @@ def test_tier_forecast_and_dry_run(tmp_path, monkeypatch):
                                 case_metadata={"Case ID": "DEMO"}), callbacks())[0]
     assert result.content_verify == "PASS"
     store = HistoryStore()
-    config = tier_config(tmp_path)
+    config = tier_plan(build_parser().parse_args(["tier-forecast", *tier_args(tmp_path)]))
     plan = forecast(config, store)
-    assert plan["status"] == "pass" and plan["dry_run"] if "dry_run" in plan else True
+    assert plan["status"] == "pass" and plan["dry_run"]
     assert {row["tier"] for row in plan["tiers"]} == {"hot", "warm"}
     assert all(row["planned_bytes"] > 0 and row["sufficient"] for row in plan["tiers"])
     assert not list((tmp_path / "hot").glob("fp-*"))
@@ -93,3 +115,117 @@ def test_tier_forecast_and_dry_run(tmp_path, monkeypatch):
     assert [item["status"] for item in real["results"]] == ["verified", "verified"]
     again = forecast(config, store)
     assert all(row["planned_bytes"] == 0 for row in again["tiers"])
+
+
+def pack(tmp_path, name, case="DEMO"):
+    import engine
+    from test_hardening_core import config_for, callbacks
+    source = tmp_path / name
+    item = source / "evidence"
+    item.mkdir(parents=True, exist_ok=True)
+    (item / "original").write_text(name)
+    config = config_for(source, tmp_path / ("out-" + name), case_metadata={"Case ID": case})
+    result, = engine.run_session(config, callbacks())
+    assert result.content_verify == "PASS"
+    return result
+
+
+@pytest.mark.parametrize("case", ["DEMO", "OTHER"])
+def test_preflight_protects_every_source_before_any_placement(tmp_path, monkeypatch, capsys, case):
+    from tier_storage import place, replicate
+    from vault import vault
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    db = HistoryStore()
+    set_policy(case, True, "", "hold")
+    item = tmp_path / "A/evidence"
+    medium = item / "warm"
+    args = tier_args(tmp_path, warm=medium)
+    a = pack(tmp_path, "A", case)
+    b = pack(tmp_path, "B")
+    before = {p: p.read_bytes() for p in item.rglob("*") if p.is_file()}
+    capsys.readouterr()
+    assert run_cli(["tier-forecast", *args]) == 1
+    assert "overlaps" in capsys.readouterr().out
+    assert run_cli(["schedule", "tiering", "--name", "protect", *args]) == 0
+    assert run_cli(["schedule", "tick"]) == 1
+    with db.connect() as conn:
+        assert conn.execute("SELECT state FROM local_schedule WHERE name='protect'").fetchone()[0] == "paused"
+    with pytest.raises(ValueError, match="overlaps"):
+        place(b.run_id, "warm", medium, "warm", 0)
+    with pytest.raises(ValueError, match="overlaps"):
+        vault(b.run_id, medium)
+    result = replicate(dict(run=[b.run_id, a.run_id], tier="warm", root=medium, media="warm", days=0))
+    assert result["status"] == "review" and all(r["status"] == "review" for r in result["results"])
+    assert not list((tmp_path / "hot").glob("fp-*"))
+    assert not list(medium.glob("fp-*"))
+    assert before == {p: p.read_bytes() for p in item.rglob("*") if p.is_file()}
+
+
+def test_preexisting_target_cannot_contain_evidence(tmp_path, monkeypatch):
+    from tier_storage import place
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    db = HistoryStore()
+    result = pack(tmp_path, "B")
+    root = tmp_path / "store"
+    target = root / ("fp-" + db.get(result.run_id)["manifest_sha256"].lower())
+    target.mkdir(parents=True)
+    (root / ".forensicpack-media").write_text("media")
+    with db.connect() as conn:
+        conn.execute("""INSERT INTO runs(run_id, started_utc, case_name, run_dir, source_path, status)
+                        VALUES ('other', ?, 'other', ?, ?, 'running/incomplete')""",
+                     (utc_now(), str(tmp_path / "state/run"), str(target)))
+    with pytest.raises(ValueError, match="overlaps"):
+        place(result.run_id, "cold", root, "media", 0)
+    assert not list(target.iterdir())
+
+
+def test_cli_forecast_and_copy_refuse_cumulative_shortage(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    import shutil
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    sizes = [Path(pack(tmp_path, name).archive_path).stat().st_size for name in ("A", "B")]
+    args = tier_args(tmp_path)
+    capsys.readouterr()
+    assert run_cli(["tier-forecast", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
+    monkeypatch.setattr(shutil, "disk_usage", lambda root: SimpleNamespace(free=max(sizes)))
+    assert run_cli(["tier-forecast", *args]) == 1
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["status"] == "review" and len(plan["tiers"]) == 2
+    assert all(not row["sufficient"] and row["remaining"] == -min(sizes) for row in plan["tiers"])
+    assert run_cli(["schedule", "tiering", "--name", "capacity", *args]) == 0
+    assert run_cli(["schedule", "tick"]) == 1
+    assert not list(tmp_path.glob("*/fp-*"))
+
+
+def test_newest_failure_at_same_timestamp_blocks_placement(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    result = pack(tmp_path, "A")
+    with HistoryStore().connect() as conn:
+        now = utc_now()
+        conn.executemany("INSERT INTO verification_events VALUES (?,?,?,?,?)",
+                         [(name, result.run_id, now, name, "") for name in ("pass", "failed")])
+    assert run_cli(["schedule", "tiering", "--name", "tie", *tier_args(tmp_path)]) == 0
+    assert run_cli(["schedule", "tick"]) == 1
+    assert not list(tmp_path.glob("*/fp-*"))
+
+
+def test_source_enrolled_during_planning_blocks_all_copies(tmp_path, monkeypatch):
+    import tier_storage
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    pack(tmp_path, "A")
+    args = tier_args(tmp_path)
+    assert run_cli(["schedule", "tiering", "--name", "concurrent", *args]) == 0
+    digest = tier_storage.digest
+
+    def record_run(path):
+        monkeypatch.setattr(tier_storage, "digest", digest)
+        with HistoryStore().connect() as conn:
+            conn.execute("""INSERT INTO runs(run_id,started_utc,case_name,run_dir,source_path,status)
+                            VALUES ('new', ?, 'different', ?, ?, 'running/incomplete')""",
+                         (utc_now(), str(tmp_path / "state/new"), str(tmp_path / "warm")))
+        return digest(path)
+
+    monkeypatch.setattr(tier_storage, "digest", record_run)
+    assert run_cli(["schedule", "tick"]) == 1
+    assert not list(tmp_path.glob("*/fp-*"))

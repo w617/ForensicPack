@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.6.0 — 01-Jan-2027 — Drive Health Center and desktop redesign
+
+- Check source and destination health before packaging. Show available SMART data, wear, temperature and history. Preserve unknown readings and stop on critical findings by default.
+- Add read-only drive checks to the desktop and CLI. Include health findings in session reports.
+- Separate initial verification from later rechecks. Improve dashboard search, paging, history and compact layouts.
+- Show paths, warnings and the action on originals before packaging. Honor Skip and Cancel during verification.
+- Credit [github.com/w617](https://github.com/w617) on the dashboard and in Settings. Include the MIT license offline.
+
+## 2.5.0 — 31-Dec-2026 — Managed delivery and protected scheduled packaging
+
+- Add desktop Transfers and Scheduler views, evidence browsing, custody and performance displays, and conditional editing of optional settings.
+- Add managed SFTP, S3, explicit and implicit FTPS and approved plaintext FTP profiles. Bundle the pinned transfer engine.
+- Add separate list-only and synthetic destination checks, SHA-256 readback, cleanup reporting, local history and stale-profile detection.
+- Add watched-folder encryption, signing, scheduling review, interrupted delivery checkpoints, verification and recovery.
+- Include standard-user and administrator Windows launchers and a standalone verifier. Generate Windows version properties from the packaged release number.
+- Preserve offline packaging and verification. Existing schedules remain unchanged.
+
 ## 2.4.0 — 29-Dec-2026 — Integrity hardening, portable recovery and managed lab
 
 ### Forensic integrity

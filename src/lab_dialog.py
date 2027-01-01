@@ -24,7 +24,7 @@ def lab_dialog(parent, store=None):
     title = tk.StringVar(win)
     summary = tk.StringVar(win)
     state = {}
-    ttk.Label(frame, textvariable=title, font=("Segoe UI", 16, "bold")).grid(row=0, sticky="w")
+    ttk.Label(frame, textvariable=title, style="Title.TLabel").grid(row=0, sticky="w")
     ttk.Label(frame, textvariable=summary, wraplength=850).grid(row=1, sticky="w", pady=6)
     bar = ttk.Frame(frame)
     bar.grid(row=2, sticky="ew", pady=6)
@@ -170,7 +170,7 @@ def fleet_window(parent, store):
     panel = ttk.Frame(win, padding=16)
     panel.pack(fill="both", expand=True)
     summary = tk.StringVar(win)
-    ttk.Label(panel, text="Lab fleet", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+    ttk.Label(panel, text="Lab fleet", style="Title.TLabel").pack(anchor="w")
     ttk.Label(panel, textvariable=summary, wraplength=900).pack(anchor="w", pady=6)
     bar = ttk.Frame(panel)
     bar.pack(fill="x", pady=6)
@@ -182,14 +182,16 @@ def fleet_window(parent, store):
     tabs = ttk.Notebook(panel)
     tabs.pack(fill="both", expand=True)
     trees = []
-    for label, columns in (("Workstations", ("Station", "Live", "Policy", "Last contact UTC",
+    for label, columns in (("Workstations", ("Station", "Live", "Server policy", "Reported admin pin", "Last contact UTC",
                                               "Active key SHA-256")),
                            ("Reported packages", ("Station", "Run", "Status", "Content", "Received UTC")),
                            ("Integrity jobs", ("Station", "Run", "Job", "Result", "Completed UTC"))):
         tree = ttk.Treeview(tabs, columns=columns, show="headings", selectmode="browse", style="Runs.Treeview")
         for name in columns:
             tree.heading(name, text=name, anchor="w")
-            width = 500 if name.startswith("Active") else 220 if name in ("Run", "Job") else 140
+            width = 300 if name.startswith("Active") else 220 if name in ("Run", "Job") else 140
+            if name in ("Live", "Station"):
+                width = 90
             tree.column(name, width=width, minwidth=65, anchor="w")
         trees.append(tree)
         tabs.add(tree, text=label)
@@ -204,8 +206,9 @@ def fleet_window(parent, store):
             messagebox.showinfo("Queue check", "Select a reported package first.", parent=win)
 
     ttk.Button(bar, text="Queue selected package check", command=queue_job).pack(side="right")
-    ttk.Label(panel, text="Contact is a recorded event, not proof of continued availability. "
-              "Displays up to 500 recent jobs. Local records refresh every 30 seconds.").pack(anchor="w", pady=8)
+    ttk.Label(panel, wraplength=915, text="Server policy shows changes since last contact. Pin status compares the "
+              "workstation’s last declared administrator key with the active key. Contact alone cannot confirm "
+              "client trust. Up to 500 recent jobs refresh every 30 seconds.").pack(anchor="w", pady=8)
 
     def refresh():
         previous = [t.selection() for t in trees]
@@ -215,9 +218,11 @@ def fleet_window(parent, store):
             data = fleet(store)
             reports = register(store=store)
             for row in data["stations"]:
-                policy = "n/a" if row["policy_drift"] is None else ("drift" if row["policy_drift"] else "current")
+                changed = row["server_policy_changed_since_contact"]
+                policy = "unknown" if changed is None else ("changed" if changed else "unchanged")
                 trees[0].insert("", "end", iid=row["station"], values=(
-                    row["station"], row["live"], policy, row["last_contact"] or "Never", row["key"]))
+                    row["station"], row["live"], policy, row["reported_admin_pin"],
+                    row["last_contact"] or "Never", row["key"]))
             for row in reports:
                 trees[1].insert("", "end", iid=row["station"] + ":" + row["run"], values=(
                     row["station"], row["run"], row["status"], row["content_check"], row["received"][:19]))
@@ -230,7 +235,7 @@ def fleet_window(parent, store):
             summary.set(f"{len(data['stations'])} enrolled   •   "
                         f"{sum(s['live'] == 'live' for s in data['stations'])} live within "
                         f"{data['live_window_seconds'] // 60} min   •   "
-                        f"{sum(s['policy_drift'] is True for s in data['stations'])} policy drift   •   "
+                        f"{sum(s['reported_admin_pin'] == 'differs' for s in data['stations'])} pin mismatches   •   "
                         f"{len(reports)} reported packages   •   "
                         f"{sum(j['status'] == 'pending' for j in data['jobs'])} pending in recent jobs")
         except ERRORS as exc:

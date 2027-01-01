@@ -2,10 +2,9 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from gui_components.themes import theme
 
-FONT_MAIN = ("Segoe UI", 10)
-FONT_HEAD = ("Segoe UI Semibold", 11)
-FONT_MONO = ("Consolas", 9)
-FONT_TITLE = ("Segoe UI Semibold", 15)
+from gui_components.design import BODY as FONT_MAIN, MONO as FONT_MONO, TITLE as FONT_TITLE, FACE
+
+FONT_HEAD = (FACE, 12, "bold")
 
 class ScrollableFrame(tk.Frame):
     def __init__(self, parent, *args, **kwargs):

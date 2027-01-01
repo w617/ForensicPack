@@ -81,6 +81,39 @@ def test_manifest_declares_scope(tmp_path):
         assert hashlib.sha256(archive.read(name)).hexdigest().upper() == digest
 
 
+@pytest.mark.parametrize("fmt", ["ZIP", "TAR.GZ", "TAR.BZ2"])
+def test_external_manifest_only_round_trip(tmp_path, monkeypatch, fmt):
+    from case_workflow import verify_delivery
+    from recipient_verify import main
+    source, output = tmp_path / "source", tmp_path / "out"
+    source.mkdir()
+    (source / "item").write_bytes(b"retained evidence")
+    result, = engine.run_session(config_for(source, output, archive_fmt=fmt,
+                                            embed_manifest_in_archive=False), callbacks())
+    assert result.status == "success" and result.content_verify == "PASS"
+    manifest = Path(result.external_manifest_json)
+    data = json.loads(manifest.read_bytes())
+    assert data["embedded_manifest"] is None
+    recipient = tmp_path / "recipient"
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(recipient))
+    pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    assert main(["--manifest", str(manifest), "--archive-dir", str(output), "--manifest-sha256", pin]) == 0
+    assert not recipient.exists()
+    other = tmp_path / "other.json"
+    missing = dict(data)
+    del missing["embedded_manifest"]
+    invalid = [json.dumps(missing), json.dumps(data).replace('"embedded_manifest": null',
+               '"embedded_manifest": false, "embedded_manifest": null')]
+    invalid.extend(json.dumps(dict(data, embedded_manifest=v)) for v in ("", False, [], ["", "0" * 64]))
+    data["files"][0]["hashes"]["SHA256"] = "0" * 64
+    invalid.append(json.dumps(data))
+    for raw in invalid:
+        other.write_bytes(raw.encode())
+        with pytest.raises(ValueError):
+            verify_delivery(other, output, hashlib.sha256(other.read_bytes()).hexdigest())
+    assert (source / "item").read_bytes() == b"retained evidence"
+
+
 def test_case_review_and_portable_readback(tmp_path, monkeypatch):
     from case_workflow import complete_case, verify_delivery
     case = tmp_path / "incoming" / "case"

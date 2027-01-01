@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import signal
+import sqlite3
 from pathlib import Path
 
 from engine import (
@@ -59,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     token.add_argument("--trusted-public-key", type=Path, required=True)
     token.add_argument("--output", type=Path, required=True)
     sub.add_parser("gui", help="Launch the GUI")
+    engine = sub.add_parser("transfer-engine", help="Check the local rclone executable without connecting")
+    engine.add_argument("--require-bundled", action="store_true", help="Require a working, packaged rclone")
+    engine.add_argument("--expected-version", help="Require an exact release, for example v1.76.1")
 
     pack = sub.add_parser("pack", help="Run a headless evidence packaging session")
     pack.add_argument("--stream-7z", action="store_true", help="Hash 7z members without disk extraction (single volume)")
@@ -96,7 +100,10 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument("--no-member-hash-verify", action="store_true")
     pack.add_argument("--include-generated-outputs", action="store_true")
     pack.add_argument("--allow-output-collision", action="store_true")
-    pack.add_argument("--no-preflight", action="store_true")
+    pack.add_argument("--no-preflight", action="store_true", help="Skip the space estimate only")
+    from drive_review import POLICIES
+    pack.add_argument("--drive-health-policy", choices=POLICIES, default="stop-on-critical",
+                      help="Always check drives. Stop on critical flags by default, warn only, or require healthy status")
     pack.add_argument("--no-audit-log", action="store_true")
     pack.add_argument("--verify-temp-dir", type=Path, default=None, help="Temporary folder for 7z verification readback.")
     pack.add_argument("--7zip-path", type=Path, default=None)
@@ -215,6 +222,18 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--transfer-id", required=True)
     index.add_argument("--output", type=Path, required=True)
     recovery_arguments(sub.add_parser("chunk-recover", help="Recover archive volumes without sender history"))
+    managed = sub.add_parser("transfer", help="Use a saved SFTP, S3, FTPS or FTP connection")
+    managed.add_argument("action", choices=["test", "test-destination", "test-history", "send", "check", "restore", "resume"],
+                         help="test lists only. test-destination writes, verifies and removes a 16 KiB synthetic object. "
+                              "test-history displays local results.")
+    managed.add_argument("--connection", required=True, help="Name saved in Transfers")
+    managed.add_argument("--run")
+    managed.add_argument("--transfer-id")
+    managed.add_argument("--output", type=Path)
+    managed.add_argument("--chunked", action="store_true")
+    managed.add_argument("--writers-stopped", action="store_true")
+    managed.add_argument("--allow-plaintext-ftp", action="store_true",
+                         help="Allow this operation to use unencrypted FTP, exposing credentials and data")
     for operation in ("remote-send", "remote-restore", "remote-check", "remote-resume"):
         remote = sub.add_parser(operation, help="Verified rclone SFTP/S3 archive transfer")
         remote.add_argument("--run", required=True)
@@ -326,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     service.add_argument("action", choices=["plan", "status", "register"])
     service.add_argument("--apply", action="store_true", help="Register and enable due jobs for the current user")
     timer = sub.add_parser("schedule", help="Local recurring jobs. Stop all runners before acknowledging a crash")
-    timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "pause", "resume", "acknowledge", "tick", "serve"])
+    timer.add_argument("action", choices=["watch", "check-in", "tiering", "scrub", "media-check", "replicate", "remote", "remote-check", "collect", "list", "reports", "pause", "resume", "acknowledge", "tick", "serve"])
     timer.add_argument("--case-id", help="Include current and future verified runs with this exact case ID")
     for tier in ("hot", "warm", "cold"):
         timer.add_argument("--" + tier, nargs=2, metavar=("ROOT", "MEDIA"))
@@ -344,10 +363,20 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--media")
     timer.add_argument("--days", type=int, default=0, help="Minimum age since package completion")
     timer.add_argument("--name")
+    timer.add_argument("--cadence", choices=["custom", "daily", "weekly", "monthly"], default="custom",
+                       help="Calendar jobs keep the first UTC time. Short months use their last day.")
     timer.add_argument("--every", type=int, default=86400, help="Seconds after each completion")
     timer.add_argument("--at-utc", help="First run in UTC, YYYY-MM-DD HH:MM")
     timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")
     timer.add_argument("--watch", type=Path, nargs=2, metavar=("ROOT", "OUTPUT"))
+    timer.add_argument("--archive-password-file", type=Path, help="Watch only. Protect 7z data and names with an external UTF-8 password file.")
+    timer.add_argument("--signing-key", type=Path, help="Watch only. PEM private key for the detached manifest signature.")
+    timer.add_argument("--trusted-public-key", type=Path, help="Watch only. Independently trusted PEM public key to verify every signature.")
+    timer.add_argument("--upload-profile", help="Send verified new watched packages to this saved profile. "
+                       "Failures pause for review. No automatic resubmission.")
+    timer.add_argument("--upload-fingerprint", help="Require the exact transfer profile reviewed before scheduling")
+    timer.add_argument("--allow-plaintext-ftp", action="store_true",
+                       help="Allow unencrypted FTP on every run of this watch job, exposing credentials and data")
     timer.add_argument("--run", action="append")
     scrub = sub.add_parser("scrub", help="Sequential local integrity checks of selected retained runs")
     scrub.add_argument("--run", action="append", required=True)
@@ -370,9 +399,20 @@ def build_parser() -> argparse.ArgumentParser:
     recover.add_argument("--output", type=Path, required=True)
     recovery = sub.add_parser("inspect-publications", help="List pending output transactions without changing files")
     recovery.add_argument("--output", type=Path, required=True)
+    health = sub.add_parser("evidence-health", help="Review recorded evidence verification ages")
+    health.add_argument("--days", type=int, default=90)
+    health.add_argument("--category", choices=["All", "Failed", "Review", "Unchecked", "Due", "Current"], default="All")
+    health.add_argument("--offset", type=int, default=0)
+    performance = sub.add_parser("performance-review", help="Review historical measured packaging performance")
+    performance.add_argument("--limit", type=int, default=100)
+    sub.add_parser("validate-installation", help="Run isolated synthetic evidence checks and save a validation report")
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
-    sub.add_parser("drive-health", help="Read-only local drive health hints")
+    health_cmd = sub.add_parser("drive-health", help="Read-only drive condition and prior packaging observations")
+    health_cmd.add_argument("--source", type=Path, help="Inspect the source path and its output instead of all drives")
+    health_cmd.add_argument("--output", type=Path, help="Packaging destination to inspect. No folders are created")
+    health_cmd.add_argument("--current-only", action="store_true", help="Omit previous observations from JSON")
+    health_cmd.add_argument("--strict", action="store_true", help="Return 2 unless every drive reports healthy")
     retention = sub.add_parser("retention-report", help="Report-only retention and hold review")
     retention.add_argument("--within-days", type=int, default=0, help="Include cases expiring within this many days")
     forecast = sub.add_parser("tier-forecast", help="Dry-run tier placement needs without copying")
@@ -396,8 +436,30 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "transfer-engine":
+        import subprocess
+        import sys
+        from remote_storage import rclone_executable
+        try:
+            bundled = bool(getattr(sys, "frozen", False))
+            if args.require_bundled and not bundled:
+                raise ValueError("Run this check from the packaged application")
+            executable = rclone_executable()
+            if bundled and not Path(executable).with_name("rclone-LICENSE.txt").is_file():
+                raise ValueError("Packaged rclone license is missing")
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RCLONE_")}
+            process = subprocess.run([executable, "version"], env=env, stdin=subprocess.DEVNULL,
+                                     capture_output=True, timeout=30, check=True)
+            first = process.stdout.decode("utf-8", "replace").partition("\n")[0].strip()
+            if not first.startswith("rclone v") or (args.expected_version and first != "rclone " + args.expected_version):
+                raise ValueError("Unexpected rclone release")
+            print(json.dumps({"engine": first, "bundled": bundled}))
+            return 0
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
     if args.command == "tape-library":
-        import sqlite3
         from tape_library import changer, control
         try:
             if args.action != "status" and not args.exclusive_control:
@@ -432,7 +494,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
 
     if args.command == "token-sign":
         from token_signing import sign_retained
-        import sqlite3
         try:
             report = sign_retained(args.run, args.token_label, args.key_label, args.trusted_public_key,
                                    args.output, lambda: read_secret(prompt="Token PIN: "))
@@ -443,7 +504,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"record-signed-custody", "export-signed-custody", "verify-signed-custody"}:
-        import sqlite3
         from signed_custody import record_signed, export_signed, verify_export
         try:
             if args.command == "record-signed-custody":
@@ -476,7 +536,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"lab-directory", "lab-serve", "lab-sync", "lab-fleet", "lab-queue", "lab-snapshot", "lab-verify-snapshot"}:
-        import sqlite3
         import lab_network
         try:
             if args.command == "lab-directory":
@@ -510,7 +569,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"lab-succession", "lab-assign", "lab-check", "lab-list", "lab-import", "lab-export", "lab-policy"}:
-        import sqlite3
         from lab_registry import export_report, ingest, register
         try:
             if args.command == "lab-succession":
@@ -547,7 +605,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"par2-create", "par2-recover"}:
-        import sqlite3
         import subprocess
         from parity import parity
         try:
@@ -560,7 +617,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"media-inventory", "media-check", "media-restore"}:
-        import sqlite3
         from media_inventory import inventory, check_media, restore
         try:
             if args.command == "media-inventory":
@@ -576,7 +632,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"chunk-export", "chunk-recover"}:
-        import sqlite3
         from chunk_recovery import export_index, recover_args
         try:
             report = (export_index(args.run, args.remote, args.transfer_id, args.output)
@@ -587,11 +642,13 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             print(f"[REVIEW REQUIRED] {exc}")
             return 1
 
-    if args.command in {"remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
-        import sqlite3
+    if args.command in {"transfer", "remote-send", "remote-restore", "remote-check", "remote-resume", "schedule", "vault-store", "vault-restore", "set-case-policy", "storage-catalog", "scrub", "watch-once"}:
         from lifecycle import set_policy, catalog, storage_targets, scrub
         try:
-            if args.command.startswith("remote-"):
+            if args.command == "transfer":
+                from transfer_profiles import transfer_command
+                report = transfer_command(args)
+            elif args.command.startswith("remote-"):
                 from remote_storage import remote_copy
                 report = remote_copy(args.run, args.config, args.remote, getattr(args, "output", None),
                                      getattr(args, "transfer_id", None), check_only=args.command == "remote-check",
@@ -619,9 +676,12 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command == "drive-health":
-        from drive_health import health
-        print(json.dumps(health(), indent=2))
-        return 0
+        from drive_review import export_report, preflight, snapshot
+        if (args.source is None) != (args.output is None):
+            parser.error("drive-health requires both --source and --output, or neither for local inventory")
+        report = preflight(args.source, args.output) if args.source is not None else snapshot()
+        print(json.dumps(export_report(report, include_history=not args.current_only), indent=2))
+        return 2 if args.strict and report["status"] != "healthy" else 0
 
     if args.command == "retention-report":
         from lifecycle import retention_report
@@ -650,6 +710,19 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
                           "scope": "OS disk hints only. CPU, pending jobs and live limits may reduce concurrency."}))
         return 0
 
+    if args.command in {"evidence-health", "validate-installation", "performance-review"}:
+        from enterprise import evidence_health, measured_performance
+        from validation_suite import validation_suite
+        try:
+            result = (validation_suite() if args.command == "validate-installation" else
+                      measured_performance(limit=args.limit) if args.command == "performance-review" else
+                      evidence_health(days=args.days, category=args.category, offset=args.offset))
+            print(json.dumps(result, indent=2))
+            return 1 if result.get("status") == "review" else 0
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"[REVIEW REQUIRED] {exc}")
+            return 1
+
     if args.command == "profile-zip":
         from adaptive_zip import profile
         try:
@@ -660,7 +733,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command in {"recovery-list", "restart-job", "reconcile-job"}:
-        import sqlite3
         from recovery import pending, restart
         try:
             if args.command == "recovery-list":
@@ -682,7 +754,6 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command == "recover-publication":
-        import sqlite3
         from publication import recover_publication
         try:
             print(json.dumps(recover_publication(args.run, args.output), indent=2))
@@ -860,6 +931,7 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         exclude_generated_outputs=not args.include_generated_outputs,
         fail_on_collision=not args.allow_output_collision,
         preflight_space_check=not args.no_preflight,
+        drive_health_policy=args.drive_health_policy,
         audit_log=not args.no_audit_log,
         verify_temp_dir=args.verify_temp_dir,
         seven_zip_path=args.__dict__.get("7zip_path"),

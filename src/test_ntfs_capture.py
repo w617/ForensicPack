@@ -127,6 +127,8 @@ def test_windows_restore(tmp_path):
     record = index["entries"][0]
     assert "access_time" in record and isinstance(record["access_time"], int)
     assert isinstance(record.get("allocation_bytes"), int) and record.get("sparse") in (True, False)
+    assert record["storage_attributes"] == source.stat().st_file_attributes
+    assert not record["sparse"]
     result = restore(source, folder, pin, output, source)
     assert result["timestamps_applied"] == 1 and result["access_times_applied"] == 1
     assert output.stat().st_mtime_ns == source.stat().st_mtime_ns
@@ -187,6 +189,7 @@ def test_link_and_timestamp_restore(tmp_path):
     output = tmp_path / "restored"
     report = restore(directory, folder, pin, output, factory=Synthetic)
     assert report["hard_links"] == 1 and report["timestamps_applied"] == 2
+    assert report["access_times_applied"] == 0 and report["unconfirmed_storage_entries"] == 2
     assert (output / "a").samefile(output / "b") and not (output / "a").samefile(primary)
 
     class Mismatch(Synthetic):
@@ -201,4 +204,60 @@ def test_link_and_timestamp_restore(tmp_path):
     data["entries"][-1]["link_to"] = "../outside"
     index.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="hard link"):
+        verify(folder, hashlib.sha256(index.read_bytes()).hexdigest())
+
+
+def test_file_standard_info_layout():
+    import struct
+    from ntfs_capture import WindowsReader
+
+    class Kernel:
+        def CreateFileW(self, *args):
+            return 42
+
+        def GetFileInformationByHandleEx(self, handle, kind, buffer, size):
+            assert handle == 42 and kind == 1 and size == 24
+            struct.pack_into("<qqIBB", buffer, 0, 4096, 100, 1, False, False)
+            return True
+
+        def CloseHandle(self, handle):
+            self.closed = handle
+
+    reader = WindowsReader.__new__(WindowsReader)
+    reader.kernel, reader.info = Kernel(), True
+    assert reader.allocation("synthetic") == (100, 4096)
+    assert reader.kernel.closed == 42
+
+
+@pytest.mark.parametrize("flag,allocated,sparse,compressed", [
+    (0, 4096, False, False), (0x800, 50, False, True), (0x200, 4096, True, False)])
+def test_storage_attributes_independent_of_size(tmp_path, flag, allocated, sparse, compressed):
+    from ntfs_restore import restore
+    import hashlib
+
+    class Synthetic(Reader):
+        def streams(self, path):
+            return []
+
+        def storage_attributes(self, path):
+            return flag
+
+        def allocation(self, path):
+            return 100, allocated
+
+    source = tmp_path / "file"
+    source.write_bytes(b"x" * 100)
+    folder = tmp_path / "companion"
+    pin = capture(source, folder, Synthetic)["index_sha256"]
+    index = folder / "index.json"
+    data = json.loads(index.read_bytes())
+    record = data["entries"][0]
+    assert record["allocation_bytes"] == allocated
+    assert record["sparse"] is sparse and record["compressed"] is compressed
+    report = restore(source, folder, pin, tmp_path / "copy", factory=Synthetic)
+    assert report["sparse_entries"] == int(sparse)
+    assert report["compressed_entries"] == int(compressed)
+    record["sparse"] = not sparse
+    index.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="attributes"):
         verify(folder, hashlib.sha256(index.read_bytes()).hexdigest())

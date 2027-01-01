@@ -1167,3 +1167,28 @@ def test_validate_config_rejects_out_of_range_split_size(sample_source: Path, tm
     )
     with pytest.raises(ValueError, match="out of range"):
         validate_config(config)
+
+
+@pytest.mark.parametrize("requested", ["cancelled", "skipped"])
+def test_verify_session_honors_queue_controls(tmp_path, requested):
+    archive = tmp_path / "verification.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("test.bin", b"training")
+    before = archive.read_bytes()
+    token = CancellationToken()
+    seen = []
+
+    def status(index, value):
+        seen.append(value)
+        if value == "running":
+            if requested == "skipped":
+                token.request_skip(index)
+            else:
+                token.request_cancel()
+
+    callbacks = _callbacks()
+    callbacks.item_status_cb = status
+    result, = run_verify_session(archive, tmp_path / "out", callbacks, token=token)
+    assert seen == ["running", requested]
+    assert result.status == requested and result.verify == requested.upper()
+    assert not result.hashes and archive.read_bytes() == before

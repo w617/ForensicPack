@@ -40,18 +40,21 @@ def open_recovery(workspace):
     win.geometry("910x480")
     frame = ttk.Frame(win, padding=16)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Active or interrupted packaging", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="Active or interrupted packaging", style="Title.TLabel").pack(anchor="w")
     ttk.Label(frame, text="Stop all writers first. These records do not establish whether a process is still running.").pack(
         anchor="w", pady=(4, 12))
     tree = ttk.Treeview(frame, columns=("Item", "Last phase", "Recovery", "Updated UTC"),
                         show="headings", selectmode="browse", height=7, style="Runs.Treeview")
     for col in tree["columns"]:
         tree.heading(col, text=col, anchor="w")
-    tree.pack(fill="both", expand=True)
     notice = tk.StringVar(win, "No pending checkpoints." if not points else "Select a checkpoint.")
-    ttk.Label(frame, textvariable=notice, wraplength=840).pack(anchor="w", pady=12)
     button = ttk.Button(frame, text="Select a run", state="disabled")
-    button.pack(anchor="e")
+    button.pack(side="bottom", anchor="e")
+    ttk.Label(frame, textvariable=notice, wraplength=840).pack(side="bottom", anchor="w", pady=12)
+    scroll = ttk.Scrollbar(frame, command=tree.yview)
+    tree.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    tree.pack(fill="both", expand=True)
     results = queue.Queue()
 
     def select(*_):

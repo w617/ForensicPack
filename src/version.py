@@ -1,3 +1,3 @@
-APP_NAME = "ForensicPack"
-APP_VERSION = "2.0.8"
-APP_AUTHOR = "github.com/w617"
+from app_metadata import APP_AUTHOR, APP_NAME, APP_VERSION
+
+__all__ = ["APP_AUTHOR", "APP_NAME", "APP_VERSION"]

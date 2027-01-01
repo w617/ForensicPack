@@ -132,8 +132,13 @@ def retention_report(*, store=None, within_days=0):
     today = dt.datetime.now(dt.timezone.utc).date()
     with store.connect() as db:
         _policies(db)
-        policies = {r["case_id"].casefold(): dict(r) for r in db.execute(
-            "SELECT case_id,hold,retain_until,reason,updated_utc FROM case_policy")}
+        # Historical policy rows have case-sensitive primary keys. Apply the same
+        # conservative union as retirement_guard without rewriting those records.
+        policies = {}
+        for r in db.execute("SELECT case_id,hold,retain_until FROM case_policy"):
+            policy = policies.setdefault(r["case_id"].casefold(), {"hold": False, "retain_until": ""})
+            policy["hold"] |= bool(r["hold"])
+            policy["retain_until"] = max(policy["retain_until"], r["retain_until"])
         rows = db.execute("""SELECT coalesce(nullif(case_id,''), nullif(case_name,''), 'UNASSIGNED') AS case_key,
             count(*) AS packages,
             coalesce(sum(CAST(json_extract(result_json, '$."Archive Size"') AS INTEGER)), 0) AS bytes
@@ -141,7 +146,7 @@ def retention_report(*, store=None, within_days=0):
     report = []
     for row in rows:
         key = row["case_key"]
-        policy = policies.get(key.casefold())
+        policy = policies.get(key.strip().casefold())
         entry = {"case": key, "packages": row["packages"], "archive_bytes": row["bytes"],
                  "hold": bool(policy["hold"]) if policy else None,
                  "retain_until": policy["retain_until"] if policy else None}
@@ -149,6 +154,8 @@ def retention_report(*, store=None, within_days=0):
             entry.update(status="no-policy", days_left=None, recommendation="review")
         elif policy["hold"]:
             entry.update(status="held", days_left=None, recommendation="retain")
+        elif not policy["retain_until"]:
+            entry.update(status="released", days_left=None, recommendation="review")
         else:
             days = (dt.date.fromisoformat(policy["retain_until"]) - today).days
             entry["days_left"] = days
@@ -159,7 +166,7 @@ def retention_report(*, store=None, within_days=0):
             else:
                 entry.update(status="retained", recommendation="retain")
         report.append(entry)
-    order = {"expired": 0, "expiring": 1, "held": 2, "retained": 3, "no-policy": 4}
+    order = {"expired": 0, "expiring": 1, "held": 2, "retained": 3, "no-policy": 4, "released": 5}
     report.sort(key=lambda item: (order[item["status"]], item["days_left"] if item["days_left"] is not None else 0,
                                   item["case"]))
     return {"cases": report, "window_days": within_days, "generated_date": today.isoformat(),

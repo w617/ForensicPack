@@ -2,7 +2,10 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Status:** Development in progress on dev/forensicpack-integrity. See the implementation log below. The original audit describes v2.3.5.
+**Current source** — v2.6.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
+
+[Release verification](#v260-release-verification) · [Repository cleanup](#m312--repository-cleanup) · [Operator guide](docs/OPERATOR_GUIDE.md) · [Development](docs/DEVELOPMENT.md)
+
 **Owner:** ForensicPack maintainers  
 **Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
 
@@ -790,3 +793,430 @@ Six workflow tests passed locally, including CLI parser validation of each built
 lab_network.fleet derives a live window and policy drift for each enrolled workstation: live, stale or never from the recorded contact age against a configurable 60-86400 second window, and current, drift or n/a from the policy head recorded at contact versus the active head. The Fleet view shows Live and Policy columns and counts live stations and drift in the summary. A live value means a recorded contact within the window, not proof of availability.
 
 One new fleet test passed locally alongside the loopback lab suite (8 passed). Ruff and bandit passed.
+### Integrity review follow-up on the development branch
+
+Baseline is main 463d73d. The prior development head 1345b92 is an ancestor. The review reproduced two optional 7z test failures (440 passed, 7 skipped) plus storage, policy, desktop, NTFS and lab discrepancies. Changes below are for testing with synthetic evidence. No release or deployment.
+
+#### Recipient compatibility
+
+An external-only v1 manifest must declare embedded_manifest as null. A missing field, a malformed reference, duplicate JSON field names and incorrect member digests must be rejected. Preserve independent authentication and volume and member verification. Linux passed 36 delivery, split-volume and malformed-input tests including encrypted and plain 7z recovery, external-only ZIP, TAR.GZ and TAR.BZ2, and mismatched members. No sender profile was created during the portable checks.
+
+#### NTFS allocation and timestamp accuracy
+
+Read FILE_STANDARD_INFO in allocation-size then logical-size order and compare the logical size with the captured inventory. Record the native sparse and compressed attribute bits independently. Prior v1 companions still restore. Their historical allocation hints are unconfirmed when the file attribute record is absent. Count access-time applications only when supplied and actually applied.
+
+Linux synthetic checks covered the native structure layout, a resident/short file, a compressed file, an explicitly sparse file, inconsistent metadata and restoration from prior records without access times. 12 NTFS tests passed, two Windows-only tests skipped. The separate disposable SoftHSM signing test passed. Physical NTFS media and hardware tokens remain unqualified.
+
+#### Storage and hold safety
+
+Check every configured destination against all known sources, package locations, history and record directories, including runs under other case IDs. Block path overlap before writes and repeat the check after long tier planning. Failed scheduled replication and tiering pause. Preflight verifies cumulative space per medium. Forecast and retention errors now return review through the CLI. For equal event times, use insertion order within a table and prefer independent media checks over placement receipts.
+
+Retention review combines capitalization variants conservatively. Any matching hold wins and the latest date applies. An undated release requires review. Expiration never authorizes deletion. Full case IDs remain available in the desktop review without first selecting a replica.
+
+37 focused tests passed on Linux with virtual display, including two held-source scenarios, pre-existing output overlap, evidence registered during planning, CLI capacity shortfall, failed verification ties, media change, SFTP loopback and S3 emulator. The expanded media-change check was also rerun in the desktop tests. Isolation depends on protected local history and recognizable filesystem paths. Independent NAS aliases, concurrent external writers, true disk exhaustion and physical tape remain external validation items.
+
+#### Lab verification and contact state
+
+Reject requests for workstation verification on a policy-only snapshot and incomplete completed jobs. Verify historical assignments against replayed administrator keys, station enrollment and signed package reports. Optionally pin a snapshot SHA-256 independently of the policy head. Fleet distinguishes a recorded contact, server policy changes and a workstation's declared administrator pin. An interrupted validated claim can return a signed review without another scrub. Stop older runners before the upgrade as they do not participate in the new lock. See docs/LAB_NETWORK.md.
+
+27 focused Linux tests passed with one Windows-only token skip. Covered mutual TLS over loopback, wrong pins, rotation, missing receipts, interrupted claims, live worker contention and policy-only refusal. The declaration does not establish policy enforcement or current availability. No external credentials or lab deployment.
+
+#### Desktop verification and recovery
+
+Preserve the chosen index, trusted digest, local or remote source, output, manifest, signer and password prompt through wizard handoff. Expose chain, trusted roots and CRLs in both recovery and verification. Confirmation states the intended checks. Use new output paths, default to policy-only lab exports unless audit is selected, and accept multiple scrub IDs on separate lines. Busy controls remain locked through worker completion.
+
+On a 1366 × 768 Linux virtual display 65 desktop tests passed. Integrated GUI, storage, history and lab checks passed 96 with one Windows token skip. Tests include worker start failure, real spawned ZIP verification, wizard-to-parser handoff, password handling, trust options, direct schedule shortcuts and long case IDs. Native platform display scaling and accessibility still require workstation checks.
+
+#### Regression coverage and native verification
+
+Require the pinned 7z reader in the development test environment, include it in the Windows build and run the split-volume tests even in the default test matrix. The installed desktop and verifier must exchange an external-only ZIP under separate profiles with unchanged input. The app retains optional codec support for standalone source users.
+
+Full Linux run on Python 3.12 with a virtual display and large native 7-Zip tests enabled passed 469 with zero failures. The five Windows-only skips cover drive enumeration, a logon token, two NTFS checks and Windows locking. Ruff and diff checks passed. A fresh PyInstaller desktop and independent verifier passed embedded and external-only synthetic ZIP delivery, offline recovery, rejection of a modified manifest and damaged archive, and source-byte comparison. A separate packaged verifier check accepted five numbered 7z parts and rejected damage. The development build workflow also runs on Windows and macOS. Native runner results are tracked by commit in GitHub Actions.
+
+#### Release credentials and Linux package checks
+
+Only the checksum signing step receives the optional signing secret. Clear it from the environment before launching the signer, use a randomized temporary path and remove the key in a finally block. Publish the detached signature only when the signing step recorded it. Checkout no longer persists credentials and workflow-only changes no longer trigger release publication on main.
+
+Checked the workflow structure and conditional publication with a YAML parser. Both release unit tests passed. Built the Linux tarball and Debian package, checked both SHA-256 sidecars, extracted the Debian package without installation and repeated all packaged round trips. With a disposable local ECDSA key the desktop signed both temporary bundle copies, the standalone verifier accepted the originals and rejected both modified copies. No release keys were used. Windows release PowerShell, actual signing infrastructure and publication were not exercised.
+
+## ForensicPack 3.0 enterprise modernization development (2026-12-31)
+
+Audited development head 2e398242 before implementation. Existing native packaging, history, verification, custody, adaptive ZIP signature sampling, resource budgets, storage forecasting, watch scheduling, signed lab registry/dispatch and platform distribution remain the supported baseline. No second packaging engine, duplicate scheduler or network service. Keep 2.4.0 release metadata unchanged during development; 3.0 is the roadmap milestone, not a published release.
+
+### M3.1 — Examiner operations workspace and installation validation
+
+Acceptance criteria: health review uses a single consistent history snapshot with full counts and bounded pages, exposes failed, review, unchecked, due and current categories without claiming live media health; same-timestamp failure wins by recorded event order. A selectable interval defaults to 90 days as a local review aid, not an agency retention standard. Actual source review reuses bounded signature sampling and shows byte-weighted estimates, sample coverage and a suggested ZIP strategy without changing packaging settings, omitting member files or promising savings. Lab coordination reads the local signed registry and provides existing enrollment, queue and snapshot workflows; it does not enable a network listener. All views use native Tk, support the existing light/dark selection and retain packaging controls across navigation. The intake and history layouts reserve space for action controls before the scrolling tables. The validation command uses fixed synthetic fixtures in an isolated profile, compares independent ZIP member hashes, verifies delivery offline, rejects modified manifest/archive and checks original bytes. It retains a report outside the temporary fixture directory.
+
+Implemented Operations Center with Evidence health, Evidence profiling, Lab coordination and Validation tabs, CLI evidence-health and validate-installation, and expanded adaptive profile output. The initial full regression on Linux/Python 3.12 with native 7-Zip, PAR2, display and S3 emulator passed 473 tests, six skipped (five Windows-specific, one SoftHSM setup), followed by visual layout improvements. Screenshot captures use actual native Tk on Linux with synthetic case packages, including deliberate synthetic archive damage. No evidence data or UI mockups were used. Actual workstation displays and lab deployment remain acceptance items.
+
+### M3.2 — Measured performance, signed validation and storage safety
+
+Acceptance criteria: recent completed-run observations show measured phase durations, throughput, savings and slowest phase; unavailable measurements stay blank and no optimization changes verification checks. Scratch benchmarks must reject known protected evidence and verify the generated byte count and SHA-256 before reporting throughput. Direct replication must reject overlapping destinations across unrelated cases before any copy starts. The synthetic validation command must verify a separately pinned disposable signer and reject a modified signature as well as the earlier integrity checks. Native package smoke tests must invoke it and require all eight results to pass.
+
+Implemented the Performance tab and performance-review CLI, lab policy-change visibility, benchmark readback and whole-history destination checks for direct replication. Extended the isolated synthetic validation with an ephemeral ECDSA signing pair and independent offline signer verification. No production signing keys used. The final Linux source regression passed 476 tests with six documented skips in 40.83 seconds, including a fresh virtual display, large native 7-Zip, PAR2, loopback mTLS/SFTP and S3 emulator. Ruff and diff checks passed. Captured actual native Performance and Lab coordination views using generated case packages and a disposable local lab, two enrolled stations, authenticated loopback contact and a signed completed check plus a pending job. CI native packaging validation now requires the eight synthetic checks.
+
+Remaining operational release gates: actual multi-terabyte workloads and production NAS/tape/hardware signing tokens, real Windows/macOS display/accessibility acceptance and independently witnessed forensic validation. No hardware metrics, production release, or certification claimed. The release version remains 2.4.0 while the 3.0 milestones are developed.
+
+### M3.3 — Native readback and operational acceptance guide
+
+Built fresh Linux PyInstaller desktop and standalone verifier from 04ef275 (application changes). The actual packaged CLI passed the eight-check signed installation validation, embedded and external-only delivery, disconnected-recipient recovery and damage rejection. Assembled development tarball and Debian package, verified both SHA-256 sidecars, extracted the Debian package without installation and reran the same packaged acceptance checks successfully. Added docs/VALIDATION.md with the repeatable test procedure, acceptance matrix and documentation of outstanding native/hardware/forensic validation gates. Screenshots and the synthetic validation JSON report were saved separately; no synthetic private keys, fixture archives or distribution bundles were committed. No merge, release or production deployment.
+
+### M3.4 — Cross-platform development runner results
+
+GitHub Actions development-portable run 52998402972 on application commit 04ef275 completed successfully on all three runners: Windows 451 passed / 31 skipped, macOS 469 passed / 13 skipped, Ubuntu 426 passed / 56 skipped. Native packaged smoke tests passed on each platform, including the eight-check installation validation, embedded and external-only delivery and independent damage rejection; Ubuntu also repeated the smoke after Debian extraction. Earlier milestone run 52998015178 passed on all three runners. Windows emitted an installed-runner pip dependency resolver warning involving packaging and pipx, but dependency installation, tests and packaged build passed. Runner skip counts differ from the full local display-enabled Linux run (476 passed / 6 skipped); skipped tests are not counted as passed. Real workstation display/physical-device and independent laboratory qualification remain outstanding. Development branch only; main unchanged.
+
+### M3.5 — Examiner dashboard and native desktop workflow (2026-12-31)
+
+Implemented on `dev/forensicpack-integrity` in d459b6d, 8e60fc2 and 45b503f. The desktop still uses Tk, the local history store and the existing packaging and verification engines. The changes add no application dependency, listener, remote font, telemetry service or evidence upload. Release metadata stays at 2.4.0.
+
+- **Dashboard and verification.** One filter strip, a searchable run table and a resizable evidence detail pane replace duplicate summaries. The dashboard shows recorded verification counts. Expand system load by click, Space or Enter for local CPU, memory and disk measurements. Verification separates archive structure, member hashes and the latest recheck. A failed recheck remains visible even after a successful original run. Incomplete runs overlap Review or Failed.
+- **Packaging and intake.** Run controls stay beside the queue as settings scroll. The source list, package queue, full path preview, destination and review action stay together. Keyboard navigation, drag and drop, reordering, presets, task locks, preflight and the existing deletion confirmation remain available.
+- **Custody.** The scrollable timeline distinguishes run events, rechecks, unsigned notes and signed records. It flags unreadable or mismatched records. A displayed signed record makes no trust claim. Use Signed custody to check the signature chain against a trusted key before relying on it.
+- **Performance.** Eight recorded throughput and phase metrics support hover, click and arrow-key inspection linked to the run table. Missing or invalid samples remain gaps. A measured zero stays zero. Chart visibility and measurement choice have no effect on packaging or verification.
+- **Visual consistency.** Shared dark and light palettes, platform fonts, text plus color for status, locally drawn navigation icons and keyboard-accessible help controls. The session log maps existing engine messages to the active palette. OS-controlled window decorations and native file pickers follow the host.
+
+**Acceptance and regression checks.** The development workflow uses a dedicated Linux Xvfb session and a disposable application profile. It creates five synthetic ZIP packages, rechecks one successfully, damages a separate test archive, verifies rejection and checks that the dashboard reports four verified and one failed. It tests the system load toggle, theme switching, compact navigation, queue, timeline markers and chart selection. Eight PNGs are retained for seven days. The screenshot job runs only in development CI. No evidence, signer material or fixture archives are committed.
+
+The first Windows run found an intake test that asserted visibility before the transient window's owner was mapped. The revised test opens intake from the running app, processes window events and requires both tables, destination and review control to be visible at 980 × 560. The dashboard captures cover 1440 × 900 and 1040 × 640.
+
+Validated application commit `45b503fa6822a1baf47a31e4405ec0f475e8cb62` in [development run 53011742060](https://github.com/w617/ForensicPack/actions/runs/53011742060). The separate Xvfb suite passed 81 tests. This overlaps the platform suites. Ruff and Python compilation passed on the changed Python files. The local source subset passed 348 tests with 58 skips.
+
+| Runner | Passed | Skipped | Packaged validation |
+| --- | ---: | ---: | --- |
+| Windows | 490 | 10 | Passed with the desktop and standalone verifier. The build also produced the single-file portable app. |
+| Ubuntu | 442 | 58 | Passed before and after Debian package extraction. |
+| macOS | 487 | 13 | [Retry 164150346112](https://github.com/w617/ForensicPack/actions/runs/53011742060/job/164150346112) passed packaged round trips and damage detection for 45b503f after GitHub cancelled the first job. |
+
+Packaged checks require all eight synthetic installation checks, successful embedded and external-only delivery, standalone offline verification and recovery, rejection of a changed manifest and archive, and unchanged source bytes. The downloaded Windows AMD64 development ZIP passed its sidecar SHA-256 and compressed-data check. Its SHA-256 is `9f19375053f57eb67efe8a1dbbf7f09eb9561d10731bd49ecce418d744e6177c`. This verifies the download against the build artifact, without establishing publisher identity.
+
+Remaining visual acceptance includes physical Windows and macOS workstations, higher display scaling, native dialogs and assistive technologies. Runner results do not certify lab readiness or hardware performance. No merge to main or release publication.
+
+### M3.6 — Managed transfers and scheduled delivery (2026-12-31)
+
+Implemented on `dev/forensicpack-integrity` in `2bb66ca`, `3b60fe4` and `41ee066`. See the [transfer and scheduling guide](docs/TRANSFERS_AND_SCHEDULING.md) for setup, test intake, service registration and recovery. Release metadata remains 2.4.0. Main and published releases are unchanged.
+
+- **Transfers.** A dedicated desktop page manages named SFTP and S3 destinations, read-only connection tests, package search, send, resume, remote recheck and restore. Operators can set a bandwidth limit in MiB/s, allow up to five extra attempts per copy and select 64 MiB checkpoints. Progress separates upload, readback and verified volumes. The worker stays active across page changes.
+- **Credential handling.** The local database stores settings, file references and a fingerprint. The SSH private key, verified known hosts and AWS shared credentials remain external. A managed S3 process receives the selected profile and credentials file without inherited AWS credentials. A changed profile or trust file requires fresh review. Custom S3 endpoints require HTTPS. SFTP requires known hosts and disables shell commands. FTP and FTPS are outside this implementation.
+- **Scheduler.** Daily, weekly, monthly and custom UTC intervals, a calendar of next due times, per-job reports, pause and resume, local review alerts and per-user service controls are available in the desktop. Monthly dates return to the chosen day after short months. Legacy intervals keep their prior behavior. A running scheduler is required. Registration is explicit and uses a stable native executable.
+- **Watched cases.** A separate readiness marker and age and inventory checks guard intake. Local-only packaging is the default. With an explicit destination, the scheduler checks the new package against its history row, manifest, verification result and source before upload. Final success requires a matching SHA-256 readback receipt. Original data and markers remain untouched. Existing single-package upload jobs still pause after an attempt.
+- **Recovery.** Local SQLite reports record a claim and pre-upload checkpoint, then retain per-case results. An ambiguous or failed watched delivery stops further transfers and requires review. A claimed case is never automatically requeued. Acknowledging a stopped runner leaves its job paused. Restore publishes into a new directory only after verification. There is no background network contact on opening either page.
+- **Native packaging.** The build checks the upstream signature on the checksum manifest, the signer fingerprint and the platform archive SHA-256 before staging rclone v1.76.1 and its license. An offline build can consume the original signed files. Frozen applications use the packaged helper exclusively. Source deployments still use a trusted local PATH. The standalone verifier and existing offline packaging workflows are preserved.
+
+**Validation and corrections.** The download server rejected an early build request. The build now tries the official upstream GitHub release first and applies the same authentication checks to either origin. Testing the resulting Linux artifact identified a glibc dependency newer than Debian 13, a named AWS profile resolution issue in the new helper, and caching by the SFTP test server when an object was deliberately corrupted outside that server. The Linux build now uses Ubuntu 24.04. The managed subprocess pins the AWS SDK credential source and the test server refreshes its directory listing. The tests still require corrupt data to be rejected and left untouched.
+
+[Development run 53029766776](https://github.com/w617/ForensicPack/actions/runs/53029766776) targets application commit `41ee066c06d1d1bfab3d5425034b10bb819d8157`. The local source subset passed 393 tests with 59 skipped using the Linux rclone helper from the development package. The two isolated protocol tests also passed with the older source environment helper. Ruff and Python compilation passed for the changed Python files. The separate Xvfb desktop suite passed 127 tests and overlaps the platform runs. The Transfers and Scheduler screenshots show the running desktop with synthetic cases and a local SFTP server.
+
+**End-to-end checks.** The Linux build runs two additional protocol tests after packaging, using its own helper and isolated SFTP and HTTPS S3 services. The packaged scheduler performed the S3 delivery, including a second due run with no duplicate. Both tests passed again on Debian 13 with the downloaded Linux package after verifying the tarball and Debian package against their SHA-256 sidecars. In an additional Debian 13 test the packaged application scheduled a 65 MiB synthetic SFTP case, uploaded two chunks, verified the remote and restored an archive matching the local SHA-256. A second due run sent nothing. Changing one byte in one remote chunk caused both verification and recovery to fail. No damaged restore was published. The intake digest and readiness marker were preserved.
+
+| Runner | Passed | Skipped | Native validation |
+| --- | ---: | ---: | --- |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53029766776/job/164203019063) | 535 | 11 | Standard-user portable startup, rclone version and license, packaged delivery, independent recovery and damage detection passed. |
+| [Ubuntu 24.04 AMD64](https://github.com/w617/ForensicPack/actions/runs/53029766776/job/164203019337) | 485 | 61 | Native tests passed before and after Debian extraction. Both additional isolated protocol checks passed. |
+| [macOS](https://github.com/w617/ForensicPack/actions/runs/53029766776/job/164203019195) | Cancelled | — | GitHub cancelled the job before running any steps. See M3.7 for the subsequent successful macOS build. [Prior job on 3b60fe4](https://github.com/w617/ForensicPack/actions/runs/53029039140/job/164200617158) passed 533 with 13 skipped, including offline helper startup and packaged checks. That build predates the AWS profile correction. |
+
+[Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53029766776/artifacts/18356836953) contains `ForensicPack-dev-Windows-AMD64.zip`. The downloaded inner ZIP passed its sidecar SHA-256 and compressed-data test. Its SHA-256 is `de9231567cb8a9db231427580a35edb5422aadfb7b753a6ecf9bb533da201c0a`. The helper and license embedded in `dist/ForensicPackPortable.exe` matched the folder build byte for byte. The executable helper SHA-256 is `a85e45ea173c71fba29698c784a2af6173a3baafc522e67b409c3de6c4ad80c7`. Artifact hashes identify these files and do not establish publisher identity.
+
+**Deployment checks still required.** Validate the signed-in operator's service registration, logon timing, storage permissions, capacity and restore procedure with disposable cases on the intended workstation. Test the lab's SSH trust or S3 endpoint, credentials and object retention settings before operational use. No operating system task, live storage account, production credential, case evidence or external notification channel was configured in this work.
+
+### M3.7 — FTP and FTPS transfers (2026-12-31)
+
+Implemented on `dev/forensicpack-integrity` in [3034357](https://github.com/w617/ForensicPack/commit/30343571af6915f1cc310e5d5c6acf7295595068). The [transfer and scheduling guide](docs/TRANSFERS_AND_SCHEDULING.md) covers setup and recovery. The packaged application keeps using the signed upstream rclone v1.76.1 helper. No new end-user runtime or network service is required.
+
+- **Desktop.** Transfers supports explicit FTPS on port 21, implicit FTPS on port 990 and deliberately selected plaintext FTP on port 21. Operators can override the ports. The editor has separate protocol fields, a masked password prompt, protected file creation and a read-only connection test. Saved connection changes invalidate the previous schedule fingerprint.
+- **Trust.** FTPS requires certificate verification and encrypted data channels. An invalid certificate or refused TLS upgrade fails closed. The application clears inherited rclone settings. The reversible password token remains in an external file and the helper process environment. Plaintext and token contents are excluded from command arguments, temporary connection files, history and receipts. Protect the account and containing directory, especially on Windows where file permissions are inherited.
+- **Plain FTP.** Login and file contents are exposed on the network. The desktop warns before saving, testing or using an FTP profile. A separate confirmation is necessary for unattended FTP delivery. The runner checks approval before intake. Plain FTP should be limited to a deliberately isolated and approved receiver. SHA-256 checks do not add transport confidentiality or peer authentication.
+- **Transfer and scheduling.** The new `transfer` command uses saved connections for test, send, check, restore and resume. Plain FTP requires `--allow-plaintext-ftp`. Scheduled watch uploads accept saved FTP and FTPS profiles, hold original sources and readiness markers, and pause for review on a failed or ambiguous delivery. Raw rclone configuration commands continue to support SFTP and S3. Local-only work remains the default.
+- **Integrity.** FTP attempts record the protocol and TLS mode. Uploads retain per-object retries, bandwidth caps, optional 64 MiB checkpoints and full SHA-256 readback. Same-size damage must fail verification and restore without publishing output. Interrupted uploads resume only with the original profile and credentials. Existing committed chunks are reread before acceptance.
+
+**Regression checks.** Local testing passed 405 with 60 skipped on the available source subset. Compilation and Ruff passed. All three FTP modes passed loopback tests with both the bundled helper and the older 1.60.1 development helper. Older source installations use LIST for FTP uploads to avoid an MLSD error on directories that have yet to be created. The separate Xvfb run passed 137 tests including the new connection editor, approval flows and existing native screens. Counts overlap across runs.
+
+**Transport exercises.** Disposable local servers and synthetic credentials verified encrypted data connections, refusal of an untrusted certificate before login, refusal of a plaintext-only endpoint for explicit FTPS, read-only probes, resume without a second upload, verified restore and rejection of a single changed byte. Additional scheduling checks covered all three modes. A second due run made no duplicate delivery. Rotation of a password file stopped the next run before login. A short object received by the local pyftpdlib TLS server failed the size check with retries disabled. With the default two retries, the same workload completed and the restored archive matched. A second server implementation also passed a 65 MiB implicit FTPS transfer across two chunks with no retries. Short writes were never accepted as verified. Repeat the test on the intended receiver before operational use.
+
+[Native development run 53033786552](https://github.com/w617/ForensicPack/actions/runs/53033786552) checks the bundled helper, packaging, independent verification and damage detection. Its Linux job additionally requires five non-skipped protocol tests against loopback services after packaging. The test-only FTP server packages are installed after artifact creation.
+
+**Receiver compatibility.** A separate test of the server provided by `rclone serve ftp` v1.76.1 with a server certificate was unsuccessful. An explicit connection waited for the greeting. On implicit TLS the server refused the required PBSZ command with a 550 response. A reference FTP client confirmed that response. The application did not fall back to plaintext. This result concerns that server configuration. For the destination, use an FTPS server supporting protected control and data channels. The bundled rclone client passed with pyftpdlib for both modes and aioftp for implicit TLS. The downloaded Debian package and Linux tarball passed their sidecar checks. All three FTP variants and the 65 MiB implicit TLS exercise passed using the extracted application on Debian 13.
+
+| Platform | Passed | Skipped | Result |
+| --- | ---: | ---: | --- |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53033786552/job/164216378558) | 545 | 14 | Folder and portable builds completed. Portable helper startup and synthetic case checks passed. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53033786552/job/164216378445) | 543 | 16 | Packaged startup, delivery and damage detection passed. The test run reported 21 Tk cleanup warnings. |
+| [Ubuntu 24.04 AMD64](https://github.com/w617/ForensicPack/actions/runs/53033786552/job/164216378584) | 494 | 65 | Packaged checks passed before and after Debian extraction. Five additional protocol tests passed with four pyftpdlib deprecation warnings. |
+
+The interactive checks used an isolated Linux display and synthetic cases. No production credentials, workstation scheduler registration or real evidence were used. The five live protocol checks were local to Linux. Windows and macOS package checks do not establish compatibility with a particular network, FTPS server, trust store or lab policy. Offline operation and the independent verifier remain available. No merge to main or release publication.
+
+The [Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53033786552/artifacts/18358626091) passed local ZIP integrity and sidecar verification. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `7919d991a675edfdb9377b0566d00adc8114d7f05303cf194520a9a6144c59ae`. The rclone binary and license in the single-file executable matched those in the folder package byte for byte. The transfer engine hash is unchanged from M3.6.
+
+### M3.8 — Conditional editing in desktop forms (2026-12-31)
+
+[Application changes](https://github.com/w617/ForensicPack/compare/9ad7b5bd6e66c7d0e8147ba37bb6ce5707761219...2feff00aac5c5e03dab2589fc232a800779658b8) on `dev/forensicpack-integrity`. Existing job formats, command-line options, transfer protocols, offline workflows and verification requirements are unchanged.
+
+- **Transfers.** A saved connection name is read-only. Browse or create credential files using the appropriate picker. Selecting a different protocol clears credential and trust paths. Standard ports follow the protocol and TLS mode. Custom ports, S3 endpoints and speed limits require explicit selection. The editor retains saved overrides and validates their values. Inactive connection settings are excluded when saving. Upload checkpoints require an eligible package.
+- **Scheduler.** Folder paths use Browse by default. Enable manual entry to paste a network path. Custom intervals, remote profiles and checkpoints are available only when applicable. Returning to local storage clears the checkpoint option.
+- **Packaging and intake.** Packaging uses the selected mode, format, hash options, metadata, resume and dry run settings to determine availability. Incompatible settings cannot request source deletion. Checking existing encrypted split volumes during a dry run still supports a password and volume size. Job settings stay locked while running. The live performance controls remain available during packaging. The idle threshold requires Auto Turbo in both Packaging and Intake. Verify mode disables packaging performance controls.
+- **Operations.** Fields supplied by a selected receipt are locked. The selected action governs schedule timing, service registration, tape controls and lab policy fields. Inactive action arguments are omitted and irrelevant approvals are cleared.
+
+**Validation.** Ruff and compilation passed on the changed Python files. The local source subset passed 424 tests with 65 skipped and four pyftpdlib deprecation warnings. The desktop and platform suites overlap. Their counts are reported separately below.
+
+[Development run 53065226654](https://github.com/w617/ForensicPack/actions/runs/53065226654) tested `2feff00aac5c5e03dab2589fc232a800779658b8`.
+
+| Runner | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| [Synthetic desktop](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552576) | 161 | 0 | Linux virtual display with synthetic evidence. Checked the FTPS and Packaging captures. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552734) | 567 | 16 | Bundled helper, embedded and external manifests, independent verification and damage detection passed. |
+| [Ubuntu 24.04 AMD64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552936) | 513 | 70 | Native and Debian extraction checks passed. Five extra isolated protocol tests passed on the runner and on Debian 13 using the downloaded package. The tarball and Debian package matched their SHA-256 sidecars. |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552789) | 569 | 14 | Packaged startup, embedded and external manifests, independent verification and damage detection passed. |
+
+The [Windows development build](https://github.com/w617/ForensicPack/actions/runs/53065226654/artifacts/18371274666) passed ZIP integrity and sidecar checks. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `f4664ab5736f11eabf788b8e8a14b1994c2ca77db94ee60765c5498d9be6891d`. The helper executable and its license in the portable application matched those in the folder build byte for byte.
+
+**Offline and interruption checks.** A synthetic daily job using the desktop scheduler arguments ran twice in an isolated local store with Python network calls and rclone startup blocked. It created one ZIP whose contents matched the source. No output was rewritten on the second tick. The source and marker digests were unchanged. The ZIP had no encrypted entries and the receipt recorded no signature.
+
+A separate simulated remote wrote one object and then interrupted the process before readback. The schedule retained the claim and paused once the interruption was acknowledged. Transfer history contained the ID, while the schedule's pre-send checkpoint lacked it. The full-volume copy could be checked without resending. In chunk mode, verification correctly refused an unrecorded chunk. Explicit resume created a second object with the same bytes and verified that replacement. The first object remained unreferenced. This demonstrates a storage and accountability gap in the existing recovery flow. The field changes do not repair or delete these objects.
+
+**FTPS reproduction.** The same interruption was reproduced against a disposable explicit FTPS server on the Linux loopback interface. Using the application source with the bundled rclone v1.76.1 helper, three consecutive 16 KiB synthetic trials each produced two identical objects with one recorded chunk after manual resume. A larger 128 KiB trial did not reach the intended interruption point on the first attempt and reproduced the result on retry. The cause of that first attempt is unconfirmed. A separate list-only FTPS account passed Test connection, then the scheduled upload paused for review without creating an object. The original was retained. No live lab destination, production credentials or case data were used.
+
+No workstation setup, production transfer, release or merge to main was performed. Validate scheduling, trust configuration and restore on the intended workstation with disposable data before using evidence.
+
+#### Proposed follow-up work in priority order
+
+**1. P0 — Show and enforce scheduled package protection**
+
+- **Gap.** The Packaging review and Intake estimates already exist. The watched-folder path in `watch_intake.py` calls `complete_case` without a signing key. In `case_workflow.py`, this produces an unsigned ZIP with SHA-256 checks and no archive encryption. The transport setting cannot establish protection at rest.
+- **Implementation.** Reuse the existing verification, signing and encrypted archive support. Show source, destination, available space, archive encryption, signing identity, transport protection and source retention together in a read-only review. Bind the agreed settings to the schedule. Use credentials available to the scheduled account. Keep existing local-only schedules compatible.
+- **Acceptance.** Test missing or changed keys, unavailable credentials, insufficient space and an offline run. A failure of a required protection must stop delivery and preserve the source. Verify a protected test package independently and check that reports, job settings and logs contain no secrets.
+
+**2. P0 — Recover interrupted deliveries from Scheduler**
+
+- **Gap.** Transfer history has the ID before writing. The schedule currently saves it only upon a verified receipt. The chunk index records an object only after readback.
+- **Implementation.** Link the transfer ID to the schedule attempt before the first remote write. Record each planned chunk ID and expected digest before upload. When recovering, check that exact object before retrying. Require SHA-256 readback before marking it verified. Show Verify copy and Resume only after matching the run, manifest digest, profile fingerprint and checkpoint records.
+- **Acceptance.** Interrupt before upload, during a chunk, after writing but before readback and after the last readback but before the receipt. Require one verified object per chunk or pause for review. Flag unresolved objects. Reject changed profiles, mismatched digests and concurrent writers. Leave mismatches untouched. Never automatically requeue a claimed source or delete remote data.
+
+**3. P1 — Test a destination using synthetic data**
+
+- **Gap.** Listing a directory can succeed when the scheduled account cannot write or read back an object.
+- **Implementation.** Keep Test connection read-only. Add a separate opt-in write and restore check with a unique test path, existing connection validation and SHA-256 readback. Show the timestamp and exact profile tested. Invalidate results on profile changes and report any remaining test object.
+- **Acceptance.** Test a list-only account, denied readback, altered bytes, certificate failure and successful local server round trips. Only generated test data may be transmitted. Opening a page must never initiate network access.
+
+### M3.9 — Protected scheduled packages and interrupted delivery recovery (2026-12-31)
+
+[Implementation](https://github.com/w617/ForensicPack/compare/76a612c665b2abad442b0b8f359a7b4cdb8a1336...7a6f6ddf127984398454a36daadda1813ef6b236) on `dev/forensicpack-integrity` addresses the first two M3.8 priorities. See [Transfers and scheduled packaging](docs/TRANSFERS_AND_SCHEDULING.md) for credential handling, commands and recovery.
+
+**Operator workflow**
+
+- In **Scheduler → Schedule packaging**, select Encrypt archive (7z), Sign manifest, both or neither. Credential paths require Browse. Review the UTC time, source, destination, output space, archive and transport protection before enabling. Existing jobs and the generic Operations form retain their ordinary ZIP behavior. Keeping a job local requires no remote profile.
+- The encrypted writer uses the existing py7zr dependency, AES-256 and encrypted headers. It reads from the strict inventory. Member verification streams into hash sinks. The new path never puts the password in command arguments. Existing manual 7z and ZIP behavior remains available.
+- For signing, use a separate PEM private key and independently trusted public PEM key. Verify the detached signature and the expected public key fingerprint before handing off a package. Supported signing keys are RSA of at least 2048 bits and EC of at least 256 bits. A signature authenticates the key. It does not certify examiner identity, certificate validity or signing time.
+- Schedules reference external files. An additive SQLite table binds job settings and a salted scrypt password verifier. Protect the local database. A missing or changed key, changed password, invalid protection settings or inadequate estimated output space pauses the schedule for review. Keep originals, markers and protected credentials separate. No unattended downgrade to cleartext is allowed.
+- The transfer payload remains the archive volumes or chunks. Manifests, signatures, names, history and receipts can expose metadata locally. Preserve the exact external records and independently trusted verification material for recovery. Windows ACLs and operating system account access require local configuration.
+
+**Recovery and compatibility**
+
+- The scheduler links the transfer ID to the attempt in the same database transaction as the new upload record, before the first remote write. Managed records bind the package run, manifest digest, destination and connection fingerprint.
+- An additive pending-chunk table stores each planned object ID and digest before upload. Resume checks a pending object before writing. A match is reused. A confirmed missing object can be retried under its original ID. A mismatch or ambiguous failure stops recovery. A successful readback promotes the pending record to a verified checkpoint. Prior verified checkpoints are read back again. Whole-volume transfers also check an existing object before retry.
+- **Scheduler → Reports → Open transfer** locates an exact recent managed attempt for review. It does not automatically write, resume the schedule or clear the claim. Confirm all previous writers have stopped before a manual resume. No record is synthesized for untracked objects from older builds. Those require manual reconciliation. No remote cleanup was added.
+- Existing protected recovery checkpoints retain the original policy. New encrypted checkpoints retain the in-process writer selection for manual restart. Restart into a fresh location still requires a matching signing key and trust material when applicable. A post-commit recheck remains a reconciliation with a warning.
+
+**Reproduction and acceptance checks**
+
+- The M3.8 FTPS defect was reproduced against a loopback server before this change. This build tests an interruption after writing and before readback. Manual resume verified the original object without another STOR. An interruption before the first write reused the planned ID for the missing object. Regression tests also reject altered bytes, ambiguous read failures and changed credentials. The six Linux protocol checks use local test endpoints and the bundled helper.
+- On Debian 13 the downloaded desktop scheduled a signed, encrypted 7z with a disposable explicit FTPS receiver. The receiver signaled completion of its first write and the test stopped the desktop process. An initial inspection observed a temporary name before rclone finished renaming it. The repeated test waited for the helper to exit before inspecting the final object. Check, manual resume and restore completed with one remote object and no additional upload. The packaged recipient verified the restored archive members and signature. The source and ready marker remained intact.
+- A separate source test ran a signed, encrypted 65 MiB synthetic case against a disposable SFTP server on the Linux loopback interface. The sender process exited immediately before readback of the second object. Another tick sent nothing. After acknowledgement the schedule remained paused. Verify copy, manual resume, restore, archive verification and signature verification passed. Both object IDs, modification times and digests were unchanged. The source digest and readiness marker were retained.
+- The downloaded Linux archive and Debian package matched their SHA-256 sidecars. On Debian 13 the packaged scheduler produced a protected case. In a fresh recipient profile, the packaged verifier accepted the intact package and rejected a wrong password, a changed signature and an altered archive separately. It accepted the intact copy again. A changed password file paused the next due job. The generated password was absent from the retained sender files.
+- Local source subset on Linux passed 461 tests with 67 skipped and six upstream pyftpdlib deprecation warnings. The opt-in 65 MiB checkpoint test also passed. Ruff and Python compilation passed on the modified Python sources. Platform suites overlap. Do not sum their counts.
+
+[Development run 53072449571](https://github.com/w617/ForensicPack/actions/runs/53072449571) used application commit `7a6f6ddf127984398454a36daadda1813ef6b236`.
+
+| Runner | Passed | Skipped | Evidence |
+| --- | ---: | ---: | --- |
+| [Synthetic desktop](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849615) | 165 | 0 | Xvfb interaction tests and a capture of the protected schedule editor. |
+| [Ubuntu AMD64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849468) | 549 | 73 | Protected native case and standalone recipient verification before and after Debian extraction. Six additional protocol tests passed. |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849112) | 608 | 14 | Portable protected scheduled run, native readback, existing independent verification and damage detection passed. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849455) | 605 | 17 | Protected scheduled run, standalone recipient verification and existing damage detection passed. |
+
+The [Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53072449571/artifacts/18374398386) passed local sidecar and ZIP integrity checks. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `5b51dd127c326c0a77ccc32fddf7239ea7135a5f8b6fcd56a1ec4aeb34e498a5`. The portable executable's bundled rclone and license matched the folder build byte for byte.
+
+**Status at M3.9.** Test connection remained a read-only listing. M3.10 adds the separate opt-in write and readback check. Before operational use, validate the workstation's scheduler identity, credential access, actual remote server, backup and restore procedures, and retention controls with disposable cases. No operating system task, live destination or production credential was configured. These are development builds. No main branch merge or public release.
+
+### M3.10 — Destination testing before evidence transfer (2026-12-31)
+
+[Implementation](https://github.com/w617/ForensicPack/compare/0f718fd83179aab864b9cc3185f44b35371b245e...791cb59cc8a8006e3b7cb261677a473e7f689c2b) on `dev/forensicpack-integrity` completes the third M3.8 priority. [Operator instructions](docs/TRANSFERS_AND_SCHEDULING.md#test-a-destination-before-sending-evidence) cover permissions, result interpretation and recovery.
+
+**What changed**
+
+- **Transfers → Test connection** still lists an existing destination. **Test destination** requires confirmation for a write to a saved SFTP, S3, explicit or implicit FTPS, or FTP profile. The confirmation defaults to No and warns about plaintext FTP. The equivalent CLI action is `transfer test-destination`. Plain FTP requires `--allow-plaintext-ftp`.
+- **View result** shows the tested endpoint, path, UTC timestamp, available SHA-256 values, connection fingerprint and cleanup outcome in a read-only view. **Scheduler → Review and enable** displays the latest result for the selected profile. This is advisory. Opening either view starts no transfer. Existing schedules, offline packaging, package formats and verification behavior remain unchanged.
+- `transfer test-history` returns up to 50 local attempts per name, including incomplete records and those for removed connections. A fingerprint, saved revision or trust material mismatch makes the result stale. An older, slower query cannot replace the result for a newly selected profile.
+
+**Integrity and recovery**
+
+- The test accepts no package or source path. It generates 16 KiB of synthetic data and a random 128-bit path identifier. The new SQLite table records the intended object before upload and checkpoints each stage. It stores diagnostics separately from evidence runs, transfer receipts and custody events. Credential contents, credential paths and raw helper errors are excluded.
+- A managed connection checks trust settings and rejects a detected collision. A successful readback requires the exact length and SHA-256. The helper rechecks the object immediately before single-file removal. A failed match stops cleanup. The helper uses no recursive removal and checks for the test prefix after cleanup. A matching digest alone cannot produce a successful result.
+- An incomplete attempt is left for review. A new test uses a new path. Hard termination may leave temporary files as well as the remote object. Inspect both under local retention rules. Remote checks and deletion are separate operations. Keep concurrent writers out of the generated test path. A clear listing cannot confirm permanent removal from versions or backups.
+
+**Acceptance evidence**
+
+- The local source suite passed 510 tests with 68 skips. Compilation and Ruff checks on the changed Python files passed. Tests cover stale and changed profiles, concurrent selection, credential redaction, interruption, a preexisting object, bounded reads, replacement before cleanup, refused commands and preservation of unrelated files.
+- An initial desktop run exposed an empty-host error in the FTP confirmation. The corrected address display is covered by both the editor test and a separate FTP/S3 regression test. The [final desktop capture](https://github.com/w617/ForensicPack/actions/runs/53077367249/artifacts/18376691355) uses synthetic cases and a local SFTP receiver.
+- The nine new protocol cases run through the packaged application in Linux CI. They cover FTP, explicit and implicit FTPS, SFTP and an HTTPS S3 simulator. Tests check certificate rejection, denied writes, reads or deletions, altered bytes and preservation of unrelated objects. The six previous protocol and scheduling tests still run. CI rejects missing or skipped cases in this 15-test group.
+- On Debian 13 AMD64 the downloaded [Linux bundle](https://github.com/w617/ForensicPack/actions/runs/53077367249/artifacts/18375409968) passed the nine destination cases again. Both the tarball and Debian package matched the supplied checksums. The [macOS ZIP](https://github.com/w617/ForensicPack/actions/runs/53077367249/artifacts/18375583697) passed its checksum and compressed data checks.
+- Two additional manual exercises used disposable services. Terminating the packaged Linux client during the first download left the intended path and hash in local history. After restart a new test preserved the interrupted object and an unrelated object. Both records remained available with the receiver offline. The killed client left a synthetic file and a temporary configuration in isolated local storage. Neither held the test password or obscured token. A versioned HTTPS S3 simulator retained the previous object version under a delete marker and continued to list the prefix. The application correctly reported a verified digest and cleanup requiring review.
+- A loopback listener at the saved address observed no connection during packaged history queries with unchanged, changed and missing credentials, or after profile removal. The last three conditions marked both prior attempts stale.
+
+[Development run 53077367249](https://github.com/w617/ForensicPack/actions/runs/53077367249) used application commit `791cb59cc8a8006e3b7cb261677a473e7f689c2b`. Each row is a separate environment with overlapping tests.
+
+| Runner | Passed | Skipped | Evidence |
+| --- | ---: | ---: | --- |
+| [Synthetic desktop](https://github.com/w617/ForensicPack/actions/runs/53077367249/job/164358791893) | 172 | 0 | Xvfb desktop interaction, address handling, selection changes and schedule review. |
+| [Ubuntu AMD64](https://github.com/w617/ForensicPack/actions/runs/53077367249/job/164358791534) | 589 | 83 | Native and extracted Debian verification, protected scheduled packaging and 15 additional packaged protocol tests. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53077367249/job/164358791820) | 646 | 26 | Packaged round trips, damage detection and protected scheduled packaging. |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53077367249/job/164358791910) | 649 | 23 | Standard-user portable build, bundled helper startup, independent verification, damage detection and protected scheduled case readback. |
+
+The [Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53077367249/artifacts/18377375005) passed the sidecar checksum and ZIP integrity checks. SHA-256 of the inner `ForensicPack-dev-Windows-AMD64.zip` is `7705a55a16b15de3809995ddc1cbd1caa38b3e9903fbea01a2d5d07ef8acbb93`. The Windows portable executable and folder build contain identical rclone executables and license files. Inspection of the Windows, macOS and Linux executable archives confirmed the presence of the destination check, managed profiles, transport, Transfers and Scheduler modules.
+
+**Remaining qualification.** The protocol tests used isolated loopback receivers on Linux. Native builds and desktop tests do not qualify a production NAS, cloud account, WORM policy or scheduler identity. Before deployment, use a disposable destination with the intended account and trust store. Exercise a complete protected delivery and independent restore, confirm the receiver's retention behavior and document any retained test objects. No live service, OS task or evidence was changed. No merge to main or public release.
+
+### M3.11 — ForensicPack v2.5.0 release preparation (2026-12-31)
+
+The previous published release is v2.4.0. The next minor version covers the desktop, transfer and scheduler additions through M3.10. The [release notes](RELEASE_NOTES.md) describe installation and operational limitations.
+
+- Source the application and Windows file properties from `src/release_version.txt`. Keep the fallback consistent, remove the obsolete version in the compatibility module and test the three Windows version resources.
+- Retain the administrator launcher at the ZIP root. Include the standard-user desktop in `Portable` for scheduled work, and a separate `ForensicPackVerifier` directory. Verify the packaged release number, launchers, transfer helper, request for elevation, protected case readback, recipient verification and rejection of damaged files.
+- Stage the versioned Windows ZIP, SHA-256 sidecar, CycloneDX SBOM and release public key on the matching version branch. When signing is configured, verify the detached checksum signature against the tracked release key before uploading it. Version branches create drafts. Existing main and tag publication triggers are unchanged. The vendored runtime directory is historical.
+- The local source run passed 517 tests with 68 skips. All seven new version checks passed. Deployment on live evidence systems still requires site-specific qualification.
+
+#### v2.5.0 build verification
+
+The [Windows release workflow](https://github.com/w617/ForensicPack/actions/runs/53078991024) created a GitHub draft for [605348c55](https://github.com/w617/ForensicPack/commit/605348c55f4b4c0db8289639e5562b5617ef4316) on `release/v2.5.0`. At verification time v2.4.0 remained Latest. No merge, tag replacement or release publication occurred.
+
+| Job | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| Windows release | 656 | 23 | Administrator startup, Windows version fields, protected package readback, verifier, damage detection and checksum signature |
+| Windows development | 655 | 24 | Portable desktop, offline transfer engine and protected scheduled case |
+| Linux development | 596 | 83 | 15 additional isolated protocol and scheduling cases, Debian extraction and native readback |
+| macOS development | 653 | 26 | Native recipient verification, damage detection and protected scheduled case |
+| Desktop interactions | 172 | 0 | The captured desktop displays 2.5.0 |
+
+The [cross-platform checks](https://github.com/w617/ForensicPack/actions/runs/53078988525) used the same commit. Counts overlap. The downloaded macOS, Debian and Linux archives matched their checksums. Nine destination tests passed again using the downloaded Linux build.
+
+All five draft assets matched the sizes and SHA-256 digests of the [downloaded release workflow files](https://github.com/w617/ForensicPack/actions/runs/53078991024/artifacts/18376359329). The Windows ZIP SHA-256 is `d6cf03bc469ada6f6ed2b171d65a12b53c91b5bfbaa814ab12728d909d5d773a`. OpenSSL and ForensicPack independently verified the detached checksum signature using the key retained from v2.4.0. The ZIP passed CRC checks. All three Windows executables report product and file version 2.5.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine and its license matched byte for byte. The CycloneDX SBOM describes the Python build environment. No Authenticode or hardware qualification is claimed.
+
+### M3.12 — Repository cleanup
+
+The [pre-cleanup revision](https://github.com/w617/ForensicPack/tree/05f73c10e94141834fa99cb53baf77980153818a) retains the original distribution for historical review. Use [GitHub Releases](https://github.com/w617/ForensicPack/releases) to obtain published software.
+
+- Removed the checked-in Windows runtime (1,006 generated files), two obsolete checksum lists and the old distribution readme from the development branch. The old executable digest in two locations had 65 hex digits. No release assets or Git history were deleted.
+- The README now points to the current download channel and distinguishes the Windows launchers. The operator and developer guides preserve the verification, metadata, source retention and build instructions. Updated architecture and release documentation describe the active engine, signed artifacts and draft workflow.
+- Preserved all 203 tracked source files, including the synthetic cases, application assets and build recipes. The workflows, public trust material, release version and release notes are unchanged. The cleanup does not publish a release or merge to main.
+- A clean copy of the complete source tree passed 602 tests with 77 skips. Ruff and all eight synthetic installation checks passed. The seven operator example commands ran successfully on disposable data. The source stayed unchanged and the copied archive matched byte for byte. The standalone verifier accepted the signed v2.5.0 ZIP against the trusted release key.
+- The ignore check covers 14 generated paths and all retained paths. Validate the complete proposed Git tree against the parent before updating the branch. A smaller checkout does not reduce the history already stored in Git.
+
+### M3.13 — Drive Health Center and automatic packaging checks (2027-01-01)
+
+Development work after v2.5.0 on `dev/forensicpack-integrity`. The release version and main branch are unchanged. See [operator guidance](docs/OPERATOR_GUIDE.md#drive-health-center) and [device acceptance](docs/VALIDATION.md).
+
+- Replaced the basic drive list with a desktop review that shows source and destination roles, current condition, SMART and wear readings, alerts, changes and prior samples. Path edits invalidate the preview. The CLI and clipboard export drive-condition reports without raw serial fields.
+- Added targeted Windows, Linux and macOS disk mapping. Ambiguous storage and absent drive verdicts stay unknown. Native storage queries and optional smartctl supply the available readings. The checks request no elevation, tests, repairs or writes. Read commands may wake hardware.
+- The desktop Pack preview no longer creates a test file or destination directory. The shared engine checks selected top-level input volumes and the destination before output creation, recursive space estimation, resume checks and hashing. Intake checks before its readability scan. Watch and recovery check again before creating their job directories.
+- Critical device flags stop packaging by default. The stricter policy requires healthy results. A CLI warning-only override never carries into recovery. A warning or critical condition blocks source deletion. The current condition remains separate from archive verification in session reports, audit logs and closeout receipts.
+- Standalone reviews do not write history. Normal packaging stores up to 32 prior measurements per matching identity in the existing workstation history database. It excludes raw serials, unresolved identities and duplicate identifiers within one review. History is best effort and never used as a current health verdict.
+
+Local validation used Python 3.12 on Linux, Xvfb, disposable cases and simulated drive responses. The full suite passed 766 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. This run included 128 MiB split 7z readback, 65 MiB transfer checkpoint recovery, local protocol fixtures, PAR2 and a disposable SoftHSM token. Ruff, Bandit at medium and higher severity on changed production modules, eight synthetic installation checks and the desktop capture script passed. Confirmed warning, unknown, critical, shared-disk and blocked-session behavior. Native SATA, NVMe, USB bridges, actual write blockers and field evidence were not validated.
+
+#### Drive Health Center build verification
+
+All four jobs passed in [development run 78](https://github.com/w617/ForensicPack/actions/runs/53154783497) for [7dd3f9d](https://github.com/w617/ForensicPack/commit/7dd3f9d492bf270f9db30c03d9c58a255c429f70). The Windows and macOS runners each passed 736 tests and skipped 35. Linux passed 681 and skipped 90. The separate desktop job passed 181 display tests and captured the native Drive Health Center with synthetic telemetry. All three packaged builds passed archive round trips, damage detection and encrypted, signed scheduled case readback. Linux also passed all 15 packaged transport and scheduler checks. GitHub Actions holds the development bundles and synthetic desktop captures.
+
+A separate Linux CLI check on storage with unresolved physical mapping returned unknown. The read-only review and the require-healthy packaging stop left both the destination and application profile absent. The default policy produced a ZIP with an independently verified 2 MiB payload and preserved the input digest and modification time. Build results do not establish hardware qualification.
+
+### M3.14 — Examiner desktop refresh (2027-01-01)
+
+Development branch only. The version and archive format are unchanged.
+
+- Dashboard and navigation use the same local icons, status symbols, and contrast-tested light and dark palettes. Drive health opens from the sidebar. The packaging shortcut still checks the chosen paths.
+- The integrity ring covers all runs matching the history search. Incomplete is a cross-cutting filter, so these runs appear once in the ring. The fraction rounds down to avoid reporting 100% for partial success. Free space refers to the app data volume. Expand the charts for live system activity.
+- Search with Ctrl+F or Cmd+F. The selected run shows original checks separately from later rechecks. Narrow windows keep those details inline. Copy manifest SHA-256 copies the selected stored digest on request.
+- The Packaging page previews the source, archive format and destination from the form without touching those paths. Session progress, elapsed time, estimated time remaining and finish time sit above the log. Performance settings expand from the footer.
+- Drive Health Center shows status proportions, role and selected device advisories with reported telemetry first. Missing readings stay unknown. No probe, preflight policy or evidence handling changed.
+
+Local validation used an isolated Linux desktop with synthetic cases and simulated drive telemetry. The capture script produced 18 views, including 1440×900 and 1040×640 dashboards, light mode and a deliberately damaged test package. The full run passed 773 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. Ruff, the medium-and-higher Bandit check of changed application modules, the eight synthetic installation checks and the Git whitespace check passed. Physical drives and native Windows and macOS rendering were not visually tested here.
+
+A separate 50,000-run synthetic history exposed a label overflow at 1040×640. The summary now measures its text and drops the secondary count when needed. Exact totals stay in the filters. The compact rendering regression, 33 focused UI tests and a repeat of paging, filtering, selection, keyboard search, theme switches and workspace navigation passed.
+
+#### Running queue review
+
+The packaging queue keeps locked paths readable, removes duplicate status lines and reserves red for failures. The session bar uses the native control height so partial progress stays visible. The sidebar names the active workflow while the log names the current item.
+
+A separate GUI run took four synthetic folders through preflight and created four ZIP packages. The destination was absent until Start. All four archived payloads matched the source SHA-256 values in a separate ZIP reader, source digests and modification times were unchanged, and all four rechecks passed. The run used disposable storage, not physical evidence.
+
+#### Final desktop validation
+
+The final local run passed 775 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. All four jobs in [development run 81](https://github.com/w617/ForensicPack/actions/runs/53160967207) passed for [6373ed0](https://github.com/w617/ForensicPack/commit/6373ed0bba75a3d59929cfaccffffede60ba905c).
+
+| Environment | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| Windows | 745 | 35 | Standard and portable builds |
+| macOS | 745 | 35 | Desktop bundle |
+| Linux | 681 | 99 | 15 packaged transfer and scheduler tests passed |
+| Isolated Linux desktop | 185 | 0 | 18 screenshots of native views with synthetic cases |
+
+All three platforms passed packaged archive round trips, damage detection and encrypted, signed scheduled case readback. Screenshots were reviewed on Linux only. Development artifacts are attached to the workflow run. No release or main-branch change.
+
+### M3.15 — Examiner workflow and verification controls (2027-01-01)
+
+- The sidebar collapses at laptop widths. The dashboard groups integrity, free space and system load. The inspector keeps packaging checks separate from later rechecks.
+- Dashboard search filters as you type. Ranked search pages beyond 200 results and opens the selected run in history. An unavailable history clears the previous counts.
+- Intake, packaging, drive health, transfers, scheduling and operations use shorter labels and fewer idle controls. F1 opens help for the focused packaging field.
+- Preflight shows drive findings, paths and the action on originals before Start. Detailed settings remain available. The resume path comes from the engine resolver. Packaging and verification previews leave absent destination folders untouched.
+- Verification now honors the queue cancellation token. Interrupted jobs report skipped or cancelled, and late progress events cannot re-enable Skip. Existing callers can omit the token.
+
+Local Linux validation used synthetic evidence only. The regression suite passed 786 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. A further 25 tests passed after the last dialog and Operations center edits. Ruff, Bandit at medium severity and higher on changed application modules, the Git whitespace check and eight installation checks passed.
+
+The native capture script produced 18 views with eight packages and one deliberately damaged archive. A separate 50,000-run history exercised search, paging, resizing and both themes. Four ZIPs created through the desktop passed independent readback. Source hashes and modification times stayed unchanged. Two additional GUI runs exercised Skip and Cancel during verification and preserved the input archive. Drive health used synthetic telemetry. Windows and macOS appearance, physical drives and write blockers still require direct review.
+
+### M3.16 — Developer credit and license (2027-01-01)
+
+- Dashboard, Settings and the README credit [github.com/w617](https://github.com/w617). The desktop has a separate [repository link](https://github.com/w617/ForensicPack). Both links open only on request and use fixed addresses. If the browser cannot start, the app offers to copy the address.
+- Sidebar Settings includes the existing appearance preference, the application version and the full MIT license. The desktop asset matches the repository license byte for byte. Copy license preserves the copyright and terms.
+
+Linux regression testing passed 790 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. All 49 focused tests passed after the last keyboard and layout changes. Ruff, Bandit at medium severity and above, installation validation and the Git whitespace check passed. The native capture produced 19 views using synthetic cases. Local checks covered compact and expanded layouts, light and dark themes, keyboard activation with a simulated browser and an exact clipboard comparison. Visual review was limited to Linux.
+
+### M3.17 — ForensicPack v2.6.0 release preparation (2027-01-01)
+
+The release branch takes the Drive Health Center, desktop redesign, developer credit and offline MIT license from `da3b3c3`. The application, fallback version, Windows file properties, release notes and guides now target 2.6.0. The Windows release workflow stages a draft with the standard-user desktop, administrator launcher and standalone verifier.
+
+[Development checks](https://github.com/w617/ForensicPack/actions/runs/53172333267) passed on Windows, Linux and the isolated desktop. The macOS job was cancelled. This release targets Windows. Physical drives and write blockers still require validation in each lab.
+
+#### v2.6.0 release verification
+
+[ForensicPack v2.6.0](https://github.com/w617/ForensicPack/releases/tag/v2.6.0) was published on 2027-01-01. The tag and release branch point to [344a188](https://github.com/w617/ForensicPack/commit/344a188de5e0c55fe8616223b84e9dd6417967cb). The main branch was unchanged.
+
+| Check | Passed | Skipped |
+| --- | ---: | ---: |
+| Local Linux with virtual display and software token | 790 | 5 |
+| Windows release | 760 | 35 |
+| Windows development | 760 | 35 |
+| macOS development | 760 | 35 |
+| Linux development | 686 | 109 |
+| Linux packaged transfers and scheduler | 15 | 0 |
+| Desktop interactions | 189 | 0 |
+
+Counts overlap. [Native builds](https://github.com/w617/ForensicPack/actions/runs/53177223542) passed on all three platforms. The macOS, Linux and Debian development downloads matched their checksums. The desktop capture showed v2.6.0, the developer link and the offline MIT license.
+
+The [Windows release build](https://github.com/w617/ForensicPack/actions/runs/53177135688) passed administrator startup, independent verification, damaged archive detection and signed, encrypted scheduled case readback. All 1,913 ZIP entries passed CRC checks. All three launchers report 2.6.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine, license files and version match. The CycloneDX build inventory contains 90 components.
+
+Windows ZIP SHA-256 is `2dce3dd7da7655d9d4d285d45ebd623d38b06e527643096c3ba94a18edf13460`. ForensicPack and OpenSSL verified the detached checksum signature with the existing release key. [Publication](https://github.com/w617/ForensicPack/actions/runs/53178831175) succeeded before the anonymous Latest API query returned HTTP 403. A [read-only check](https://github.com/w617/ForensicPack/actions/runs/53179030251) confirmed Latest, the tag target, all five public download digests and the signature. The temporary workflow was retired. This release makes no claim of Authenticode signing or physical hardware validation.
+
+### M3.18 — Public repository presentation (2027-01-01)
+
+- Refreshed the landing page with the native app mark, direct signed-release downloads, developer attribution and concise capability descriptions.
+- Added a desktop gallery with 12 unchanged synthetic-case screenshots from the v2.6.0 desktop review and a version-pinned documentation index. Links, pinned headings and screenshot hashes were checked.
+- No changes to the released source, native binaries, release assets or tags.
+
+Public `main` was updated at [7e789c7](https://github.com/w617/ForensicPack/commit/7e789c7695fb95385241a891dc85a3a157ef662d). The cleanup removed 1,006 obsolete generated runtime files (41.31 MB before compression) and old distribution checksums from the current tree. Commit history and releases were preserved. The GitHub About section now has a concise description, latest-release link and four relevant topics. The public README's logo and five desktop images loaded successfully in GitHub.
+
+The default branch retains its v2.4.0 application source and release workflows pending authorization to synchronize with v2.6.0. The README identifies this difference and links the current release source and development branch. No source or release changes were included in the public cleanup.
+
+### M3.19 — Default branch synchronization (2027-01-01)
+
+With owner approval, integrate the verified v2.6.0 source and public repository presentation into `main`. Preserve both histories and the existing v2.6.0 release tag and downloads. The application, tests, dependencies and build scripts remain identical to the verified tag. The Windows release workflow now excludes `main` pushes and manual runs on non-version refs so this integration cannot replace published release assets. The existing version-branch draft and tag publication paths remain supported.
+
+Local synchronization checks: 786 tests passed, nine skipped and 12 pyftpdlib deprecation warnings in an isolated Linux desktop run. Ruff, the full medium/high Bandit scan, release-trigger validation and all 88 landing-page link and screenshot checks passed. No physical media or proprietary case data were used.

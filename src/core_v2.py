@@ -102,6 +102,9 @@ def _result_from_resume_row(row: sqlite3.Row, config: JobConfig) -> JobResult:
 def validate_config(config: JobConfig) -> None:
     if not config.source_dir.is_dir():
         raise ValueError(f"Source directory not found: {config.source_dir}")
+    if config.protected_7z and (not config.password or not config.stream_7z or config.skip_existing
+                                or config.resume_enabled):
+        raise ValueError("Protected packaging requires a new encrypted archive and streaming verification")
     if config.stream_7z:
         if config.archive_fmt != "7z" or config.split_enabled or not config.verify_member_hashes or config.delete_source:
             raise ValueError("Streaming requires single-volume 7z, member verification and source retention")
@@ -236,6 +239,8 @@ def _process_single_item(
         from recovery import mark, fingerprint, committed
         publication = Publication(expected_archive, item_path, config, metadata_dir)
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
+        if config.drive_condition:
+            audit.record("drive_condition", **config.drive_condition)
         token.raise_if_requested(job_id)
         phase_started = time.monotonic()
         records, _total_size, scan_issues = build_forensic_inventory(
@@ -331,7 +336,9 @@ def _process_single_item(
         callbacks.log_cb(f"  [PHASE] {item_path.name}: archive creation {elapsed:.1f}s ({source_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
         phase_started = time.monotonic()
         combined_zip = config.archive_fmt == "ZIP" and config.verify_member_hashes
-        if not combined_zip:
+        # The in-process protected reader validates the encrypted header, structure,
+        # inventory and hashes together. Never pass its password to a subprocess.
+        if not combined_zip and not config.protected_7z:
             if not verify_archive(temp_verify_path, config.archive_fmt, callbacks, job_id=job_id, token=token,
                                   **({"password": config.password} if config.password else {})):
                 raise RuntimeError("Archive structural verification failed.")
@@ -362,6 +369,8 @@ def _process_single_item(
             if combined_zip:
                 callbacks.log_cb("  ZIP integrity and member SHA256 checks: PASSED", "#3fb950")
                 audit.record("archive_structure_verified", method="combined_zip_crc_and_sha256")
+            elif config.protected_7z:
+                audit.record("archive_structure_verified", method="encrypted_7z_header_and_member_sha256")
         else:
             result.content_verify = "SKIPPED BY POLICY"
             result.warnings.append("Archive member hash verification was disabled.")
@@ -614,8 +623,8 @@ def run_session(
     runtime = RuntimeState()
     callbacks.progress_interval_ms = config.progress_interval_ms
     callbacks.reset_progress()
-    config.output_dir.mkdir(parents=True, exist_ok=True)
-    metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
+    config.drive_condition = {}
+    config.preflight_warnings = []
 
     # Workers own their partial outputs. Cancellation is cooperative and child
     # runners kill/reap their own processes before job-scoped cleanup.
@@ -624,6 +633,23 @@ def run_session(
     if config.selected_item_names is not None:
         selected = set(config.selected_item_names)
         items = [item for item in items if item.name in selected]
+    # Resolve the actual selected volumes before output creation, recursive
+    # space estimation, resume validation, hashing or archive workers.
+    from drive_review import enforce, export_report, preflight, source_volumes, summary_line
+    callbacks.status_cb("Checking source and destination drive health ...")
+    sources = source_volumes(items, config.source_dir, config.selected_item_names is not None)
+    review = preflight(sources, config.output_dir)
+    config.drive_condition = export_report(review, include_history=False)
+    config.drive_condition["policy"] = config.drive_health_policy
+    config.preflight_warnings = list(review["warnings"])
+    for row in review["drives"]:
+        if row["status"] == "healthy":
+            callbacks.log_cb("  [DRIVE] " + summary_line(row), "#8b949e")
+    for warning in review["warnings"]:
+        callbacks.log_cb("  [DRIVE] " + warning, "#f85149" if review["status"] == "critical" else "#d29922")
+    enforce(review, config.drive_health_policy, config.delete_source)
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
     for item in items:
         lease = lease_for(expected_archive_path(item, config.output_dir, config.archive_fmt))
         if lease.exists():
@@ -631,13 +657,14 @@ def run_session(
     collisions = output_collisions(items, config, excluded)
     if collisions and config.fail_on_collision:
         raise ValueError("Output collision(s) detected:\n" + "\n".join(collisions))
-    config.preflight_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
+    session_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
+    config.preflight_warnings.extend(session_warnings)
 
     if config.excluded_generated_items:
         callbacks.log_cb(
             "  Excluded generated outputs: " + ", ".join(config.excluded_generated_items), "#8b949e"
         )
-    for warning in config.preflight_warnings:
+    for warning in session_warnings:
         callbacks.log_cb(f"  [WARN] {warning}", "#d29922")
     if not items:
         callbacks.log_cb("[ERROR] No eligible source items found.", "#f85149")
@@ -758,7 +785,15 @@ def run_session(
         paths = report_paths(config.output_dir)
         callbacks.status_cb("Writing session report ...")
         write_reports(paths, ordered, config)
-        HistoryStore().attach_reports([result.run_id for result in ordered], paths)
+        history = HistoryStore()
+        history.attach_reports([result.run_id for result in ordered], paths)
+        if not config.dry_run:
+            from drive_review import retain_samples
+            try:
+                with history.connect() as conn:
+                    retain_samples(conn, review)
+            except sqlite3.Error:
+                callbacks.log_cb("  [WARN] Drive history unavailable. Current readings remain in the report.", "#d29922")
         if callbacks.report_path_cb:
             callbacks.report_path_cb(paths[0])
         summary = summarize_job_results(ordered)
@@ -812,6 +847,8 @@ def run_verify_session(
     hash_algorithms: list[str] | None = None,
     report_json: bool = False,
     report_pdf: bool = False,
+    *,
+    token: CancellationToken | None = None,
 ) -> list[JobResult]:
     verify_input = Path(verify_input)
     output_dir = Path(output_dir)
@@ -824,12 +861,32 @@ def run_verify_session(
         return []
     if callbacks.queue_cb:
         callbacks.queue_cb([path.name for path, _ in targets])
-    token = CancellationToken()
+    if token is None:
+        token = CancellationToken()
 
     def verify_item(index: int, path: Path, fmt: str) -> JobResult:
         start = _now_iso()
+        try:
+            token.raise_if_requested(index)
+            return check(index, path, fmt, start)
+        except (JobSkipped, JobCancelled) as exc:
+            status = "skipped" if isinstance(exc, JobSkipped) else "cancelled"
+            if callbacks.item_status_cb:
+                callbacks.item_status_cb(index, status)
+            token.clear_skip(index)
+            end = _now_iso()
+            return JobResult(
+                case_name=path.name, format=fmt, start_time=start, end_time=end,
+                file_count="N/A", source_size="N/A", archive_path=str(path), archive_size="N/A",
+                verify=status.upper(), status=status, warnings=["Operator interrupted verification."],
+                elapsed_seconds=(dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds(),
+                manifest_path="N/A",
+            )
+
+    def check(index: int, path: Path, fmt: str, start: str) -> JobResult:
         if callbacks.item_status_cb:
             callbacks.item_status_cb(index, "running")
+        token.raise_if_requested(index)
         base = path.with_suffix("") if path.name.lower().endswith(".7z.001") else path
         pending = lease_for(base).exists() or any(
             p.name.startswith((".fp-publish-", ".fp-transfer-", ".fp-stage-")) and p.name.endswith(".partial") for p in path.parents)
@@ -848,7 +905,9 @@ def run_verify_session(
             manifest_path="N/A",
         )
         if passed:
+            token.raise_if_requested(index)
             result.hashes = hash_file(path, algorithms, job_id=index, token=token)
+            token.raise_if_requested(index)
             source_name = path.name
             for suffix in (".7z.001", ".tar.zst", ".tar.bz2", ".tar.gz", ".zip", ".7z"):
                 if source_name.lower().endswith(suffix):
@@ -867,8 +926,11 @@ def run_verify_session(
                     result.warnings.extend(issues)
                 else:
                     result.warnings.append("Package checksum sidecar verified.")
+            if result.status == "success":
+                token.raise_if_requested(index)
         else:
             result.warnings.append("Archive structural verification failed.")
+        result.end_time = _now_iso()
         result.elapsed_seconds = (
             dt.datetime.fromisoformat(result.end_time) - dt.datetime.fromisoformat(result.start_time)
         ).total_seconds()

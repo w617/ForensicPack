@@ -96,12 +96,15 @@ def test_lab_tls(tmp_path, monkeypatch):
             req = enqueue("EXAM1", result.run_id, admin, trusted, store=store)
             assert sync(*args)["status"] == "accepted"
             assert fleet(store)["jobs"][0]["status"] == "pending"
-            with pytest.raises(ValueError):
+            assert fleet(store)["stations"][0]["reported_admin_pin"] == "unknown"
+            with pytest.raises(ValueError, match="pin differs"):
                 sync(*args, admin=public, private=private, public=public)
+            assert fleet(store)["stations"][0]["reported_admin_pin"] == "differs"
             response = sync(*args, admin=trusted, private=private, public=public)
             assert response["job"] == req["job"] and response["status"] == "pass"
             assert fleet(store)["jobs"][0]["status"] == "pass"
             assert fleet(store)["stations"][0]["last_contact"]
+            assert fleet(store)["stations"][0]["reported_admin_pin"] == "matches"
             assert len(HistoryStore().events(result.run_id)) == 1
             head = fleet(store)["policy_head"]
             audit = tmp_path / "audit.json"
@@ -110,7 +113,19 @@ def test_lab_tls(tmp_path, monkeypatch):
             assert exported["sha256"] == verified["sha256"]
             assert verified["administrator_attested_counts"] == {
                 "lab_contacts": 1, "lab_reports": 1, "lab_dispatch": 1}
-            change("revoke", admin, trusted, "suspended", "EXAM1", store=store)
+            from lab_policy import succession
+            _, new, new_public = keypair(keys, "next")
+            succession("rotate-admin", admin, new_public, head, "rotation", new, store=store)
+            station = fleet(store)["stations"][0]
+            assert station["reported_admin_pin"] == "differs" and station["server_policy_changed_since_contact"]
+            assert sync(*args)["status"] == "accepted"
+            station = fleet(store)["stations"][0]
+            assert not station["server_policy_changed_since_contact"]
+            assert station["reported_admin_pin"] == "unknown"
+            with pytest.raises(ValueError, match="pin differs"):
+                sync(*args, admin=trusted, private=private, public=public)
+            assert fleet(store)["stations"][0]["reported_admin_pin"] == "differs"
+            change("revoke", new, new_public, "suspended", "EXAM1", store=store)
             with pytest.raises(ValueError):
                 sync(*args)
         finally:
@@ -250,7 +265,7 @@ def test_snapshot_station_key_rotation(tmp_path, monkeypatch):
     assert result["workstation_verification"]["stations"]["EXAM1"]["supplied_keys"] == 2
 
 
-def test_snapshot_dispatch_administrator_key_unavailable(tmp_path, monkeypatch):
+def test_snapshot_dispatch_replays_intermediate_administrator(tmp_path, monkeypatch):
     import base64
     import hashlib
     from lab_network import RESULT, enqueue, fleet
@@ -299,8 +314,8 @@ def test_snapshot_dispatch_administrator_key_unavailable(tmp_path, monkeypatch):
     (station / "EXAM1.pem").write_bytes(public.read_bytes())
     result = verify_snapshot(audit, trusted, final_public, head, [station])
     counts = result["workstation_verification"]
-    assert counts["assignments_verified"] == 0
-    assert counts["assignments_without_administrator_key"] == 1
+    assert counts["assignments_verified"] == 1
+    assert counts["assignments_without_administrator_key"] == 0
     assert counts["receipts_verified"] == 1
 
 
@@ -368,6 +383,126 @@ def test_snapshot_station_signature_tamper(tmp_path, monkeypatch):
     body["audit"]["lab_dispatch"][0]["envelope"]["request"]["expires"] += 1
     with pytest.raises(ValueError, match="registry row"):
         verify_snapshot(resign(body, "request-tamper.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_dispatch"][0]["receipt"] = None
+    incomplete = resign(body, "incomplete-job.json")
+    for supplied in (None, [good]):
+        with pytest.raises(ValueError, match="receipt"):
+            verify_snapshot(incomplete, trusted, trusted, head, supplied)
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_dispatch"][0]["admin"] = "e"*64
+    with pytest.raises(ValueError, match="administrator absent"):
+        verify_snapshot(resign(body, "unknown-admin.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_dispatch"].append(body["audit"]["lab_dispatch"][0])
+    with pytest.raises(ValueError, match="registry row"):
+        verify_snapshot(resign(body, "duplicate-job.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    body["audit"]["lab_reports"] = []
+    with pytest.raises(ValueError, match="no signed workstation reports"):
+        verify_snapshot(resign(body, "missing-reports.json"), trusted, trusted, head, [good])
+
+    body = json.loads(canonical(original))
+    del body["audit"]["lab_dispatch"]
+    with pytest.raises(ValueError, match="audit sections"):
+        verify_snapshot(resign(body, "missing-dispatch.json"), trusted, trusted, head, [good])
+
+
+def test_snapshot_explicit_verification_scope(tmp_path, monkeypatch):
+    from recipient_verify import main
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    policy = tmp_path / "policy.json"
+    exported = export_snapshot(policy, admin, trusted, head, store=store)
+    args = ["lab-verify-snapshot", "--input", str(policy), "--initial-public", str(trusted),
+            "--admin-public", str(trusted), "--expected-head", head]
+    assert main(args + ["--snapshot-sha256", exported["sha256"]]) == 0
+    assert main(args + ["--snapshot-sha256", "0" * 64]) == 1
+    assert main(args + ["--station-keys", str(public)]) == 1
+    assert main(args + ["--station-keys", str(tmp_path / "missing.pem")]) == 1
+
+    # Corruption of a completed job cannot turn a missing receipt into a pass.
+    with store.connect() as db:
+        db.execute("UPDATE lab_dispatch SET receipt=NULL")
+    assert fleet(store)["jobs"][0]["status"] == "incomplete"
+    with store.connect() as db:
+        db.execute("UPDATE lab_dispatch SET completed=NULL,outcome=NULL")
+    audit = tmp_path / "pending.json"
+    export_snapshot(audit, admin, trusted, head, True, store=store)
+    data = verify_snapshot(audit, trusted, trusted, head, [public])
+    assert data["workstation_verification"]["assignments_without_completion"] == 1
+    assert data["workstation_verification"]["receipts_verified"] == 0
+
+
+def test_snapshot_requires_signed_enrollment_history(tmp_path, monkeypatch):
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    other = HistoryStore(tmp_path / "unmanaged.db")
+    # Legacy unmanaged reports remain accessible under the administrator attestation.
+    ingest("EXAM1", tmp_path / "report.json", public, store=other)
+    head = change("initialize", admin, trusted, "new lab", store=other)["head"]
+    audit = tmp_path / "legacy.json"
+    export_snapshot(audit, admin, trusted, head, True, store=other)
+    assert verify_snapshot(audit, trusted, trusted, head)["administrator_attested_counts"]["lab_reports"] == 1
+    with pytest.raises(ValueError, match="never enrolled"):
+        verify_snapshot(audit, trusted, trusted, head, [public])
+
+
+def test_interrupted_claim_yields_signed_review_and_unblocks_next_job(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import lab_assignment
+    store, keys, admin, trusted, public, private, head = _snapshot_fixture(tmp_path, monkeypatch)
+    run_id = register(store=store)[0]["run"]
+    certificates(keys)
+    first, second = [enqueue("EXAM1", run_id, admin, trusted, store=store) for _ in range(2)]
+    server = tls(keys / "CA.crt", keys / "localhost.crt", keys / "localhost-tls.key", True)
+    client = tls(keys / "CA.crt", keys / "EXAM1.crt", keys / "EXAM1-tls.key")
+    started, unblock = threading.Event(), threading.Event()
+
+    def interrupt(*args, **kwargs):
+        started.set()
+        assert unblock.wait(10)
+        raise OSError("Synthetic interruption")
+
+    with listener("127.0.0.1", 0, server, keys, store=store) as lab:
+        thread = threading.Thread(target=lab.serve_forever, daemon=True)
+        thread.start()
+
+        def contact():
+            return sync("localhost", lab.server_address[1], client, "EXAM1",
+                        admin=trusted, private=private, public=public)
+
+        try:
+            with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+                patch.setattr(lab_assignment, "scrub", interrupt)
+                running = pool.submit(contact)
+                try:
+                    assert started.wait(10)
+                    with pytest.raises(OSError):
+                        contact()
+                    assert fleet(store)["jobs"][1]["status"] == "pending"
+                finally:
+                    unblock.set()
+                with pytest.raises(OSError, match="Synthetic interruption"):
+                    running.result(timeout=10)
+            recovered = contact()
+            assert recovered["status"] == "review" and recovered["job"] == first["job"]
+            assert not HistoryStore().events(run_id)
+            with HistoryStore().connect() as db:
+                row = db.execute("SELECT * FROM lab_interrupted_claims").fetchone()
+                assert row["job"] == first["job"] and row["reason"]
+            following = contact()
+            assert following["status"] == "pass" and following["job"] == second["job"]
+            assert len(HistoryStore().events(run_id)) == 1
+            audit = tmp_path / "recovery.json"
+            export_snapshot(audit, admin, trusted, head, True, store=store)
+            counts = verify_snapshot(audit, trusted, trusted, head, [public])["workstation_verification"]
+            assert counts["assignments_verified"] == counts["receipts_verified"] == 3
+        finally:
+            lab.shutdown()
+            thread.join(5)
 
 def test_fleet_live_state_and_policy_drift(tmp_path):
     import datetime as dt

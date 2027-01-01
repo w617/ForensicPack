@@ -1,49 +1,35 @@
 # Architecture
 
-> Historical source architecture for the v2.4.0 branch. See the [v2.6.0 architecture](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/ARCHITECTURE.md) for the published release.
+[ForensicPack](../README.md) is a Python desktop application and CLI for packaging logical evidence. Both interfaces can work locally. Transfer, scheduler and managed lab functions are separately configured.
 
-## Top-Level Layout
+## Processing path
 
-- `.github/workflows/`: CI, smoke, and release automation
-- `src/`: Python application source, tests, scripts, and assets
-- [GitHub Releases](https://github.com/w617/ForensicPack/releases): downloadable Windows packages
-- Release assets include checksums alongside the downloadable packages.
-- `docs/`: operational and repository documentation
+1. [The entry point](../src/forensicpack.py) dispatches the [CLI](../src/cli.py) or [desktop](../src/gui.py). The desktop [workspace](../src/gui_components/workspace.py) connects the dashboard to the individual views.
+2. [The engine](../src/engine.py) exposes the common session interface. [core_v2.py](../src/core_v2.py) validates settings, orchestrates processing and records outcomes. [models.py](../src/models.py) holds job settings, callbacks and results.
+3. [Inventory](../src/forensic_inventory.py), [source classification](../src/safety.py) and [hashing](../src/hashing.py) establish the selected inputs. [Archive adapters](../src/archivers.py) create the requested format. [Member verification](../src/content_verification.py) compares the packaged content with the inventory.
+4. [Sidecars](../src/sidecars.py), [audit records](../src/audit.py) and [reports](../src/reporting.py) preserve the results separately from the delivery archives. [Verification Center](../src/verification_center.py) handles later checks and record export. The [recipient verifier](../src/recipient_verify.py) can verify a delivery independently of the sender's history.
 
-## Runtime Modules
+## Storage and recovery
 
-- `src/forensicpack.py`: main entrypoint (GUI + CLI dispatch)
-- `src/cli.py`: command-line parsing and command execution
-- `src/gui.py` + `src/gui_components/`: desktop UI
-- `src/core.py`: session orchestration and workflow engine
-- `src/archivers.py`: archive create/verify adapters
-- `src/hashing.py`: inventory and hashing pipeline
-- `src/state_db.py`: SQLite resume/state persistence
-- `src/reporting.py`: TXT/CSV/JSON output writers
-- `src/models.py`: shared dataclasses/config/runtime models
-- `src/utils.py`: shared utility helpers
+| Responsibility | Implementation |
+| --- | --- |
+| Per-item resume checkpoints | [State database](../src/state_db.py) |
+| Searchable runs and later verification events | [History](../src/history.py) |
+| Staged archive publication and interruption handling | [Publication](../src/publication.py) and [recovery](../src/recovery.py) |
+| Signed custody and retained trust records | [Custody](../src/signed_custody.py) and [provenance](../src/provenance.py) |
+| Source removal checks and journal | [Source retirement](../src/source_retirement.py) |
 
-## Execution Flow
+A history row identifies a prior attempt. It cannot establish the current state of a file. Resume validates the recorded package and source before skipping work. Reverification records a new outcome. The [operator guide](OPERATOR_GUIDE.md) explains which checks require source files, archives or external records.
 
-1. User starts GUI or CLI entrypoint.
-2. Input/config is normalized into `JobConfig`.
-3. `core.run_session` scans source items and manages per-item workers.
-4. For each item:
-   - inventory is built
-   - manifest is generated
-   - archive is created
-   - archive verification runs
-   - optional archive hash and source deletion run
-5. Result rows are written to reports and persisted in SQLite state.
+## Optional services
 
-## Testing Strategy
+- [Saved profiles](../src/transfer_profiles.py) bind the destination and credential or trust files to a fingerprint. [Remote storage](../src/remote_storage.py) invokes the transfer helper. [Destination checks](../src/destination_check.py) store separate diagnostic records and accept generated data only. [Chunk transfers](../src/remote_chunks.py) maintain recovery checkpoints.
+- [Local scheduling](../src/local_schedule.py), [watched intake](../src/watch_intake.py) and [scheduled delivery](../src/scheduled_delivery.py) separate job registration, claiming and execution. A [runner](../src/scheduler_service.py) or foreground process must process due jobs.
+- [Managed lab networking](../src/lab_network.py) is optional. See the [lab guide](LAB_NETWORK.md) for provisioning, policy and trust boundaries.
 
-- Unit/integration tests: `src/test_*.py`
-- Matrix CI: Ubuntu + Windows (Python 3.10–3.12)
-- Smoke CLI workflow: quick `pack --dry-run` and `verify` checks
+## Repository layout
 
-## Release Strategy
-
-- Build automation is in `.github/workflows/release-windows.yml`.
-- Tagged releases (`v*`) build and publish ZIP artifacts.
-- Compiled outputs and generated checksum copies are excluded from the tracked source tree.
+- [src](../src/) contains the application, independent verifier, tests, synthetic fixtures, scripts and build assets.
+- [Workflows](../.github/workflows/) define automated testing and packaging. [Development instructions](DEVELOPMENT.md) cover local builds.
+- [Release keys](../release-keys/) contain public verification material. Obtain a trusted reference independently. Windows downloads, release checksums and signatures belong with [GitHub Releases](https://github.com/w617/ForensicPack/releases).
+- The [implementation log](../FORENSICPACK_PROGRESS.md) records the original audit, subsequent changes and outstanding validation work.

@@ -96,7 +96,7 @@ class HistoryStore:
                 OR evidence_id LIKE :pattern ESCAPE '\\' OR archive_path LIKE :pattern ESCAPE '\\'
                 OR run_id LIKE :pattern ESCAPE '\\') AND (:status='All' OR status=:status)""", args).fetchone()[0]
             rows = conn.execute("""SELECT runs.*, (SELECT status FROM verification_events v WHERE
-                v.run_id=runs.run_id ORDER BY checked_utc DESC LIMIT 1) AS last_check FROM runs WHERE
+                v.run_id=runs.run_id ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1) AS last_check FROM runs WHERE
                 (:query='' OR case_name LIKE :pattern ESCAPE '\\' OR case_id LIKE :pattern ESCAPE '\\'
                 OR evidence_id LIKE :pattern ESCAPE '\\' OR archive_path LIKE :pattern ESCAPE '\\'
                 OR run_id LIKE :pattern ESCAPE '\\') AND (:status='All' OR status=:status)
@@ -113,7 +113,7 @@ class HistoryStore:
     def events(self, run_id):
         with self.connect() as conn:
             return [dict(row) for row in conn.execute(
-                "SELECT * FROM verification_events WHERE run_id=? ORDER BY checked_utc", (run_id,))]
+                "SELECT * FROM verification_events WHERE run_id=? ORDER BY checked_utc, rowid", (run_id,))]
 
     def record_verification(self, run_id, status, details):
         row = self.get(run_id)
@@ -205,7 +205,7 @@ def fulltext_search(store, query, limit=200, offset=0):
         db.execute("INSERT INTO runs_fts(runs_fts) VALUES('rebuild')")
         total = db.execute("SELECT count(*) FROM runs_fts WHERE runs_fts MATCH ?", (match,)).fetchone()[0]
         rows = db.execute("""SELECT runs.*, (SELECT status FROM verification_events v WHERE
-            v.run_id=runs.run_id ORDER BY checked_utc DESC LIMIT 1) AS last_check, bm25(runs_fts) AS rank
+            v.run_id=runs.run_id ORDER BY checked_utc DESC, v.rowid DESC LIMIT 1) AS last_check, bm25(runs_fts) AS rank
             FROM runs_fts JOIN runs ON runs.rowid = runs_fts.rowid
             WHERE runs_fts MATCH ? ORDER BY rank LIMIT ? OFFSET ?""",
                           (match, max(1, min(int(limit), 500)), max(0, int(offset)))).fetchall()

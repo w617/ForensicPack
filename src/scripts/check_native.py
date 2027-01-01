@@ -6,7 +6,62 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+
+def check_watch(root, env, desktop, verifier, invoke):
+    """Use the packaged scheduler without registering an OS service or setting up a remote."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    root = root.resolve()
+    watch, out, state = root / "watch", root / "protected", root / "private-state"
+    case = watch / "Demo"
+    case.mkdir(parents=True)
+    out.mkdir()
+    member = case / "sensitive-name.txt"
+    marker = watch / "Demo.ready.json"
+    sample = b"Synthetic protected sample only"
+    member.write_bytes(sample)
+    marker.write_text('{"case_id":"ProtectedDemo"}')
+    old = time.time() - 180
+    for path in (member, marker, case):
+        os.utime(path, (old, old))
+    password, private, trusted = root / "demo.pass", root / "private.pem", root / "trusted.pem"
+    key = ec.generate_private_key(ec.SECP256R1())
+    private.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    trusted.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                      serialization.PublicFormat.SubjectPublicKeyInfo))
+    password.write_text(os.urandom(18).hex(), encoding="utf-8")
+    password.chmod(0o600)
+    private.chmod(0o600)
+    trusted.chmod(0o644)
+    env["FORENSICPACK_APPDATA"] = str(state)
+    invoke(desktop, "schedule", "watch", "--name", "Synthetic", "--watch", watch, out,
+           "--archive-password-file", password, "--signing-key", private, "--trusted-public-key", trusted)
+    invoke(desktop, "schedule", "tick")
+    path, = state.rglob("case-review.json")
+    receipt = json.loads(path.read_bytes())
+    archive, = out.rglob("*.7z")
+    manifest = Path(receipt["manifest"])
+    signature = Path(receipt["signature_path"])
+    key.public_key().verify(signature.read_bytes(), manifest.read_bytes(), ec.ECDSA(hashes.SHA256()))
+    if (member.read_bytes() != sample or not marker.is_file() or not receipt["protection"]["encrypted"]
+            or receipt["verification"]["signature_status"] != "verified"
+            or receipt["verification"]["content_status"] != "verified"
+            or member.name.encode("utf-16le") in archive.read_bytes() or sample in archive.read_bytes()):
+        raise RuntimeError("Protected scheduled package failed native readback")
+    if os.name == "posix":
+        # No terminal in this isolated session. Only a generated test password goes through the pipe.
+        result = subprocess.run([verifier, "--manifest", manifest, "--archive-dir", archive.parent,
+                                 "--trusted-public-key", trusted, "--signature", signature, "--ask-password"],
+                                start_new_session=True, input=password.read_bytes() + b"\n", capture_output=True,
+                                cwd=root, timeout=180, env=dict(env, FORENSICPACK_APPDATA=str(root / "offline")))
+        if result.returncode or json.loads(result.stdout)["content_status"] != "verified":
+            raise RuntimeError("Independent protected delivery verification failed")
+    print(f"{platform.system()} encrypted and signed scheduled case passed native readback")
 
 
 def check(dist):
@@ -38,7 +93,19 @@ def check(dist):
                                    f"{process.stdout[-1024:]!r} {process.stderr[-1024:]!r}")
             return process.stdout
 
+        # Windowed executables can lack stdout. The command validates version
+        # and licensing itself and exits nonzero for a PATH fallback.
+        from stage_rclone import VERSION
+        invoke(desktop, "transfer-engine", "--require-bundled", "--expected-version", VERSION)
+        print(f"{system} bundled rclone {VERSION} passed offline startup")
         invoke(desktop, "scheduler-service", "plan")
+        # Validate the actual shipped installation against a synthetic, isolated profile.
+        invoke(desktop, "validate-installation")
+        record, = (state / "Validation").glob("*.json")
+        acceptance = json.loads(record.read_bytes())
+        if acceptance.get("status") != "pass" or len(acceptance.get("checks", [])) != 8:
+            raise RuntimeError("Packaged installation validation did not pass all eight checks")
+
         invoke(desktop, "complete-case", "--source", source, "--output", delivery, "--case-id", "SYNTHETIC")
         receipt_path, = state.rglob("case-review.json")
         receipt = json.loads(receipt_path.read_bytes())
@@ -85,9 +152,28 @@ def check(dist):
             stream.write(b"deliberate synthetic damage")
         if b"mismatched archive" not in invoke(*args, expected=1):
             raise RuntimeError("Verifier did not identify the damaged archive")
+        # Exercise the sender's external-only format with a fresh recipient profile.
+        external, records = root / "external delivery", root / "external state"
+        external.mkdir()
+        env["FORENSICPACK_APPDATA"] = str(records)
+        invoke(desktop, "pack", "--format", "ZIP", "--source", root / "disconnected",
+               "--output", external, "--strict-result", "--no-embed-manifest")
+        sidecar, = records.glob("Cases/*/Runs/*/*.manifest.json")
+        raw = sidecar.read_bytes()
+        if json.loads(raw)["embedded_manifest"] is not None:
+            raise RuntimeError("Expected explicit external-only delivery")
+        transferred = external / "recipient.json"
+        transferred.write_bytes(raw)
+        records.rename(root / "external sender records")
+        env["FORENSICPACK_APPDATA"] = str(root / "external recipient")
+        report = json.loads(invoke(verifier, "--manifest", transferred, "--archive-dir", external,
+                                   "--manifest-sha256", hashlib.sha256(raw).hexdigest()))
+        if report.get("content_status") != "verified" or report.get("members") != 1:
+            raise RuntimeError("External-only delivery failed independent verification")
         if (root / "disconnected" / sample.name).read_bytes() != original:
             raise RuntimeError("Synthetic evidence changed")
-        print(f"{system} packaged round trip and damage detection passed")
+        print(f"{system} packaged embedded and external-only round trips and damage detection passed")
+        check_watch(root, env, desktop, verifier, invoke)
 
 
 if __name__ == "__main__":

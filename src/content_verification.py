@@ -195,7 +195,8 @@ def verify_archive_member_hashes(
                 from delivery_volumes import VolumeStream
                 with io.BufferedReader(VolumeStream(volumes)) as reader:
                     return verify_stream(reader, expected, sizes, check_name, config.password, token, job_id)
-            return verify_stream(archive_path, expected, sizes, check_name, config.password, token, job_id)
+            return verify_stream(archive_path, expected, sizes, check_name, config.password, token, job_id,
+                                 protected=config.protected_7z)
         except ValueError as exc:
             return False, str(exc), 0
 

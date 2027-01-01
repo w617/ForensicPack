@@ -135,9 +135,12 @@ def test_guided_recovery_fields():
 
 def test_health_and_wizard(tmp_path, monkeypatch):
     import json
+    from cli import build_parser
     from history import HistoryStore
     from storage_console import capacity, snapshot, health, recovery_wizard
     monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "state"))
+    confirmations = []
+    monkeypatch.setattr("operations.run_isolated", lambda *args: confirmations.append((args[1], args[-1])))
     store = HistoryStore()
     (tmp_path / ".forensicpack-media").write_text("LAB")
     placement = dict(media="LAB", tier="warm", run="example", path=str(tmp_path / "fp-copy"), status="verified")
@@ -170,8 +173,10 @@ def test_health_and_wizard(tmp_path, monkeypatch):
         wizard = recovery_wizard(root)
         root.update()
         entries = [w for w in widgets(wizard) if isinstance(w, ttk.Entry)]
-        for i, value in ((0, "index.json"), (1, "a"*64), (2, "objects"), (-1, "new")):
+        for i, value in ((0, "index.json"), (1, "a"*64), (2, "objects"), (5, "manifest.json"),
+                         (6, "signer.pem"), (7, "detached.sig"), (-1, str(tmp_path / "new"))):
             entries[i].insert(0, value)
+        next(w for w in widgets(wizard) if isinstance(w, ttk.Checkbutton)).invoke()
         for label in ("Continue", "Back", "Continue", "Continue", "Review recovery"):
             click(wizard, label)
         assert not wizard.winfo_exists()
@@ -184,5 +189,12 @@ def test_health_and_wizard(tmp_path, monkeypatch):
         assert panel.winfo_children()[-1].winfo_height() > 60
         form = panel.winfo_children()[2]
         assert 1 in {w.grid_info()["column"] for w in form.winfo_children() if isinstance(w, ttk.Entry)}
+        click(recovery, "Review and run")
+        (argv, review), = confirmations
+        parsed = build_parser().parse_args(argv)
+        assert parsed.index_sha256 == "a"*64 and parsed.ask_password is True
+        assert parsed.chunks.name == "objects" and parsed.output == tmp_path / "new"
+        assert parsed.manifest.name == "manifest.json" and parsed.trusted_public_key.name == "signer.pem"
+        assert parsed.signature.name == "detached.sig" and "manifest signature" in review
     finally:
         root.destroy()
