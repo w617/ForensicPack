@@ -220,7 +220,9 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--output", type=Path, required=True)
     recovery_arguments(sub.add_parser("chunk-recover", help="Recover archive volumes without sender history"))
     managed = sub.add_parser("transfer", help="Use a saved SFTP, S3, FTPS or FTP connection")
-    managed.add_argument("action", choices=["test", "send", "check", "restore", "resume"])
+    managed.add_argument("action", choices=["test", "test-destination", "test-history", "send", "check", "restore", "resume"],
+                         help="test lists only. test-destination writes, verifies and removes a 16 KiB synthetic object. "
+                              "test-history displays local results.")
     managed.add_argument("--connection", required=True, help="Name saved in Transfers")
     managed.add_argument("--run")
     managed.add_argument("--transfer-id")

@@ -1,10 +1,12 @@
 """Native local transfer manager. A worker may outlive the view, never the application."""
 import json
+import queue
 import sqlite3
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter.scrolledtext import ScrolledText
 
 from gui_components.themes import theme
 from history import HistoryStore
@@ -25,7 +27,7 @@ def protocol_label(profile):
 
 
 def connection_address(profile):
-    if "host" in profile:
+    if profile.get("host"):
         return f"{profile['host']}:{profile['port']}"
     return profile.get("endpoint") or profile["region"]
 
@@ -43,6 +45,56 @@ def confirm_scheduled_ftp(parent, profile, args):
             return False
         args.append("--allow-plaintext-ftp")
     return True
+
+
+def destination_summary(result):
+    """Display verification and cleanup separately, even for an interrupted attempt."""
+    stamp = (result.get("finished_utc") or result["started_utc"])[:19].replace("T", " ") + " UTC"
+    if not result["current"]:
+        outcome, color = "Stale", theme.YELLOW
+    elif result["status"] == "incomplete":
+        outcome, color = "Incomplete", theme.YELLOW
+    elif result["verified"]:
+        outcome = "SHA-256 matched"
+        color = theme.GREEN if result["status"] == "verified" and result["cleanup"] == "removed" else theme.YELLOW
+    else:
+        outcome, color = "Readback not verified", theme.RED
+    cleanup = {"removed": "test file removed", "not_needed": "no cleanup needed"}.get(
+        result["cleanup"], "check for a remaining file")
+    return f"Destination test   ·   {stamp}   ·   {outcome}   ·   {cleanup}", color
+
+
+def show_destination_result(parent, result):
+    win = tk.Toplevel(parent)
+    win.title("ForensicPack • Destination test")
+    win.transient(parent)
+    panel = ttk.Frame(win, padding=16)
+    panel.pack(fill="both", expand=True)
+    text, color = destination_summary(result)
+    ttk.Label(panel, text=result["name"], style="Heading.TLabel").pack(anchor="w")
+    ttk.Label(panel, text=text, foreground=color, wraplength=600).pack(anchor="w", pady=(4, 12))
+    body = ScrolledText(panel, wrap="char", width=76, height=19, bg=theme.BG2, fg=theme.FG,
+                        selectbackground=theme.ACCENT, selectforeground=theme.BG, relief="flat", padx=8, pady=8)
+    body.pack(fill="both", expand=True)
+    if not result["current"]:
+        body.insert("end", "This record no longer matches the connection, credentials or trust files. "
+                    "Review the connection before testing again.\n\n")
+    for title, value in (
+        ("Result", result["detail"]),
+        ("Tested destination", f"{protocol_label(result)}   ·   {connection_address(result)}   ·   {result['remote']}"),
+        ("Test object", result["object"]),
+        ("Generated data SHA-256", result.get("sha256")),
+        ("Downloaded data SHA-256", result.get("restored_sha256")),
+        ("Connection fingerprint", result["fingerprint"]),
+    ):
+        if value:
+            body.insert("end", title + "\n", "label")
+            body.insert("end", value + "\n\n")
+    body.tag_config("label", foreground=theme.ACCENT)
+    body.configure(state="disabled")
+    ttk.Button(panel, text="Close", command=win.destroy).pack(anchor="e", pady=(10, 0))
+    win.bind("<Escape>", lambda _: win.destroy())
+    return win
 
 
 def create_password_file(win, field):
@@ -103,6 +155,7 @@ class TransferSession:
             self.running = False
             self.failed = True
             self.status = "Unable to start the transfer worker."
+            self.version += 1
 
 
 def standard_port(backend, mode):
@@ -345,12 +398,22 @@ class TransfersWindow(ttk.Frame):
         self.selector.pack(side="left", fill="x", expand=True, padx=10)
         self.selector.bind("<<ComboboxSelected>>", self.selected)
         self.test = ttk.Button(row, text="Test connection", command=self.probe)
-        self.edit = ttk.Button(row, text="Edit", command=lambda: edit_connection(app, self.connection(), self.refresh))
-        self.remove = ttk.Button(row, text="Remove", command=self.delete)
-        for button in (self.test, self.edit, self.remove):
+        self.destination = ttk.Button(row, text="Test destination", command=self.check_destination)
+        self.edit = ttk.Button(row, text="Edit", width=6,
+                               command=lambda: edit_connection(app, self.connection(), self.refresh))
+        self.remove = ttk.Button(row, text="Remove", width=8, command=self.delete)
+        for button in (self.test, self.destination, self.edit, self.remove):
             button.pack(side="left", padx=(4, 0))
-        self.summary = ttk.Label(self, style="Muted.TLabel", anchor="w", width=1)
-        self.summary.pack(fill="x", pady=(6, 10))
+        details = ttk.Frame(self)
+        details.pack(fill="x", pady=(6, 10))
+        self.last_check = self.check_queue = None
+        self.view_check = ttk.Button(details, text="View result", state="disabled",
+                                     command=lambda: show_destination_result(self.app, self.last_check))
+        self.view_check.pack(side="right", padx=(8, 0))
+        self.summary = ttk.Label(details, style="Muted.TLabel", anchor="w", width=1)
+        self.summary.pack(fill="x")
+        self.check_summary = ttk.Label(details, style="Muted.TLabel", anchor="w", width=1)
+        self.check_summary.pack(fill="x", pady=(3, 0))
         status = ttk.Frame(self)
         status.pack(side="bottom", fill="x", pady=(8, 0))
         self.status = ttk.Label(status, wraplength=670, anchor="w")
@@ -449,7 +512,43 @@ class TransfersWindow(ttk.Frame):
         else:
             message = "Add a connection to send packages. Credentials stay in external files."
         self.summary.configure(text=message, foreground=theme.YELLOW if data and data["backend"] == "ftp" else theme.FG2)
+        self.load_check(data)
         self.enable()
+
+    def load_check(self, profile):
+        """Resolve file pins off Tk. A new selection disconnects the previous result queue."""
+        self.last_check = self.check_queue = None
+        self.view_check.configure(state="disabled")
+        self.check_summary.configure(text="Checking local test record…" if profile else "", foreground=theme.FG2)
+        if not profile:
+            return
+        replies = self.check_queue = queue.SimpleQueue()
+
+        def read():
+            try:
+                from destination_check import latest_check
+                replies.put(latest_check(profile["name"], profile["fingerprint"]))
+            except Exception:
+                replies.put(False)
+        try:
+            threading.Thread(target=read, name="Destination history", daemon=True).start()
+        except RuntimeError:
+            replies.put(False)
+
+    def display_check(self):
+        if self.check_queue is None or self.check_queue.empty():
+            return
+        result = self.check_queue.get_nowait()
+        self.check_queue = None
+        if result is None:
+            text, color = "No destination test yet. Test connection only checks list access.", theme.FG2
+        elif result is False:
+            text, color = "Destination test history unavailable. Refresh to try again.", theme.YELLOW
+        else:
+            self.last_check = result
+            text, color = destination_summary(result)
+            self.view_check.configure(state="normal")
+        self.check_summary.configure(text=text, foreground=color)
 
     def enable(self, *_):
         ready = self.connection() and not self.session.running
@@ -459,6 +558,7 @@ class TransfersWindow(ttk.Frame):
             button.configure(state="normal" if ready else "disabled")
         ready = ready and self.available
         self.test.configure(state="normal" if ready else "disabled")
+        self.destination.configure(state="normal" if ready else "disabled")
         eligible = self.eligible.intersection(self.packages.selection())
         for button in (self.send, self.chunks):
             button.configure(state="normal" if ready and eligible else "disabled")
@@ -485,6 +585,37 @@ class TransfersWindow(ttk.Frame):
         if data["backend"] == "ftp" and not confirm_ftp(self.app, data, "Send the login to test folder access?"):
             return
         self.session.start("Testing list access…", lambda _: probe_profile(data["name"], data["fingerprint"]))
+        self.enable()
+
+    def check_destination(self):
+        profile = self.connection()
+        if not profile or self.session.running or not self.available:
+            return
+        plaintext = profile["backend"] == "ftp"
+        prompt = (f"{profile['name']}   ·   {protocol_label(profile)}   ·   {connection_address(profile)}\n"
+                  f"{profile['destination']}\n\n"
+                  "Upload 16 KiB of generated data, download it and compare SHA-256? "
+                  "No evidence files will be sent.\n\n"
+                  "ForensicPack will try to remove only its verified test file and empty test folder. "
+                  "A failed check or retention policy may leave test data on the server.")
+        if plaintext:
+            prompt = FTP_WARNING + "\n\n" + prompt
+        if not messagebox.askyesno("Test destination", prompt, parent=self.app, default="no",
+                                   icon="warning" if plaintext else "question"):
+            return
+
+        def perform(progress):
+            from destination_check import test_destination
+            result = test_destination(profile["name"], profile["fingerprint"],
+                                      allow_plaintext=plaintext, progress=progress)
+            if result["status"] != "verified" or not result["verified"] or result["cleanup"] != "removed":
+                raise ValueError(f"Destination test for {profile['name']} needs review. See the test result.")
+            return f"Destination test completed for {profile['name']}. See the test result."
+
+        self.check_queue = self.last_check = None
+        self.view_check.configure(state="disabled")
+        self.check_summary.configure(text="Testing destination…", foreground=theme.ACCENT)
+        self.session.start("Testing destination…", perform)
         self.enable()
 
     def run(self, operation):
@@ -522,11 +653,16 @@ class TransfersWindow(ttk.Frame):
         if self.version != self.session.version:
             self.version = self.session.version
             self.refresh()
+        self.display_check()
         phase, done, total = self.session.progress
         status = self.session.status
         if phase:
             if "volume" in phase:
                 status = f"{phase}   {done} of {total}"
+            elif 0 < total < 1048576:
+                status = f"{phase}   {done / 1024:,.1f} of {total / 1024:,.1f} KiB"
+            elif not total and not done:
+                status = phase
             else:
                 status = f"{phase}   {done / 1048576:,.1f} MiB" + (f" of {total / 1048576:,.1f} MiB" if total else "")
         self.status.configure(text=status, foreground=theme.RED if self.session.failed else theme.FG)

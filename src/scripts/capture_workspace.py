@@ -12,6 +12,7 @@ def local_delivery(root, run_id):
     import socket
     import subprocess
     from transfer_profiles import save_profile, send_profile, run_profile
+    from destination_check import test_destination
     from remote_storage import rclone_executable
     destination = root / "receiver"
     destination.mkdir()
@@ -24,7 +25,7 @@ def local_delivery(root, run_id):
     known.write_text(f"[127.0.0.1]:{port} " + (root / "host.pub").read_text())
     connection = save_profile("LocalLab", "sftp", "incoming", root / "client", host="127.0.0.1",
                               user="demo", port=port, known_hosts=known, bandwidth=25, retries=1)
-    command = [rclone_executable(), "serve", "sftp", str(destination), "--addr", f"127.0.0.1:{port}",
+    command = [rclone_executable(), "serve", "sftp", str(destination), "--dir-cache-time", "0", "--addr", f"127.0.0.1:{port}",
                "--key", str(root / "host"), "--authorized-keys", str(root / "client.pub"), "--config", os.devnull]
     with subprocess.Popen(command) as server:
         try:
@@ -38,6 +39,8 @@ def local_delivery(root, run_id):
             verified = run_profile("LocalLab", run_id, expected_fingerprint=pin,
                                    operation="check", transfer_id=receipt["id"])
             assert verified["status"] == "verified"
+            checked = test_destination("LocalLab", pin)
+            assert checked["status"] == "verified", checked
         finally:
             server.terminate()
 
@@ -181,12 +184,19 @@ def capture(target):
                          region="us-east-1", bandwidth=25, retries=2)
             ws.show("Transfers")
             ws.transfers.refresh("LocalLab")
+            wait(lambda: ws.transfers.last_check is not None)
             assert len(ws.transfers.attempts) == 2
             ws.transfers.query.set("")
             ws.transfers.search()
             wait()
             assert len(ws.transfers.packages.get_children()) == 5
             snap("Transfers")
+            from gui_components.transfers_window import show_destination_result
+            dialog = show_destination_result(app, ws.transfers.last_check)
+            wait(dialog.winfo_viewable)
+            snap("Destination-test", dialog)
+            dialog.destroy()
+            wait()
             # Show both editors with disposable, offline-only profiles.
             from gui_components.transfers_window import edit_connection
             from transfer_profiles import write_ftp_password

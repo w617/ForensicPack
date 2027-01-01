@@ -78,8 +78,8 @@ jobs:
           test "$(command -v rclone)" = "$PWD/dist/ForensicPack/_internal/tools/rclone"
           command -v ssh-keygen && command -v openssl
           python -c 'from moto.server import create_backend_app'
-          python -m pytest -q test_vault.py::test_loopback_sftp test_vault.py::test_loopback_s3 test_ftp_loopback.py test_transfer_recovery.py::test_ftps_pending_chunk_real_readback --junitxml=build/loopback.xml
-          python -c 'import xml.etree.ElementTree as et; assert len(et.parse("build/loopback.xml").findall(".//testcase")) == 6 and not et.parse("build/loopback.xml").findall(".//skipped")'
+          python -m pytest -q test_vault.py::test_loopback_sftp test_vault.py::test_loopback_s3 test_ftp_loopback.py test_transfer_recovery.py::test_ftps_pending_chunk_real_readback test_destination_loopback.py --junitxml=build/loopback.xml
+          python -c 'import xml.etree.ElementTree as et; assert len(et.parse("build/loopback.xml").findall(".//testcase")) == 15 and not et.parse("build/loopback.xml").findall(".//skipped")'
       - uses: actions/upload-artifact@v4
         with:
           name: ForensicPack-development-${{ runner.os }}

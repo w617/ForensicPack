@@ -76,6 +76,85 @@ def ftp_password(path):
     return token.decode("ascii"), hashlib.sha256(data).hexdigest()
 
 
+def _test_methods(transfer, remote, backend, run):
+    """One synthetic object per managed session. Never accept a remote path from the caller."""
+    owner = expected = restored = None
+    verified = False
+
+    def folder(test_id):
+        validate_transfer_id(test_id)
+        return f"{remote}/forensicpack-test-{test_id}"
+
+    def exists(test_id):
+        # Match a colliding directory or file at exactly one level without retaining other names.
+        name = f"/forensicpack-test-{test_id}"
+        return bool(run("lsf", remote, "--max-depth", "1", "--include", name, "--include", name + "/",
+                        capture=True))
+
+    def upload(test_id, source):
+        nonlocal owner, expected, restored
+        directory = folder(test_id)
+        if owner is not None:
+            raise ValueError("Start a new connection for each destination test.")
+        source = Path(source)
+        before = _identity(source)
+        if source.name != "probe.bin" or not source.is_file() or before[3] != 16384:
+            raise ValueError("Expected a 16 KiB synthetic test object.")
+        with source.open("rb") as stream:
+            payload = stream.read(16385)
+        header = b"ForensicPack synthetic destination check\n" + test_id.encode("ascii") + b"\n"
+        if len(payload) != 16384 or not payload.startswith(header) or _identity(source) != before:
+            raise ValueError("Invalid synthetic test object.")
+        owner = test_id
+        if exists(test_id):
+            raise FileExistsError("Destination test path is already occupied. Nothing was written.")
+        # Stage only the validated, bounded bytes. A later source replacement cannot be uploaded.
+        with tempfile.TemporaryDirectory(prefix="fp-probe-") as tmp:
+            staged = Path(tmp) / "probe.bin"
+            staged.write_bytes(payload)
+            # A skip is not proof of ownership, even if the preflight listing was empty.
+            run("copyto", str(staged), directory + "/probe.bin", "--immutable",
+                "--ignore-existing", "--error-on-no-transfer")
+        expected = hashlib.sha256(payload).digest()
+        restored = source.with_name("restored.bin")
+
+    def read(test_id):
+        if expected is None or owner != test_id:
+            raise ValueError("No successful test upload in this session.")
+        # A single extra byte distinguishes an oversized object from a valid prefix.
+        return run("cat", folder(test_id), "--max-depth", "1", "--include", "/probe.bin",
+                   "--count", "16385", capture=True)
+
+    def download(test_id, output):
+        nonlocal verified
+        verified = False
+        if Path(output) != restored:
+            raise ValueError("Use the test session's private restore path.")
+        payload = read(test_id)
+        with restored.open("xb") as stream:
+            stream.write(payload)
+        verified = len(payload) == 16384 and hashlib.sha256(payload).digest() == expected
+
+    def cleanup(test_id):
+        nonlocal verified
+        if not verified or owner != test_id:
+            raise ValueError("Cleanup requires this session's verified test object.")
+        verified = False
+        # Recheck immediately before removal. A failed or changed read leaves the object untouched.
+        if hashlib.sha256(read(test_id)).digest() != expected:
+            raise ValueError("Test object changed. Cleanup refused.")
+        directory = folder(test_id)
+        run("deletefile", directory + "/probe.bin")
+        if backend != "s3":
+            run("rmdir", directory)  # Nonrecursive, refuses any remaining entries.
+        if exists(test_id):
+            raise RuntimeError("Test path still present after cleanup.")
+
+    transfer.test_upload = upload
+    transfer.test_download = download
+    transfer.test_cleanup = cleanup
+
+
 def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pins=None, managed=False,
            ftp_profile=None):
     if type(bandwidth) is not int or type(retries) is not int or not 0 <= bandwidth <= 1048576 or not 0 <= retries <= 5:
@@ -197,6 +276,26 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
     transfer.protocol = protocol
     if backend == "ftp":
         transfer.tls_mode = mode
+    if managed and expected_pins:
+        def run_test(*args, capture=False):
+            check_pins()
+            test_flags = ["--retries", "1", *flags]
+            if backend == "ftp" and not getattr(sys, "frozen", False):
+                test_flags.append("--ftp-disable-mlsd")
+            if backend == "s3":
+                test_flags.append("--s3-no-check-bucket")
+            options = dict(settings, stdout=subprocess.PIPE if capture else subprocess.DEVNULL)
+            try:
+                result = subprocess.run([executable, *args, *test_flags], **options,
+                                        stderr=subprocess.DEVNULL, timeout=45)
+            except (OSError, subprocess.TimeoutExpired):
+                raise RuntimeError("Destination test command unavailable or timed out.") from None
+            check_pins()
+            if result.returncode:
+                raise RuntimeError(f"Destination test {args[0]} failed (exit {result.returncode}).")
+            return result.stdout
+
+        _test_methods(transfer, remote, backend, run_test)
     return transfer
 
 

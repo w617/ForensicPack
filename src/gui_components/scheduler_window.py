@@ -10,7 +10,9 @@ from tkinter import filedialog, messagebox, ttk
 
 from cli import build_parser
 from gui_components.themes import theme
-from gui_components.transfers_window import FTP_WARNING, confirm_scheduled_ftp, connection_address, protocol_label
+from gui_components.transfers_window import (
+    FTP_WARNING, confirm_scheduled_ftp, connection_address, destination_summary, protocol_label,
+)
 from local_schedule import schedule
 from operations import operations
 from schedule_calendar import calendar_window, frequency
@@ -309,8 +311,28 @@ def watch_editor(parent, refresh, first_run=""):
         else:
             notice += "\nLocal packaging only. No remote upload."
 
-        def review(space, _error):
+        def local_review():
+            try:
+                space = _output_space(target)
+            except OSError:
+                space = None
+            if profile:
+                from destination_check import latest_check
+                return space, latest_check(profile["name"], profile["fingerprint"])
+            return space, None
+
+        def review(info, error):
+            space, result = info or (None, None)
             prompt = notice + f"\n\nFree output space now    {space or 'Unavailable'}"
+            if profile:
+                if error:
+                    prompt += "\nDestination test history unavailable."
+                elif result is None:
+                    prompt += "\nNo destination test recorded. Use Transfers to test before scheduling."
+                else:
+                    prompt += "\n" + destination_summary(result)[0]
+                    if not result["current"] or result["status"] != "verified":
+                        prompt += "\nReview the test result in Transfers before scheduling."
             if not messagebox.askyesno("Enable schedule", prompt, parent=win, default="no"):
                 return done(None, hint)
             if profile and not confirm_scheduled_ftp(win, profile, args):
@@ -323,7 +345,7 @@ def watch_editor(parent, refresh, first_run=""):
         for widget in controls:
             widget.configure(state="disabled")
         status.configure(text="Checking output space…")
-        _run(win, lambda: _output_space(target), review, timeout=2)
+        _run(win, local_review, review, timeout=2)
 
     save = ttk.Button(panel, text="Review and enable", command=create, style="Accent.TButton")
     save.grid(row=17, column=1, columnspan=2, sticky="e")

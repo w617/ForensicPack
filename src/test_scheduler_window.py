@@ -121,6 +121,11 @@ def test_protection_pickers_and_confirmation(monkeypatch, tmp_path):
     manager = dict(name="Secure", remote="Secure:training", fingerprint="f" * 64, backend="ftps",
                    tls_mode="explicit", host="localhost", port=21)
     monkeypatch.setattr("transfer_profiles.list_profiles", lambda: [manager])
+    def local_result(name, pin):
+        assert (name, pin) == (manager["name"], manager["fingerprint"])
+        return dict(current=bool(prompts), status="verified", verified=True, cleanup="removed",
+                    finished_utc="2026-12-31T12:30:45+00:00")
+    monkeypatch.setattr("destination_check.latest_check", local_result)
     paths = [str(tmp_path / name) for name in ("archive.pass", "private.pem", "public.pem")]
     selected = iter(paths)
     monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **kw: next(selected))
@@ -165,6 +170,7 @@ def test_protection_pickers_and_confirmation(monkeypatch, tmp_path):
             assert widget(i, 1).get() == paths[i-12]
         review.invoke()
         assert not jobs and "Encrypted 7z" in prompts[0] and "FTPS" in prompts[0]
+        assert "Stale" in prompts[0] and "Review the test result" in prompts[0]
         assert "GiB" in prompts[0] and all(path in prompts[0] for path in paths)
         assert all(widget(i, 1).instate(["readonly"]) for i in (12, 13, 14))
         widget(13, 0).invoke()
@@ -172,6 +178,7 @@ def test_protection_pickers_and_confirmation(monkeypatch, tmp_path):
             assert not widget(i, 1).get() and widget(i, 2).instate(["disabled"])
         review.invoke()
         assert not errors and len(jobs) == 1
+        assert "12:30:45 UTC" in prompts[1] and "SHA-256 matched" in prompts[1]
         assert "Unsigned manifest" in prompts[1] and paths[1] not in prompts[1]
         assert str(jobs[0].archive_password_file) == paths[0]
         assert jobs[0].signing_key is None and jobs[0].trusted_public_key is None

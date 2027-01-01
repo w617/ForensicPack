@@ -179,7 +179,7 @@ def remove_profile(name, fingerprint):
             raise ValueError("Connection changed. Refresh before removing.")
 
 
-def _resolve(name, expected=None):
+def _resolve(name, expected=None, *, local_only=False):
     with HistoryStore().connect() as db:
         _init(db)
         row = db.execute("SELECT * FROM transfer_profiles WHERE name=?", (name,)).fetchone()
@@ -188,6 +188,9 @@ def _resolve(name, expected=None):
     item = _public(row)
     if expected is not None and row["fingerprint"] != expected:
         raise ValueError("Saved connection changed. Review the destination and create a new schedule.")
+    if local_only and any(item.get(field, "").startswith(("//", "\\\\")) for field in ("credential", "known_hosts")):
+        # Merely displaying a local result must not initiate UNC credential access.
+        raise ValueError("Network file credentials cannot be rechecked offline.")
     _, config, pins, fingerprint = _prepare(**json.loads(row["settings"]))
     if row["fingerprint"] != fingerprint:
         raise ValueError("Credentials, destination or trust files changed. Review and save the connection again.")
@@ -207,6 +210,15 @@ def confirm_protocol(profile, allow_plaintext):
 
 
 def transfer_command(args):
+    if args.action in ("test", "test-destination", "test-history"):
+        if (args.run is not None or args.output is not None or args.transfer_id is not None
+                or args.chunked or args.writers_stopped):
+            raise ValueError("Connection checks take no evidence, output or transfer options.")
+        if args.action == "test-history":
+            from destination_check import check_history
+            if args.allow_plaintext_ftp:
+                raise ValueError("Local test history requires no FTP approval.")
+            return {"checks": check_history(args.connection)}
     profile = load_profile(args.connection)
     confirm_protocol(profile, args.allow_plaintext_ftp)
     if args.chunked and args.action != "send":
@@ -216,9 +228,10 @@ def transfer_command(args):
     if bool(args.transfer_id) != (args.action in ("check", "restore", "resume")):
         raise ValueError("Supply --transfer-id only for check, restore and resume.")
     if args.action == "test":
-        if args.run or args.output:
-            raise ValueError("A connection test takes no package or output.")
         return {"result": probe_profile(profile["name"], profile["fingerprint"])}
+    if args.action == "test-destination":
+        from destination_check import test_destination
+        return test_destination(profile["name"], profile["fingerprint"], allow_plaintext=args.allow_plaintext_ftp)
     if not args.run:
         raise ValueError("Supply the package --run ID.")
     return run_profile(profile["name"], args.run, expected_fingerprint=profile["fingerprint"],

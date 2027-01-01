@@ -206,3 +206,149 @@ def test_transfer_workspace():
         assert not errors
     finally:
         app.destroy()
+
+
+def check_record(**changes):
+    record = dict(name="Lab", backend="ftps", tls_mode="explicit", host="archive.example.test",
+                  port=21, destination="training/incoming", remote="Lab:training/incoming",
+                  fingerprint="a" * 64, bandwidth=0, retries=2, detail="Test data verified and removed.",
+                  started_utc="2026-12-31T12:00:00.000+00:00", finished_utc="2026-12-31T12:00:05.000+00:00",
+                  status="verified", current=True, verified=True, cleanup="removed",
+                  object="Lab:training/incoming/example.bin", sha256="b" * 64, restored_sha256="b" * 64)
+    record.update(changes)
+    return record
+
+
+def test_destination_summary_keeps_cleanup_distinct():
+    from gui_components.transfers_window import destination_summary
+    from gui_components.themes import theme
+    text, color = destination_summary(check_record())
+    assert "SHA-256 matched" in text and "removed" in text and "12:00:05 UTC" in text
+    assert color == theme.GREEN
+    text, color = destination_summary(check_record(current=False))
+    assert "Stale" in text and "matched" not in text and color == theme.YELLOW
+    text, color = destination_summary(check_record(status="review", cleanup="review"))
+    assert "matched" in text and "remaining" in text and color == theme.YELLOW
+    text, color = destination_summary(check_record(status="incomplete", finished_utc=None, cleanup="review"))
+    assert "Incomplete" in text and "12:00:00 UTC" in text
+    text, color = destination_summary(check_record(verified=False, status="review", cleanup="not_needed"))
+    assert "not verified" in text and "no cleanup needed" in text and color == theme.RED
+
+
+@pytest.mark.parametrize("backend", ["ftp", "ftps", "sftp", "s3"])
+def test_destination_confirmation_is_explicit_and_has_no_evidence_parameter(backend, monkeypatch):
+    import destination_check
+    called, prompts = [], []
+    profile = check_record(backend=backend)
+    profile.pop("object")
+    address = "archive.example.test:21"
+    if backend == "s3":
+        address = "https://storage.example.test"
+        profile.update(host=None, endpoint=address, region="us-east-1")
+
+    def confirm(title, text, **kw):
+        assert kw["default"] == "no" and title == "Test destination"
+        assert profile["name"] in text and address in text and profile["destination"] in text
+        assert "No evidence" in text and "16 KiB" in text and "SHA-256" in text and "remove" in text
+        assert ("without encryption" in text) == (backend == "ftp")
+        prompts.append(title)
+        return len(prompts) > 1
+
+    def run(name, pin, *, allow_plaintext, progress):
+        called.append((name, pin, allow_plaintext))
+        assert callable(progress)
+        return check_record()
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", confirm)
+    monkeypatch.setattr(destination_check, "test_destination", run)
+    session = TransferSession()
+    form = SimpleNamespace(app=None, connection=lambda: profile, session=session, available=True,
+                           enable=lambda: None, view_check=SimpleNamespace(configure=lambda **kw: None),
+                           check_summary=SimpleNamespace(configure=lambda **kw: None))
+    TransfersWindow.check_destination(form)
+    assert not called and session.version == 0 and not session.running
+    TransfersWindow.check_destination(form)
+    limit = time.monotonic() + 3
+    while session.running and time.monotonic() < limit:
+        time.sleep(.01)
+    assert not session.failed and session.version == 1
+    assert called == [("Lab", profile["fingerprint"], backend == "ftp")]
+
+
+def test_destination_results_are_bound_to_selected_profile(tmp_path, monkeypatch):
+    import threading
+    import destination_check
+    from gui_components.transfers_window import show_destination_result
+    try:
+        app = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display required")
+    unlock, loading, testing, finish = (threading.Event() for _ in range(4))
+    first = check_record()
+    other = check_record(name="Other", remote="Other:training/recovery", fingerprint="c" * 64,
+                         object="Other:training/recovery/leftover.bin", status="review", cleanup="review",
+                         detail="Unable to remove the test object.")
+    errors, transfers = [], []
+    app.report_callback_exception = lambda *exc: errors.append(exc)
+
+    def get_latest(name, expected):
+        if name == "Lab":
+            loading.set()
+            unlock.wait(5)
+            return first
+        return other
+
+    def run(name, expected, **kwargs):
+        transfers.append(name)
+        testing.set()
+        finish.wait(5)
+        return other
+
+    def wait(condition):
+        limit = time.monotonic() + 4
+        while time.monotonic() < limit:
+            app.update()
+            if condition():
+                break
+            time.sleep(.01)
+        assert not errors and condition()
+
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path))
+    monkeypatch.setattr("gui_components.transfers_window.list_profiles", lambda: [first, other])
+    monkeypatch.setattr("gui_components.transfers_window.rclone_executable", lambda: "synthetic")
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **kw: True)
+    monkeypatch.setattr(destination_check, "latest_check", get_latest)
+    monkeypatch.setattr(destination_check, "test_destination", run)
+    try:
+        app.geometry("780x540")
+        form = TransfersWindow(app, app)
+        wait(loading.is_set)
+        assert form.destination.winfo_viewable() and form.destination.instate(["!disabled"])
+        form.name.set("Other")
+        form.selected()
+        wait(lambda: form.last_check is other)
+        unlock.set()
+        assert not transfers and form.view_check.instate(["!disabled"])
+        assert "remaining" in form.check_summary.cget("text")
+        dialog = show_destination_result(app, form.last_check)
+        panel, = dialog.winfo_children()
+        body = next(child for frame in panel.winfo_children() for child in frame.winfo_children()
+                    if isinstance(child, tk.Text))
+        assert str(body.cget("state")) == "disabled"
+        assert other["object"] in body.get("1.0", "end") and first["object"] not in body.get("1.0", "end")
+        dialog.destroy()
+        form.destination.invoke()
+        wait(testing.is_set)
+        assert form.test.instate(["disabled"]) and form.destination.instate(["disabled"])
+        assert form.selector.instate(["disabled"]) and form.view_check.instate(["disabled"])
+        form.destroy()
+        finish.set()
+        wait(lambda: app.transfer_session.version == 1)
+        assert app.transfer_session.failed and transfers == ["Other"]
+        form = TransfersWindow(app, app)
+        wait(lambda: form.last_check is other)
+        assert "remaining" in form.check_summary.cget("text")
+    finally:
+        unlock.set()
+        finish.set()
+        app.destroy()
