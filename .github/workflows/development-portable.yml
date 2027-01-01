@@ -31,9 +31,14 @@ jobs:
         run: python -m pip install -r requirements-dev.txt -r requirements-codecs.txt -r requirements-7z.txt -r requirements-token.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Generate Windows file properties
+        if: runner.os == 'Windows'
+        run: python scripts/windows_version.py
       - name: Build independent recipient verifier
         run: >-
           python -m PyInstaller --noconfirm --onedir --name ForensicPackVerifier
+          --add-data release_version.txt:.
+          ${{ runner.os == 'Windows' && '--version-file build/ForensicPackVerifier.version' || '' }}
           --collect-all cryptography --collect-all py7zr --collect-all zstandard
           recipient_verify.py
       - name: Verify command startup
@@ -60,6 +65,7 @@ jobs:
         if: runner.os == 'Windows'
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed --name ForensicPackPortable
+          --version-file build/ForensicPackPortable.version
           --icon assets/forensicpack_icon.ico --add-data assets:assets --add-data release_version.txt:.
           --add-binary build/rclone-tools/rclone.exe:tools --add-data build/rclone-tools/rclone-LICENSE.txt:tools
           --upx-exclude rclone.exe

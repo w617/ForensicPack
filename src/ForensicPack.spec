@@ -21,7 +21,8 @@ def executable(name, elevated):
                bootloader_ignore_signals=False, strip=False, upx=True, console=False,
                disable_windowed_traceback=False, argv_emulation=False,
                target_arch=None, codesign_identity=None, entitlements_file=None,
-               icon=['assets/forensicpack_icon.ico'], uac_admin=elevated)
+               icon=['assets/forensicpack_icon.ico'], uac_admin=elevated,
+               version='build/ForensicPack.version')
 
 admin = executable('ForensicPack', True)
 coll = COLLECT(admin, a.binaries, a.datas, strip=False, upx=True,

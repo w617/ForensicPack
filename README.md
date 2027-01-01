@@ -13,6 +13,12 @@
 
 ForensicPack turns folders and files into documented, verifiable evidence packages through a streamlined Windows interface and repeatable CLI workflow.
 
+## Significant changes — v2.5.0
+
+The desktop now includes managed SFTP, S3, FTPS and FTP transfers, protected scheduled packaging, interrupted delivery recovery and read-only destination diagnostics. **Test destination** uses generated data and checks upload, readback, SHA-256 and cleanup. The existing list-only check and offline workflows remain available.
+
+See the [release notes](RELEASE_NOTES.md) and [transfer and scheduling guide](docs/TRANSFERS_AND_SCHEDULING.md).
+
 ## Significant changes — v2.4.0
 
 ForensicPack 2.4.0 hardens evidence integrity and adds optional managed-lab and unattended storage workflows. Existing packaging, hashing and verification policies are unchanged.
@@ -89,9 +95,9 @@ member verification. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 Open Evidence Browser & Drag-Drop Queue from the source panel. Browse for files/folders, reorder and choose individual presets, select a destination, then Review & Start. Queues can be saved and loaded; saved JSON includes case paths, not passwords. Queue runs are sequential and retain originals. Existing archive names and overlapping inputs are rejected; use a separate destination compatible with the engine's parent-directory checks. Per-item records and the queue report are retained in application data.
 
-## Windows launcher
+## Windows launchers
 
-**ForensicPack.exe** is the sole application launcher and requests administrator privileges through normal Windows UAC. Extract the entire Windows ZIP package; its runtime files must remain alongside the executable.
+Extract the complete [Windows release](https://github.com/w617/ForensicPack/releases/latest) into a new folder. Use **Portable/ForensicPackPortable.exe** for standard-user work and scheduler registration. Keep it at a stable location. **ForensicPack.exe** requests administrator privileges through Windows UAC and needs the adjacent runtime folder. The independent recipient verifier is in **ForensicPackVerifier**.
 
 Ordinary Explorer drag-and-drop is disabled in administrator mode. Use the integrated Evidence Browser's internal drag-and-drop, Browse Files or Add Folder instead. Job History > Inspect File Lock reports available Windows Restart Manager diagnostics; close relevant applications normally and recheck. It does not stop processes or change permissions.
 

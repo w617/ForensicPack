@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0 — 31-Dec-2026 — Managed delivery and protected scheduled packaging
+
+- Add desktop Transfers and Scheduler views, evidence browsing, custody and performance displays, and conditional editing of optional settings.
+- Add managed SFTP, S3, explicit and implicit FTPS and approved plaintext FTP profiles. Bundle the pinned transfer engine.
+- Add separate list-only and synthetic destination checks, SHA-256 readback, cleanup reporting, local history and stale-profile detection.
+- Add watched-folder encryption, signing, scheduling review, interrupted delivery checkpoints, verification and recovery.
+- Include standard-user and administrator Windows launchers and a standalone verifier. Generate Windows version properties from the packaged release number.
+- Preserve offline packaging and verification. Existing schedules remain unchanged.
+
 ## 2.4.0 — 29-Dec-2026 — Integrity hardening, portable recovery and managed lab
 
 ### Forensic integrity
