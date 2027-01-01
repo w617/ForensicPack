@@ -8,7 +8,7 @@ ForensicPack works offline with local packaging, verification and history. Netwo
 2. Select the protocol and use **Browse…** to choose external credential and trust files for the intended operating system account. Changing protocols clears these paths. Restrict access to that account. Keep credentials and trust files outside evidence, output and watched directories. Keep application data separate from both input and output.
 3. Enter the destination as a relative folder or bucket/prefix. Use letters, digits, periods, dashes, underscores and forward slashes. Omit leading or trailing slashes.
 4. Leave **Limit speed** off for unrestricted transfers or enable it and enter a positive whole number of MiB/s per copy. Select zero to five extra attempts for an individual copy. A failed integrity check requires review.
-5. Save the connection. Select **Test connection** for a read-only listing of an existing destination. This checks list permission. Use a synthetic package to separately check write access, readback and recovery before moving case data.
+5. Save the connection. **Test connection** performs a read-only listing. **Test destination** asks permission to write and read back generated data. Use a disposable package for a full recovery trial before moving case data.
 
 | Protocol | Required settings | Trust and credential handling |
 | --- | --- | --- |
@@ -25,11 +25,29 @@ Saved connections retain file paths, settings and a fingerprint. Keep credential
 1. Under **Transfers → New connection**, select **ftps** for an FTP server that supports TLS. Choose the TLS mode specified by the server administrator. Selecting a mode supplies the usual port. Enable **Custom port** only for a nonstandard port. Turning it off restores the default for the selected mode. Use the server name in its certificate. For a private CA, arrange trust through the workstation's approved certificate store before testing.
 2. Enter the host without a URL scheme, the FTP username and a relative remote folder. For example, use `archive.example.test` and `training/incoming`. The receiver must support passive transfers. The upload account needs permission to list, create transfer directories, write and read back objects. Some receivers also need permission to rename temporary objects.
 3. Next to **Password file**, choose **Create…**. Pick a new path in a restricted folder and enter the password at the masked prompt. Existing files will not be overwritten. **Browse…** accepts a file containing one rclone-obscured password. This format is reversible. Protect the file like the original password. On Windows, restrict the directory's access permissions to the intended account. The helper receives the token through its process environment. Keep the workstation and operating system account trusted.
-4. Choose **Save connection**, then **Test connection**. Test with synthetic data before operational use. FTPS never falls back to FTP. If a certificate or TLS negotiation fails, check the trust chain, server name, mode and port. The server must accept PBSZ 0 and PROT P to protect the data channel. A control-only TLS server is incompatible.
+4. Choose **Save connection**, then **Test connection**. Use **Test destination** once the receiver is ready for synthetic data. FTPS never falls back to FTP. If a certificate or TLS negotiation fails, check the trust chain, server name, mode and port. The server must accept PBSZ 0 and PROT P to protect the data channel. A control-only TLS server is incompatible.
 
 **Plain FTP exposes credentials and contents.** Selecting **ftp** requires confirmation when saving, testing and transferring. Scheduling an automatic plaintext upload requires a separate approval for that job. SHA-256 readback detects a changed copy at verification time. It cannot provide confidentiality or authenticate a plaintext FTP server.
 
 Use **Transfers** for saved connections. The existing dedicated rclone configuration forms in **Operations center → All operations** continue to accept SFTP and S3. Saved FTP and FTPS connections also work with the `transfer` command and watched-folder schedules.
+
+## Test a destination before sending evidence
+
+1. Select the saved connection in **Transfers**. Check the host or endpoint and the folder or bucket prefix. Use the account that will send the package. If the destination retains every object or automatically ingests new files, clear the test with the receiver first.
+2. Choose **Test destination**. Review the destination and confirm the write. The command uses a fresh 16 KiB file with random data. It has no case or package input. It checks list access first and records the intended path locally before uploading to `forensicpack-test-<random id>/probe.bin` beneath the selected destination.
+3. Choose **View result** to see the UTC time, destination, test path, connection fingerprint and available SHA-256 values. A successful check requires matching length and SHA-256 on readback. ForensicPack reads the test file again before deleting that single object, removes the empty test folder where applicable and checks the visible path is gone.
+4. If verification fails or cleanup is uncertain, inspect the recorded path with the receiver. A matching hash and a cleanup failure can occur together. An interruption can also leave a partial file. Follow local retention procedures. Opening the result or running another test never retries cleanup of a previous attempt.
+
+| Result | Operator action |
+| --- | --- |
+| SHA-256 matched, test file removed | Confirm the destination and time. Proceed to the package recovery trial. |
+| SHA-256 matched, check for a remaining file | Review delete permissions and retention. Do not relax an evidence retention policy to clear the warning. |
+| Readback not verified or incomplete | Inspect the failure stage and test path before trying again. If the list check failed, no upload was attempted. |
+| Stale | Review the saved connection and credential or trust files, then retest. A missing file or a network path that cannot be checked offline can also cause this result. |
+
+Results are local diagnostics, separate from case history, transfer receipts and chain of custody. **Refresh** reloads the latest result and checks the local connection details. The test measures access at the recorded time. It cannot establish available capacity, scheduled-account access under another identity, or recovery of a complete archive. Remote operations are separate requests. Avoid concurrent changes to a test path. Versioning, object lock and backups can retain data after the visible object disappears.
+
+**After a crash**, check the recorded remote path and the interrupted account's private temporary directory. Normal exits clear local staging. Forced termination can leave an `fp-destination-*` or `fp-probe-*` folder with generated data and an `fp-connection-*` folder containing connection settings and file references. Treat these as sensitive. Confirm the process and helper have stopped and identify the specific attempt before applying your cleanup policy. Avoid bulk deletion.
 
 ## Send and recover a package
 
@@ -70,6 +88,8 @@ Keep all three files outside the watched folder, output and application data. Us
 
 **Review and enable** shows the source, destination, UTC timing, archive protection, transport and available output space where measurable. Before claiming a new protected case the runner checks the output volume against an estimate based on logical file sizes and metadata. Allow extra space for temporary transfer staging and verification. This estimate does not reserve space or measure remote capacity.
 
+For a remote schedule the review also displays the latest local destination test or a notice if no current result is available. Review any warning in **Transfers**. The check is advisory. Enabling a schedule does not initiate a test or require a successful result.
+
 Only archive volumes or chunks go to the saved transfer destination. External manifests, signatures, history, case names, paths and receipts can contain readable metadata. Protect and retain these records separately. Supply the recipient with the exact manifest, detached signature if present and independently trusted verification material. Share the password separately through an approved channel. Never distribute the private signing key. FTPS and SFTP protect the transport. Archive encryption does not protect the FTP login or conceal all metadata.
 
 - Daily and weekly jobs retain the original UTC time. Monthly jobs use the selected day or the last available day in a shorter month, then return to the original day. Missed calendar slots are skipped after the next execution.
@@ -102,6 +122,8 @@ These source examples assume a saved FTPS connection named `SecureArchive`. Repl
 
 ```sh
 python forensicpack.py transfer test --connection SecureArchive
+python forensicpack.py transfer test-destination --connection SecureArchive
+python forensicpack.py transfer test-history --connection SecureArchive
 python forensicpack.py transfer send --connection SecureArchive --run RUN_ID --chunked
 python forensicpack.py transfer check --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID
 python forensicpack.py transfer restore --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID --output NEW_FOLDER
@@ -109,6 +131,8 @@ python forensicpack.py schedule watch --name Training --watch INBOX OUTPUT --cad
 python forensicpack.py schedule watch --name Protected --watch INBOX OUTPUT --cadence daily --archive-password-file /secure/archive.pass --signing-key /secure/private.pem --trusted-public-key /secure/trusted.pem
 python recipient_verify.py --manifest CASE.manifest.json --archive-dir DELIVERY --trusted-public-key /trusted/signer.pem --signature CASE.manifest.json.sig --ask-password
 ```
+
+`transfer test` only lists the destination. Running `transfer test-destination` authorizes a synthetic upload immediately. It returns a nonzero exit code if the test fails or needs review. `transfer test-history` reads the latest 50 local records by connection name, even if the profile was removed. It takes no plaintext approval flag. None of these commands takes a run ID or transfer ID.
 
 Use `transfer resume` with the same connection, run and transfer ID only after reviewing the interrupted attempt and stopping prior writers. The command requires `--writers-stopped`. Every command that contacts a plaintext FTP connection requires `--allow-plaintext-ftp`. A watched upload takes that flag once when creating its schedule. The runner checks the saved approval on each attempt. Omit this flag for FTPS, SFTP and S3.
 
