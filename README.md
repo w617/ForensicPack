@@ -6,7 +6,7 @@ ForensicPack creates and verifies logical evidence archives. It records source h
 
 ## Install on Windows
 
-This branch contains **v2.5.0**. Check the version on the release page before downloading. The Windows ZIP contains the application. GitHub's source archives contain the code.
+This branch includes development changes since **v2.5.0**. Check the version on the release page before downloading. The Windows ZIP contains the application. GitHub's source archives contain the code.
 
 1. Download the Windows ZIP and its matching `.sha256` file. For a signed release, also download the adjacent `.sha256.sig` file.
 2. [Verify the download](docs/RELEASE_ARTIFACT_POLICY.md#verify-a-download) with an independently trusted key before running it.
@@ -28,6 +28,7 @@ The archive goes to the selected destination. On Windows, application records no
 
 | Task | Guide |
 | --- | --- |
+| Review drive condition, SMART readings and automatic packaging checks in development builds | [Drive Health Center](docs/OPERATOR_GUIDE.md#drive-health-center) |
 | Choose archive settings, use the CLI, handle split volumes or reverify a moved package | [Packaging and verification](docs/OPERATOR_GUIDE.md) |
 | Set up SFTP, S3, FTPS or FTP and test readback with generated data | [Transfers and destination tests](docs/TRANSFERS_AND_SCHEDULING.md) |
 | Schedule protected packages, start a runner or recover an interrupted upload | [Scheduling and recovery](docs/TRANSFERS_AND_SCHEDULING.md#schedule-packaging) |

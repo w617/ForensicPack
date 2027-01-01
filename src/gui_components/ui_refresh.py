@@ -204,6 +204,9 @@ def apply_ui_refresh(app_class) -> None:
         storage_bar.pack(fill="x", padx=16, pady=(10, 0))
         ttk.Label(storage_bar, text="Packaging", style="Title.TLabel").pack(side="left")
         ttk.Button(storage_bar, text="Open data folder", command=self._open_application_data).pack(side="right")
+        from drive_health_dialog import open_drive_health
+        ttk.Button(storage_bar, text="Drive Health Center",
+                   command=lambda: open_drive_health(self, packaging=True)).pack(side="right", padx=8)
         ttk.Label(storage_bar, text="Reports and logs stay in the app data folder.",
                   style="Muted.TLabel", wraplength=390, justify="left").pack(side="left", padx=16)
 

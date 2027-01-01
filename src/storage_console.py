@@ -153,45 +153,6 @@ def health(parent):
                 label.configure(text=f"—   {title}")
             note.set(f"History unavailable • {exc}")
 
-    def drive_health_probe():
-        note.set("Reading local drive health hints…")
-        response = queue.Queue()
-
-        def worker():
-            try:
-                from drive_health import health as drive_health
-                response.put(drive_health())
-            except (OSError, ValueError, RuntimeError) as exc:
-                response.put({"error": str(exc)})
-
-        def poll():
-            if response.empty():
-                win.after(100, poll)
-                return
-            report = response.get()
-            note.set("Read-only local drive health hints. Unknown values are not inferred.")
-            window = tk.Toplevel(win)
-            window.title("ForensicPack • Drive health")
-            window.geometry("760x420")
-            text = tk.Text(window, wrap="none", bg=theme.BG2, fg=theme.WHITE, relief="flat")
-            text.pack(fill="both", expand=True)
-            if "error" in report:
-                text.insert("1.0", report["error"])
-            else:
-                lines = [f"{'Drive':<14}{'Health':<10}{'Media':<8}{'Bus':<8}{'Removable':<11}{'Size GiB':<12}Model"]
-                for d in report.get("drives", []):
-                    size = d.get("size") or 0
-                    lines.append(f"{d['id']:<14}{(d.get('health') or 'unknown'):<10}"
-                                 f"{(d.get('media_type') or 'unknown'):<8}{(d.get('bus') or 'unknown'):<8}"
-                                 f"{str(d.get('removable')):<11}{size / 2**30:<12,.1f}{(d.get('product') or '')[:40]}")
-                lines.append("")
-                lines.append(report.get("scope", ""))
-                text.insert("1.0", "\n".join(lines))
-            text.configure(state="disabled")
-
-        threading.Thread(target=worker, daemon=True).start()
-        poll()
-
     def retention_review():
         note.set("Reviewing local retention policy…")
         response = queue.Queue()
@@ -243,7 +204,8 @@ def health(parent):
 
     measure = ttk.Button(actions, text="Check capacity", command=probe)
     measure.pack(side="left")
-    ttk.Button(bar, text="Drive health", command=drive_health_probe).pack(side="left", padx=5)
+    from drive_health_dialog import open_drive_health
+    ttk.Button(bar, text="Drive health", command=lambda: open_drive_health(win)).pack(side="left", padx=5)
     ttk.Button(bar, text="Retention review", command=retention_review).pack(side="left", padx=5)
     for caption, cmd in (("Verify replica", "media-check"), ("Recover copy", "media-restore"),
                          ("Inventory medium", "media-inventory"), ("Recheck original package", "scrub")):

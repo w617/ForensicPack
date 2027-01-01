@@ -89,6 +89,8 @@ def watch_once(root, output, *, minimum_age=60, store=None, delivery=None, prote
             claimed = True
             # The deterministic new directory prevents silent retries even if
             # appdata is lost. The original marker and case are never changed.
+            from drive_review import enforce, preflight
+            enforce(preflight(source, target), "stop-on-critical")
             target.mkdir()
             if marker.read_bytes() != raw or snapshot != _inventory(source):
                 raise ValueError("Source changed before packaging")

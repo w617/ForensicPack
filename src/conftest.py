@@ -29,3 +29,11 @@ def collect_tk_cycles_on_main_thread(monkeypatch):
     yield
     if created and threading.current_thread() is threading.main_thread():
         gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def isolate_drive_mapping(monkeypatch, request):
+    """Routine archive tests should neither query real hardware nor depend on its condition."""
+    if request.path.name != "test_drive_mapping.py":
+        import drive_mapping
+        monkeypatch.setattr(drive_mapping, "drive_id", lambda path, **kwargs: None)

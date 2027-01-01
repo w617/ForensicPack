@@ -239,6 +239,8 @@ def _process_single_item(
         from recovery import mark, fingerprint, committed
         publication = Publication(expected_archive, item_path, config, metadata_dir)
         audit.record("job_started", run_id=metadata_dir.name, source=str(item_path), output=str(expected_archive), format=config.archive_fmt)
+        if config.drive_condition:
+            audit.record("drive_condition", **config.drive_condition)
         token.raise_if_requested(job_id)
         phase_started = time.monotonic()
         records, _total_size, scan_issues = build_forensic_inventory(
@@ -621,8 +623,8 @@ def run_session(
     runtime = RuntimeState()
     callbacks.progress_interval_ms = config.progress_interval_ms
     callbacks.reset_progress()
-    config.output_dir.mkdir(parents=True, exist_ok=True)
-    metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
+    config.drive_condition = {}
+    config.preflight_warnings = []
 
     # Workers own their partial outputs. Cancellation is cooperative and child
     # runners kill/reap their own processes before job-scoped cleanup.
@@ -631,6 +633,23 @@ def run_session(
     if config.selected_item_names is not None:
         selected = set(config.selected_item_names)
         items = [item for item in items if item.name in selected]
+    # Resolve the actual selected volumes before output creation, recursive
+    # space estimation, resume validation, hashing or archive workers.
+    from drive_review import enforce, export_report, preflight, source_volumes, summary_line
+    callbacks.status_cb("Checking source and destination drive health ...")
+    sources = source_volumes(items, config.source_dir, config.selected_item_names is not None)
+    review = preflight(sources, config.output_dir)
+    config.drive_condition = export_report(review, include_history=False)
+    config.drive_condition["policy"] = config.drive_health_policy
+    config.preflight_warnings = list(review["warnings"])
+    for row in review["drives"]:
+        if row["status"] == "healthy":
+            callbacks.log_cb("  [DRIVE] " + summary_line(row), "#8b949e")
+    for warning in review["warnings"]:
+        callbacks.log_cb("  [DRIVE] " + warning, "#f85149" if review["status"] == "critical" else "#d29922")
+    enforce(review, config.drive_health_policy, config.delete_source)
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    metadata_output_dir(config.output_dir).mkdir(parents=True, exist_ok=True)
     for item in items:
         lease = lease_for(expected_archive_path(item, config.output_dir, config.archive_fmt))
         if lease.exists():
@@ -638,13 +657,14 @@ def run_session(
     collisions = output_collisions(items, config, excluded)
     if collisions and config.fail_on_collision:
         raise ValueError("Output collision(s) detected:\n" + "\n".join(collisions))
-    config.preflight_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
+    session_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
+    config.preflight_warnings.extend(session_warnings)
 
     if config.excluded_generated_items:
         callbacks.log_cb(
             "  Excluded generated outputs: " + ", ".join(config.excluded_generated_items), "#8b949e"
         )
-    for warning in config.preflight_warnings:
+    for warning in session_warnings:
         callbacks.log_cb(f"  [WARN] {warning}", "#d29922")
     if not items:
         callbacks.log_cb("[ERROR] No eligible source items found.", "#f85149")
@@ -765,7 +785,15 @@ def run_session(
         paths = report_paths(config.output_dir)
         callbacks.status_cb("Writing session report ...")
         write_reports(paths, ordered, config)
-        HistoryStore().attach_reports([result.run_id for result in ordered], paths)
+        history = HistoryStore()
+        history.attach_reports([result.run_id for result in ordered], paths)
+        if not config.dry_run:
+            from drive_review import retain_samples
+            try:
+                with history.connect() as conn:
+                    retain_samples(conn, review)
+            except sqlite3.Error:
+                callbacks.log_cb("  [WARN] Drive history unavailable. Current readings remain in the report.", "#d29922")
         if callbacks.report_path_cb:
             callbacks.report_path_cb(paths[0])
         summary = summarize_job_results(ordered)

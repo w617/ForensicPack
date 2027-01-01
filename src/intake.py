@@ -126,6 +126,11 @@ def prepare_queue(items, base, token=None):
         raise ValueError("Add at least one evidence item.")
     configs = [item_config(base, item) for item in items]
     destination = check_destination(items, configs, base.output_dir)
+    # Review every selected volume before the intake scan starts opening files.
+    from drive_review import enforce, export_report, preflight, source_volumes
+    sources = source_volumes([item.path for item in items], base.source_dir, selected=True)
+    condition = preflight(sources, destination)
+    enforce(condition, base.drive_health_policy)
     sizes = []
     for index, (item, cfg) in enumerate(zip(items, configs)):
         eligible, _ = classify_source_items(cfg.source_dir, cfg)
@@ -141,7 +146,8 @@ def prepare_queue(items, base, token=None):
     free = shutil.disk_usage(destination).free
     if free < required:
         raise ValueError(f"Insufficient space: estimated {required:,} bytes; available {free:,}.")
-    return {"items": items, "configs": configs, "sizes": sizes, "required": required, "free": free}
+    return {"items": items, "configs": configs, "sizes": sizes, "required": required, "free": free,
+            "drive_condition": export_report(condition, include_history=False)}
 
 
 def save_queue(path, items, destination):

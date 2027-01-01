@@ -31,6 +31,7 @@ from engine import (
     run_session,
 )
 
+from drive_review import DriveHealthStop
 from gui_assets import TITLE_BANNER_CANDIDATES, resolve_first_existing_gui_asset, resolve_gui_asset_path
 from gui_state import (
     WidgetStateBinding,
@@ -1718,13 +1719,12 @@ class ForensicPackApp(tk.Tk):
         ]
         issues: list[str] = []
         hard_block = False
-        output_status = self._write_probe_status(config.output_dir)
-        lines.append(f"Output Write     : {output_status}")
-        if not output_status.startswith("OK"):
-            issues.append("Output folder is not writable.")
-            hard_block = True
-
         if mode == "verify":
+            output_status = self._write_probe_status(config.output_dir)
+            lines.append(f"Output Write     : {output_status}")
+            if not output_status.startswith("OK"):
+                issues.append("Output folder is not writable.")
+                hard_block = True
             verify_input = config.source_dir
             if not verify_input.exists():
                 lines.append("Verify Targets   : missing input path")
@@ -1746,6 +1746,14 @@ class ForensicPackApp(tk.Tk):
                 lines.append("Reports          : TXT / CSV")
             return "\n".join(lines), issues, hard_block
 
+        # A packaging preview must leave both drives untouched, even on Cancel.
+        existing = config.output_dir.absolute()
+        while not existing.exists() and existing.parent != existing:
+            existing = existing.parent
+        if not existing.is_dir() or not os.access(existing, os.W_OK):
+            issues.append("Output folder or nearest existing parent is unavailable or lacks write access.")
+            hard_block = True
+        lines.append("Destination access checked without writing a test file.")
         source_dir = config.source_dir
         if not source_dir.is_dir():
             lines.append("Selected Items   : source folder missing")
@@ -1789,8 +1797,19 @@ class ForensicPackApp(tk.Tk):
         dialog.minsize(680, 460)
 
         tk.Label(dialog, text="Review the session summary and preflight findings before continuing.", fg=theme.WHITE, bg=theme.BG2, font=FONT_HEAD).pack(anchor="w", padx=14, pady=(12, 8))
-        text = tk.Text(dialog, bg=theme.BG, fg=theme.FG, font=FONT_MONO, wrap="word", relief="flat", highlightthickness=1, highlightbackground=theme.BORDER, height=18)
-        text.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        checking = self._current_run_mode() == "pack" and not hard_block
+        notice = tk.Label(dialog, text="Checking source and destination drive health…" if checking else "",
+                          fg=theme.ACCENT, bg=theme.BG2, font=FONT_HEAD)
+        if checking:
+            notice.pack(anchor="w", padx=14, pady=(0, 8))
+        review_panel = tk.Frame(dialog, bg=theme.BG)
+        review_panel.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        text = tk.Text(review_panel, bg=theme.BG, fg=theme.FG, font=FONT_MONO, wrap="word",
+                       relief="flat", highlightthickness=1, highlightbackground=theme.BORDER, height=6)
+        scroll = ttk.Scrollbar(review_panel, command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
         text.insert("end", build_run_summary(config) + "\n\n" + report)
         if issues:
             text.insert("end", "\n\nFindings\n" + "-" * 40 + "\n- " + "\n- ".join(issues))
@@ -1805,6 +1824,8 @@ class ForensicPackApp(tk.Tk):
         result = {"approved": False}
 
         def _start():
+            if checking:
+                return
             if hard_block:
                 messagebox.showerror("Preflight Failed", "Resolve the blocking preflight findings before continuing.")
                 return
@@ -1817,9 +1838,45 @@ class ForensicPackApp(tk.Tk):
         actions = tk.Frame(dialog, bg=theme.BG2)
         actions.pack(fill="x", padx=14, pady=(0, 12))
         tk.Button(actions, text="Cancel", command=dialog.destroy, bg=theme.BG3, fg=theme.FG, relief="flat", cursor="hand2", padx=12).pack(side="right")
-        tk.Button(actions, text="Start" if not hard_block else "Blocked", command=_start, bg=theme.ACCENT if not hard_block else theme.BG3, fg=theme.BG if not hard_block else theme.FG2, relief="flat", cursor="hand2", padx=16).pack(side="right", padx=(0, 8))
+        start = tk.Button(actions, command=_start, relief="flat", cursor="hand2", padx=16)
+        start.pack(side="right", padx=(0, 8))
 
+        def update_button():
+            disabled = checking or hard_block
+            start.configure(text="Checking…" if checking else "Blocked" if hard_block else "Start",
+                            state="disabled" if disabled else "normal",
+                            bg=theme.BG3 if disabled else theme.ACCENT, fg=theme.BG,
+                            disabledforeground=theme.FG2)
+
+        update_button()
+        pending = None
+        if checking:
+            from drive_health_dialog import packaging_review
+            response = queue.Queue()
+
+            def poll():
+                nonlocal hard_block, checking, pending
+                try:
+                    hard_block, alerts, details = response.get_nowait()
+                except queue.Empty:
+                    pending = dialog.after(75, poll)
+                    return
+                checking = False
+                pending = None
+                notice.configure(text="Drive health blocked packaging" if hard_block else
+                                 "Review drive health before starting" if alerts else "Drive health checked",
+                                 fg=theme.RED if hard_block else theme.YELLOW if alerts else theme.GREEN)
+                text.configure(state="normal")
+                text.insert("1.0", details + "\n\n")
+                text.yview_moveto(0)
+                text.configure(state="disabled")
+                update_button()
+
+            threading.Thread(target=packaging_review, args=(config, response), daemon=True).start()
+            pending = dialog.after(75, poll)
         self.wait_window(dialog)
+        if pending:
+            self.after_cancel(pending)
         return bool(result["approved"])
 
     def _stage_retry(self, dialog: tk.Toplevel) -> None:
@@ -1999,7 +2056,7 @@ class ForensicPackApp(tk.Tk):
             elif kind == "permission_error":
                 self._prompt_uac_relaunch(payload)
             elif kind == "done":
-                self._done()
+                self._done(payload)
         self._update_runtime_stats()
         self.after(50, self._drain_ui_queue)
 
@@ -2358,6 +2415,7 @@ class ForensicPackApp(tk.Tk):
             self._completion_win = None
 
         def _worker():
+            stopped = None
             try:
                 if mode == "verify":
                     run_verify_session(
@@ -2369,6 +2427,9 @@ class ForensicPackApp(tk.Tk):
                     )
                 else:
                     run_session(config, self._callbacks(), self._token)
+            except DriveHealthStop as exc:
+                stopped = str(exc)
+                self._ui_queue.put(("log", (f"[{self._time()}] [DRIVE STOP] {stopped}", theme.RED)))
             except Exception as exc:
                 if is_permission_error(exc):
                     self._ui_queue.put(("permission_error", str(exc)))
@@ -2376,12 +2437,12 @@ class ForensicPackApp(tk.Tk):
                 else:
                     self._ui_queue.put(("log", (f"[{self._time()}] [FATAL] {exc}", theme.RED)))
             finally:
-                self._ui_queue.put(("done", None))
+                self._ui_queue.put(("done", stopped))
 
         self._thread = threading.Thread(target=_worker, daemon=True)
         self._thread.start()
 
-    def _done(self):
+    def _done(self, stopped=None):
         self._performance_panel.finish()
         self._set_mutable_controls_enabled(True)
         self._start_btn.config(state="normal")
@@ -2389,6 +2450,14 @@ class ForensicPackApp(tk.Tk):
         self._disable_all_skip_buttons()
         self._current_phase = "complete"
         self._run_started_at = None
+        if stopped:
+            self._current_phase = "stopped"
+            self._status_var.set("Stopped • Drive health")
+            self._queue_message.configure(text="Packaging stopped before processing.")
+            self._run_hint_lbl.configure(text="Review the source and destination in Drive Health Center.")
+            self._last_pack_paths = None
+            messagebox.showwarning("Packaging stopped", stopped, parent=self)
+            return
         if self._last_report_path:
             self._last_output_dir = self._dst_var.get().strip()
         self._update_completion_summary_state()

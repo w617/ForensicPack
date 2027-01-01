@@ -311,6 +311,12 @@ class IntakeWindow(tk.Toplevel):
                         summary += "\n".join(f"{item.path.name}: {cfg.archive_fmt}, {cfg.compress_level_label}" for item, cfg in zip(plan["items"][:15], plan["configs"][:15]))
                         if len(items) > 15:
                             summary += "\nAdditional items: see queue."
+                        condition = plan["drive_condition"]
+                        summary += f"\n\nDrive health — {condition['status'].upper()}"
+                        for warning in condition["warnings"][:4]:
+                            summary += "\n" + warning
+                        if len(condition["warnings"]) > 4:
+                            summary += "\nReview all drives in Drive Health Center."
                         summary += "\n\nOne job at a time. SHA-256 member checks required. Source deletion, skip-existing and resume disabled. Start?"
                         if self.token.state_for(0):
                             self.status.set("Review cancelled.")

@@ -18,6 +18,9 @@ def begin(db, run, item, archive, config):
         run TEXT PRIMARY KEY, parent TEXT, source TEXT, output TEXT, phase TEXT, updated TEXT,
         settings TEXT, binding TEXT, protected INTEGER, dry INTEGER)""")
     settings = {k: getattr(config, k) for k in OPTIONS}
+    # A one-run warning override must never carry into a future restart.
+    if config.drive_health_policy == "require-healthy":
+        settings["drive_health_policy"] = "require-healthy"
     if config.protected_7z:
         settings["protected_7z"] = True
     if config.password or config.signing_key_path or config.signing_certificate_path:
@@ -83,15 +86,21 @@ def restart(run, output, callbacks, *, accept_unbound=False, password=None, sign
     elif policy or any((password, signing_key, certificate, trusted)):
         raise ValueError("Unexpected recovery credentials")
     protected_7z = settings.pop("protected_7z", False)
+    health_policy = settings.pop("drive_health_policy", "stop-on-critical")
+    if health_policy not in ("require-healthy", "stop-on-critical"):
+        raise ValueError("Invalid recovery drive health policy")
     if set(settings) != set(OPTIONS) or type(protected_7z) is not bool:
         raise ValueError("Invalid recovery settings")
     if "SHA256" not in settings["hash_algorithms"]:
         settings["hash_algorithms"].append("SHA256")
     config = JobConfig(source_dir=source.parent, output_dir=output, selected_item_names=[source.name],
+                       drive_health_policy=health_policy,
                        delete_source=False, skip_existing=False, password=password, scan_error_mode="strict",
                        signing_key_path=signing_key, signing_certificate_path=certificate,
                        recovery_trusted_key=trusted, recovery_signer=policy["signer"] if policy else None,
                        recovery_parent=run, recovery_binding=point["binding"], protected_7z=protected_7z, **settings)
+    from drive_review import enforce, preflight
+    enforce(preflight(source, output), config.drive_health_policy)
     output.mkdir(mode=0o700)
     results = run_session(config, callbacks)
     if len(results) != 1:

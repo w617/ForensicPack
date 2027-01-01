@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Current source** — v2.5.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
+**Current source** — development after v2.5.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
 
 [Release verification](#v250-build-verification) · [Repository cleanup](#m312--repository-cleanup) · [Operator guide](docs/OPERATOR_GUIDE.md) · [Development](docs/DEVELOPMENT.md)
 
@@ -1108,3 +1108,15 @@ The [pre-cleanup revision](https://github.com/w617/ForensicPack/tree/05f73c10e94
 - Preserved all 203 tracked source files, including the synthetic cases, application assets and build recipes. The workflows, public trust material, release version and release notes are unchanged. The cleanup does not publish a release or merge to main.
 - A clean copy of the complete source tree passed 602 tests with 77 skips. Ruff and all eight synthetic installation checks passed. The seven operator example commands ran successfully on disposable data. The source stayed unchanged and the copied archive matched byte for byte. The standalone verifier accepted the signed v2.5.0 ZIP against the trusted release key.
 - The ignore check covers 14 generated paths and all retained paths. Validate the complete proposed Git tree against the parent before updating the branch. A smaller checkout does not reduce the history already stored in Git.
+
+### M3.13 — Drive Health Center and automatic packaging checks (2027-01-01)
+
+Development work after v2.5.0 on `dev/forensicpack-integrity`. The release version and main branch are unchanged. See [operator guidance](docs/OPERATOR_GUIDE.md#drive-health-center) and [device acceptance](docs/VALIDATION.md).
+
+- Replaced the basic drive list with a desktop review that shows source and destination roles, current condition, SMART and wear readings, alerts, changes and prior samples. Path edits invalidate the preview. The CLI and clipboard export drive-condition reports without raw serial fields.
+- Added targeted Windows, Linux and macOS disk mapping. Ambiguous storage and absent drive verdicts stay unknown. Native storage queries and optional smartctl supply the available readings. The checks request no elevation, tests, repairs or writes. Read commands may wake hardware.
+- The desktop Pack preview no longer creates a test file or destination directory. The shared engine checks selected top-level input volumes and the destination before output creation, recursive space estimation, resume checks and hashing. Intake checks before its readability scan. Watch and recovery check again before creating their job directories.
+- Critical device flags stop packaging by default. The stricter policy requires healthy results. A CLI warning-only override never carries into recovery. A warning or critical condition blocks source deletion. The current condition remains separate from archive verification in session reports, audit logs and closeout receipts.
+- Standalone reviews do not write history. Normal packaging stores up to 32 prior measurements per matching identity in the existing workstation history database. It excludes raw serials, unresolved identities and duplicate identifiers within one review. History is best effort and never used as a current health verdict.
+
+Local validation used Python 3.12 on Linux, Xvfb, disposable cases and simulated drive responses. The full suite passed 766 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. This run included 128 MiB split 7z readback, 65 MiB transfer checkpoint recovery, local protocol fixtures, PAR2 and a disposable SoftHSM token. Ruff, Bandit at medium and higher severity on changed production modules, eight synthetic installation checks and the desktop capture script passed. Confirmed warning, unknown, critical, shared-disk and blocked-session behavior. Native SATA, NVMe, USB bridges, actual write blockers and field evidence were not validated.

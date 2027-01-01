@@ -12,6 +12,42 @@ Start with a disposable copy of a small case and record a known SHA-256 value. U
 
 Use **Help (F1)** for offline guidance. The elevated Windows desktop may reject drag-and-drop from ordinary Explorer. Use the internal browser or browse controls in that case.
 
+## Drive Health Center
+
+This feature is in development after v2.5.0. In **Packaging**, set both folders and choose **Drive Health Center** to inspect the selected paths. **Storage health → Drive health** requests local inventory. The center lists the drive, its role, the reason for its rating and available measurements. Select a row to review **SMART & wear**, **Device** or **History**. Changing a packaging folder clears the previous path review.
+
+Pack checks the selected top-level source volumes and the destination before it starts hashing. The desktop shows a preview before confirmation and the engine checks again at startup. A missing destination is checked using its nearest existing parent. A shared disk gets one row with both roles. A folder preview alone can miss separately mounted children. A drive check does not inspect every mount nested inside a case.
+
+| Rating | Interpretation | Default action |
+| --- | --- | --- |
+| Critical | The drive predicts failure, the OS reports a serious failure, an ATA pre-failure threshold was reached or an NVMe critical warning bit is set. | Stop before packaging. Preserve the source and review the affected device. |
+| Warning | A reported error counter, prior failure indication, degraded OS state, low spare capacity, temperature of at least 60 °C or wear of at least 90% needs review. | Show warnings. Block jobs that request source deletion. |
+| Unknown | A single local disk could not be identified, or a reliable drive verdict is unavailable. OS health alone can still be displayed. | Show the limitation and allow ordinary packaging. |
+| Healthy | An available drive status check reports no predicted failure and no warning indicators were detected. | Continue with the normal integrity checks. |
+
+The temperature and endurance thresholds are conservative review prompts chosen by ForensicPack. Compare readings with the manufacturer's limits. A positive error counter can reflect an older event. A healthy status cannot establish future reliability, evidence integrity or write protection.
+
+### Scope and privacy
+
+- The drive check issues OS queries and optional read-only SMART requests. It never enables SMART, starts a self-test, benchmarks, scans sectors, writes a probe file, changes device settings or requests elevation. Read queries can wake some devices. Continue to use your validated write blocker. Never bypass one to obtain telemetry.
+- A blocker, bridge, storage controller, virtual volume, network share or permissions restriction may obscure the drive. ForensicPack reports unavailable values as unknown. It does not infer the health of a remote storage array from the workstation's disks.
+- On Windows, native storage queries can supply condition and reliability data. Linux uses sysfs and macOS uses diskutil. Optional locally installed smartmontools can supply additional ATA and NVMe measurements. The SMART command requests a standby guard. Unsupported tool versions and devices may yield no additional data. NVMe byte totals represent reported units of 512,000 bytes. Vendor-specific ATA write counts with uncertain units remain unknown.
+- Standalone reviews create no history, destination folder or report file. **Copy summary** and **Copy JSON** export the displayed review through the clipboard. The Device tab can show serial numbers. Exports omit the serial and the internal matching key. Review other identifiers before sharing.
+- Ordinary packaging keeps current drive findings in private session reports and enabled job audit logs. The JSON report carries the current measurements. Each completed non-dry session can add one observation per identifiable disk to the workstation's existing history database. The comparison view uses the last 32 observations per matching serial, model and capacity. The local lookup key is a digest. Ambiguous identifiers in one review and USB enclosures lacking a drive-reported serial are excluded. A drive number alone never links history across sessions.
+- Health checks are independent of the separate **Run Diagnostics**, storage benchmark and remote **Test destination** operations. Those can write test files. Packaging itself still writes archives and application records. Keep the application profile outside evidence folders and leave source deletion off.
+
+### Review drives from the command line
+
+The following commands print JSON to standard output. The second command examines just the two paths. The third also omits history and returns exit code 2 if any drive lacks a healthy rating.
+
+```sh
+python src/forensicpack.py drive-health
+python src/forensicpack.py drive-health --source ./intake --output ./delivery
+python src/forensicpack.py drive-health --source ./intake --output ./delivery --current-only --strict
+```
+
+For `pack`, the default `--drive-health-policy stop-on-critical` checks both roles even with `--no-preflight` (space estimate only). Use `require-healthy` to stop on a warning or unknown verdict as well. An explicit `warn` policy allows a source-retaining run after critical alerts. A warning or critical alert always blocks a request to delete originals. Recovery checks again and retains a stricter policy, but never carries a warning-only override forward. A successful archive hash or content verification does not clear a drive alert.
+
 ## Select an archive format
 
 | Format | Considerations |

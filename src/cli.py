@@ -100,7 +100,10 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument("--no-member-hash-verify", action="store_true")
     pack.add_argument("--include-generated-outputs", action="store_true")
     pack.add_argument("--allow-output-collision", action="store_true")
-    pack.add_argument("--no-preflight", action="store_true")
+    pack.add_argument("--no-preflight", action="store_true", help="Skip the space estimate only")
+    from drive_review import POLICIES
+    pack.add_argument("--drive-health-policy", choices=POLICIES, default="stop-on-critical",
+                      help="Always check drives. Stop on critical flags by default, warn only, or require healthy status")
     pack.add_argument("--no-audit-log", action="store_true")
     pack.add_argument("--verify-temp-dir", type=Path, default=None, help="Temporary folder for 7z verification readback.")
     pack.add_argument("--7zip-path", type=Path, default=None)
@@ -405,7 +408,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("validate-installation", help="Run isolated synthetic evidence checks and save a validation report")
     profile = sub.add_parser("profile-zip", help="Estimate Adaptive ZIP payload size without packaging")
     profile.add_argument("--source", type=Path, required=True)
-    sub.add_parser("drive-health", help="Read-only local drive health hints")
+    health_cmd = sub.add_parser("drive-health", help="Read-only drive condition and prior packaging observations")
+    health_cmd.add_argument("--source", type=Path, help="Inspect the source path and its output instead of all drives")
+    health_cmd.add_argument("--output", type=Path, help="Packaging destination to inspect. No folders are created")
+    health_cmd.add_argument("--current-only", action="store_true", help="Omit previous observations from JSON")
+    health_cmd.add_argument("--strict", action="store_true", help="Return 2 unless every drive reports healthy")
     retention = sub.add_parser("retention-report", help="Report-only retention and hold review")
     retention.add_argument("--within-days", type=int, default=0, help="Include cases expiring within this many days")
     forecast = sub.add_parser("tier-forecast", help="Dry-run tier placement needs without copying")
@@ -669,9 +676,12 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
             return 1
 
     if args.command == "drive-health":
-        from drive_health import health
-        print(json.dumps(health(), indent=2))
-        return 0
+        from drive_review import export_report, preflight, snapshot
+        if (args.source is None) != (args.output is None):
+            parser.error("drive-health requires both --source and --output, or neither for local inventory")
+        report = preflight(args.source, args.output) if args.source is not None else snapshot()
+        print(json.dumps(export_report(report, include_history=not args.current_only), indent=2))
+        return 2 if args.strict and report["status"] != "healthy" else 0
 
     if args.command == "retention-report":
         from lifecycle import retention_report
@@ -921,6 +931,7 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         exclude_generated_outputs=not args.include_generated_outputs,
         fail_on_collision=not args.allow_output_collision,
         preflight_space_check=not args.no_preflight,
+        drive_health_policy=args.drive_health_policy,
         audit_log=not args.no_audit_log,
         verify_temp_dir=args.verify_temp_dir,
         seven_zip_path=args.__dict__.get("7zip_path"),

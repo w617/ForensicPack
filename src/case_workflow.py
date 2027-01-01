@@ -180,7 +180,8 @@ def complete_case(source, output, case_id, destinations=(), signing_key=None, *,
     receipt = {"status": "ready_for_review", "case_id": case_id, "run_id": result.run_id,
                "manifest": row["manifest_path"], "manifest_sha256": row["manifest_sha256"],
                "signature_path": result.signature_path, "verification": checked, "replication": copies,
-               "source_retained": True, "duplicate_logical_bytes": repeated, "completed_utc": utc_now()}
+               "source_retained": True, "duplicate_logical_bytes": repeated, "completed_utc": utc_now(),
+               "drive_condition": config.drive_condition}
     if encrypted or expected_signer:
         receipt["protection"] = {"encrypted": encrypted, "signer": expected_signer}
     path = Path(row["run_dir"]) / "case-review.json"

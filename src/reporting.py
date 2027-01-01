@@ -45,6 +45,14 @@ def _session_lines(config: JobConfig, sys_info: dict[str, str]) -> list[str]:
     ]
     if config.excluded_generated_items:
         lines.append("Excluded   : " + ", ".join(config.excluded_generated_items))
+    if config.drive_condition:
+        from drive_review import summary_line
+        report = config.drive_condition
+        lines.append(f"Drive check: {report['checked_at']} ({report['policy']})")
+        for row in report["drives"]:
+            if row["status"] == "healthy":
+                lines.append("Drive      : " + summary_line(row))
+        lines.append("Scope      : " + report["scope"])
     for warning in config.preflight_warnings:
         lines.append(f"Preflight  : {warning}")
     return lines
@@ -165,6 +173,8 @@ def write_report_csv(path: Path, results: list[JobResult], config: JobConfig) ->
         "Archive Hash Mode",
         "Thread Strategy",
         "Resume Used",
+        "Drive Health",
+        "Drive Check UTC",
     ] + HASH_NAMES
     if config.case_metadata:
         fields.extend(key for key in config.case_metadata if key not in fields)
@@ -179,6 +189,8 @@ def write_report_csv(path: Path, results: list[JobResult], config: JobConfig) ->
                 "Archive Hash Mode": config.archive_hash_mode,
                 "Thread Strategy": config.thread_strategy,
                 "Resume Used": "Yes" if config.resume_used else "No",
+                "Drive Health": config.drive_condition.get("status", ""),
+                "Drive Check UTC": config.drive_condition.get("checked_at", ""),
             }
         )
         if config.case_metadata:
@@ -215,6 +227,7 @@ def write_report_json(path: Path, results: list[JobResult], config: JobConfig, s
             "dry_run": config.dry_run,
             "excluded_generated_items": config.excluded_generated_items,
             "preflight_warnings": config.preflight_warnings,
+            **({"drive_condition": config.drive_condition} if config.drive_condition else {}),
             "case_metadata": config.case_metadata or {},
         },
         "summary": summarize_job_results(results),

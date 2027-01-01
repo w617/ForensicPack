@@ -144,6 +144,27 @@ def capture(target):
             wait()
             assert app._start_btn.winfo_ismapped()
             snap("Packaging")
+            # Exercise the real asynchronous window with synthetic device responses only.
+            from unittest.mock import patch
+            from drive_health_dialog import open_drive_health
+            devices = [
+                dict(id="linux:sda", product="Synthetic HDD", bus="usb", size=10**12,
+                     temperature_c=42, predict_failure=False, pending_sectors=2, reallocated_sectors=4,
+                     power_on_hours=5412, smart_source="Synthetic ATA"),
+                dict(id="linux:nvme0n1", product="Synthetic SSD", bus="nvme", size=2 * 10**12,
+                     temperature_c=38, predict_failure=False, wear_percent=12, media_errors=0,
+                     smart_source="Synthetic NVMe"),
+            ]
+
+            def lookup(path, **kwargs):
+                return "linux:sda" if path == source else "linux:nvme0n1"
+
+            with patch("drive_mapping.drive_id", lookup), patch("drive_health.drives", return_value=devices):
+                center = open_drive_health(app, packaging=True)
+                wait(lambda: not center.pending)
+                assert center.report["status"] == "warning" and center.report["count"] == 2
+                snap("Drive-Health-Center", center)
+                center.destroy()
             app._open_intake()
             intake = app._intake_window
             wait(lambda: not intake.browser.pending)

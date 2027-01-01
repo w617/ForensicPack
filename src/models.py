@@ -138,6 +138,8 @@ class JobConfig:
     recovery_signer: str | None = None
     # Use the bundled encrypted 7z writer and hash-only reader for protected case closeout.
     protected_7z: bool = False
+    drive_health_policy: str = "stop-on-critical"
+    drive_condition: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
 
 @dataclass
