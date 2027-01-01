@@ -2,9 +2,9 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Current source** — development after v2.5.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
+**Current source** — v2.6.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
 
-[Release verification](#v250-build-verification) · [Repository cleanup](#m312--repository-cleanup) · [Operator guide](docs/OPERATOR_GUIDE.md) · [Development](docs/DEVELOPMENT.md)
+[Release verification](#v260-release-verification) · [Repository cleanup](#m312--repository-cleanup) · [Operator guide](docs/OPERATOR_GUIDE.md) · [Development](docs/DEVELOPMENT.md)
 
 **Owner:** ForensicPack maintainers  
 **Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
@@ -1184,3 +1184,23 @@ Linux regression testing passed 790 tests with five Windows-only skips and 12 py
 The release branch takes the Drive Health Center, desktop redesign, developer credit and offline MIT license from `da3b3c3`. The application, fallback version, Windows file properties, release notes and guides now target 2.6.0. The Windows release workflow stages a draft with the standard-user desktop, administrator launcher and standalone verifier.
 
 [Development checks](https://github.com/w617/ForensicPack/actions/runs/53172333267) passed on Windows, Linux and the isolated desktop. The macOS job was cancelled. This release targets Windows. Physical drives and write blockers still require validation in each lab.
+
+#### v2.6.0 release verification
+
+[ForensicPack v2.6.0](https://github.com/w617/ForensicPack/releases/tag/v2.6.0) was published on 2027-01-01. The tag and release branch point to [344a188](https://github.com/w617/ForensicPack/commit/344a188de5e0c55fe8616223b84e9dd6417967cb). The main branch was unchanged.
+
+| Check | Passed | Skipped |
+| --- | ---: | ---: |
+| Local Linux with virtual display and software token | 790 | 5 |
+| Windows release | 760 | 35 |
+| Windows development | 760 | 35 |
+| macOS development | 760 | 35 |
+| Linux development | 686 | 109 |
+| Linux packaged transfers and scheduler | 15 | 0 |
+| Desktop interactions | 189 | 0 |
+
+Counts overlap. [Native builds](https://github.com/w617/ForensicPack/actions/runs/53177223542) passed on all three platforms. The macOS, Linux and Debian development downloads matched their checksums. The desktop capture showed v2.6.0, the developer link and the offline MIT license.
+
+The [Windows release build](https://github.com/w617/ForensicPack/actions/runs/53177135688) passed administrator startup, independent verification, damaged archive detection and signed, encrypted scheduled case readback. All 1,913 ZIP entries passed CRC checks. All three launchers report 2.6.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine, license files and version match. The CycloneDX build inventory contains 90 components.
+
+Windows ZIP SHA-256 is `2dce3dd7da7655d9d4d285d45ebd623d38b06e527643096c3ba94a18edf13460`. ForensicPack and OpenSSL verified the detached checksum signature with the existing release key. [Publication](https://github.com/w617/ForensicPack/actions/runs/53178831175) succeeded before the anonymous Latest API query returned HTTP 403. A [read-only check](https://github.com/w617/ForensicPack/actions/runs/53179030251) confirmed Latest, the tag target, all five public download digests and the signature. The temporary workflow was retired. This release makes no claim of Authenticode signing or physical hardware validation.
