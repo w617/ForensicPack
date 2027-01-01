@@ -4,16 +4,16 @@ ForensicPack works offline with local packaging, verification and history. Netwo
 
 ## Set up a destination
 
-1. Open **Transfers → New connection**. Give the connection a unique name with 2–40 letters, digits, dashes or underscores. Start with a letter.
-2. Select the protocol and the external credential files for the intended operating system account. Restrict access to that account. Keep credentials and trust files outside evidence, output and watched directories. Keep application data separate from both input and output.
+1. Open **Transfers → New connection**. Give the connection a unique name with 2–40 letters, digits, dashes or underscores. Start with a letter. The name becomes read-only after saving.
+2. Select the protocol and use **Browse…** to choose external credential and trust files for the intended operating system account. Changing protocols clears these paths. Restrict access to that account. Keep credentials and trust files outside evidence, output and watched directories. Keep application data separate from both input and output.
 3. Enter the destination as a relative folder or bucket/prefix. Use letters, digits, periods, dashes, underscores and forward slashes. Omit leading or trailing slashes.
-4. Set a whole MiB/s limit per copy. Zero leaves bandwidth unrestricted. Set zero to five extra attempts for an individual copy. A failed integrity check requires review.
+4. Leave **Limit speed** off for unrestricted transfers or enable it and enter a positive whole number of MiB/s per copy. Select zero to five extra attempts for an individual copy. A failed integrity check requires review.
 5. Save the connection. Select **Test connection** for a read-only listing of an existing destination. This checks list permission. Use a synthetic package to separately check write access, readback and recovery before moving case data.
 
 | Protocol | Required settings | Trust and credential handling |
 | --- | --- | --- |
-| SFTP | Host, port, SSH user, private key and known hosts file | Use a key that the scheduled account can use without a prompt. Verify the server fingerprint independently before adding it to known hosts. Remote shell execution is disabled. |
-| S3 | Bucket/prefix, region, shared credentials file and profile name | Use a standard AWS shared credentials file with an access key ID and secret key in the named section. Leave the endpoint blank for AWS. An S3-compatible appliance requires an HTTPS origin with a trusted certificate. |
+| SFTP | Host, port 22 by default, SSH user, private key and known hosts file | Use a key that the scheduled account can use without a prompt. Verify the server fingerprint independently before adding it to known hosts. Remote shell execution is disabled. |
+| S3 | Bucket/prefix, region, shared credentials file and profile name | Use a standard AWS shared credentials file with an access key ID and secret key in the named section. Leave **Custom endpoint** off for AWS. Enable it for an S3-compatible appliance and supply an HTTPS origin with a trusted certificate. |
 | FTPS, explicit | Host, port 21 by default, FTP user, password file and remote folder | Upgrades with AUTH TLS before login. A refused upgrade or invalid certificate stops the connection. |
 | FTPS, implicit | Host, port 990 by default, FTP user, password file and remote folder | Starts TLS immediately. Both FTPS modes verify the server certificate and protect control and data connections. |
 | FTP, unencrypted | Host, port 21 by default, FTP user, password file and remote folder | Anyone able to observe this traffic can read the login and files. Use only on an isolated network where the operator has explicitly accepted that risk. |
@@ -22,7 +22,7 @@ Saved connections retain file paths, settings and a fingerprint. Keep credential
 
 ## Configure FTP or FTPS
 
-1. Under **Transfers → New connection**, select **ftps** for an FTP server that supports TLS. Choose the TLS mode specified by the server administrator. Selecting a mode supplies the usual port. Enter a custom port afterward if needed. Use the server name in its certificate. For a private CA, arrange trust through the workstation's approved certificate store before testing.
+1. Under **Transfers → New connection**, select **ftps** for an FTP server that supports TLS. Choose the TLS mode specified by the server administrator. Selecting a mode supplies the usual port. Enable **Custom port** only for a nonstandard port. Turning it off restores the default for the selected mode. Use the server name in its certificate. For a private CA, arrange trust through the workstation's approved certificate store before testing.
 2. Enter the host without a URL scheme, the FTP username and a relative remote folder. For example, use `archive.example.test` and `training/incoming`. The receiver must support passive transfers. The upload account needs permission to list, create transfer directories, write and read back objects. Some receivers also need permission to rename temporary objects.
 3. Next to **Password file**, choose **Create…**. Pick a new path in a restricted folder and enter the password at the masked prompt. Existing files will not be overwritten. **Browse…** accepts a file containing one rclone-obscured password. This format is reversible. Protect the file like the original password. On Windows, restrict the directory's access permissions to the intended account. The helper receives the token through its process environment. Keep the workstation and operating system account trusted.
 4. Choose **Save connection**, then **Test connection**. Test with synthetic data before operational use. FTPS never falls back to FTP. If a certificate or TLS negotiation fails, check the trust chain, server name, mode and port. The server must accept PBSZ 0 and PROT P to protect the data channel. A control-only TLS server is incompatible.
@@ -38,14 +38,19 @@ Use **Transfers** for saved connections. The existing dedicated rclone configura
 3. A completed upload must read back the remote bytes and verify them against the retained SHA-256 digests. Allow for the return traffic and temporary storage. The receiver stores archive objects under generated transfer IDs. Retain the sender's history database, manifests, receipts and recovery information.
 4. Select an attempt under **Recent transfers** and choose **Verify copy** or **Restore**. Restore publishes a new directory only after verification. Before **Resume**, stop all previous writers and inspect the interrupted attempt. For checkpointed transfers, export and protect a chunk index and its SHA-256 separately if independent recovery is required.
 
+**Interrupted upload.** The receiver may have accepted data before the local database recorded successful readback. Match the run and destination in the schedule report with the attempt in transfer history. If the match is ambiguous, leave the job paused for review. A missing chunk checkpoint prevents verification of that chunk. Resuming can write a replacement under a new object ID and leave the earlier object on the receiver. Record the affected transfer ID and review storage and retention requirements before any cleanup. A successful resume does not establish that only one copy exists.
+
 A verified copy records an integrity check at that time. It does not certify signer identity, custody, permanent retention or future availability.
 
 ## Schedule packaging
 
-Open **Scheduler → Schedule packaging**. Choose a new name, a watch folder, a separate existing output directory, a frequency and the first run in UTC. Pick a future time within 365 days. A schedule keeps its UTC time when the local clock changes for daylight saving time.
+Open **Scheduler → Schedule packaging**. Choose a new name. Use **Browse** to select a watch folder and a separate existing output directory. Enable **Enter folder paths manually** to type or paste paths. Select a frequency and the first run in UTC. Pick a future time within 365 days. A schedule keeps its UTC time when the local clock changes for daylight saving time.
+
+**Check protection before scheduling.** Watched folders produce an unsigned ZIP with SHA-256 verification and no archive password. FTPS and SFTP protect data during transport. The ZIP itself remains unencrypted at either end. If the package requires signing or archive encryption, use an appropriate manual workflow before transferring it.
 
 - Daily and weekly jobs retain the original UTC time. Monthly jobs use the selected day or the last available day in a shorter month, then return to the original day. Missed calendar slots are skipped after the next execution.
-- Custom intervals run 60 to 31,536,000 seconds after the previous completion.
+- Select **Custom** to edit the interval. Custom intervals run 60 to 31,536,000 seconds after the previous completion.
+- **After verification** becomes available when a saved connection exists. Selecting a remote destination enables the optional upload checkpoints. Returning to local storage clears the checkpoint option.
 - **Keep locally** is the default. Select a saved destination to upload each newly verified package and require SHA-256 readback. The confirmation names the destination. The existing single-package upload schedule still pauses after each attempt.
 - Plain FTP schedules warn that each run exposes credentials and files. A saved FTP connection alone does not authorize a schedule. A missing approval or changed connection pauses the job before packaging.
 

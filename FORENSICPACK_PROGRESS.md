@@ -942,3 +942,53 @@ Implemented on `dev/forensicpack-integrity` in [3034357](https://github.com/w617
 The interactive checks used an isolated Linux display and synthetic cases. No production credentials, workstation scheduler registration or real evidence were used. The five live protocol checks were local to Linux. Windows and macOS package checks do not establish compatibility with a particular network, FTPS server, trust store or lab policy. Offline operation and the independent verifier remain available. No merge to main or release publication.
 
 The [Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53033786552/artifacts/18358626091) passed local ZIP integrity and sidecar verification. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `7919d991a675edfdb9377b0566d00adc8114d7f05303cf194520a9a6144c59ae`. The rclone binary and license in the single-file executable matched those in the folder package byte for byte. The transfer engine hash is unchanged from M3.6.
+
+### M3.8 — Conditional editing in desktop forms (2026-12-31)
+
+[Application changes](https://github.com/w617/ForensicPack/compare/9ad7b5bd6e66c7d0e8147ba37bb6ce5707761219...2feff00aac5c5e03dab2589fc232a800779658b8) on `dev/forensicpack-integrity`. Existing job formats, command-line options, transfer protocols, offline workflows and verification requirements are unchanged.
+
+- **Transfers.** A saved connection name is read-only. Browse or create credential files using the appropriate picker. Selecting a different protocol clears credential and trust paths. Standard ports follow the protocol and TLS mode. Custom ports, S3 endpoints and speed limits require explicit selection. The editor retains saved overrides and validates their values. Inactive connection settings are excluded when saving. Upload checkpoints require an eligible package.
+- **Scheduler.** Folder paths use Browse by default. Enable manual entry to paste a network path. Custom intervals, remote profiles and checkpoints are available only when applicable. Returning to local storage clears the checkpoint option.
+- **Packaging and intake.** Packaging uses the selected mode, format, hash options, metadata, resume and dry run settings to determine availability. Incompatible settings cannot request source deletion. Checking existing encrypted split volumes during a dry run still supports a password and volume size. Job settings stay locked while running. The live performance controls remain available during packaging. The idle threshold requires Auto Turbo in both Packaging and Intake. Verify mode disables packaging performance controls.
+- **Operations.** Fields supplied by a selected receipt are locked. The selected action governs schedule timing, service registration, tape controls and lab policy fields. Inactive action arguments are omitted and irrelevant approvals are cleared.
+
+**Validation.** Ruff and compilation passed on the changed Python files. The local source subset passed 424 tests with 65 skipped and four pyftpdlib deprecation warnings. The desktop and platform suites overlap. Their counts are reported separately below.
+
+[Development run 53065226654](https://github.com/w617/ForensicPack/actions/runs/53065226654) tested `2feff00aac5c5e03dab2589fc232a800779658b8`.
+
+| Runner | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| [Synthetic desktop](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552576) | 161 | 0 | Linux virtual display with synthetic evidence. Checked the FTPS and Packaging captures. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552734) | 567 | 16 | Bundled helper, embedded and external manifests, independent verification and damage detection passed. |
+| [Ubuntu 24.04 AMD64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552936) | 513 | 70 | Native and Debian extraction checks passed. Five extra isolated protocol tests passed on the runner and on Debian 13 using the downloaded package. The tarball and Debian package matched their SHA-256 sidecars. |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53065226654/job/164319552789) | 569 | 14 | Packaged startup, embedded and external manifests, independent verification and damage detection passed. |
+
+The [Windows development build](https://github.com/w617/ForensicPack/actions/runs/53065226654/artifacts/18371274666) passed ZIP integrity and sidecar checks. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `f4664ab5736f11eabf788b8e8a14b1994c2ca77db94ee60765c5498d9be6891d`. The helper executable and its license in the portable application matched those in the folder build byte for byte.
+
+**Offline and interruption checks.** A synthetic daily job using the desktop scheduler arguments ran twice in an isolated local store with Python network calls and rclone startup blocked. It created one ZIP whose contents matched the source. No output was rewritten on the second tick. The source and marker digests were unchanged. The ZIP had no encrypted entries and the receipt recorded no signature.
+
+A separate simulated remote wrote one object and then interrupted the process before readback. The schedule retained the claim and paused once the interruption was acknowledged. Transfer history contained the ID, while the schedule's pre-send checkpoint lacked it. The full-volume copy could be checked without resending. In chunk mode, verification correctly refused an unrecorded chunk. Explicit resume created a second object with the same bytes and verified that replacement. The first object remained unreferenced. This demonstrates a storage and accountability gap in the existing recovery flow. The field changes do not repair or delete these objects.
+
+**FTPS reproduction.** The same interruption was reproduced against a disposable explicit FTPS server on the Linux loopback interface. Using the application source with the bundled rclone v1.76.1 helper, three consecutive 16 KiB synthetic trials each produced two identical objects with one recorded chunk after manual resume. A larger 128 KiB trial did not reach the intended interruption point on the first attempt and reproduced the result on retry. The cause of that first attempt is unconfirmed. A separate list-only FTPS account passed Test connection, then the scheduled upload paused for review without creating an object. The original was retained. No live lab destination, production credentials or case data were used.
+
+No workstation setup, production transfer, release or merge to main was performed. Validate scheduling, trust configuration and restore on the intended workstation with disposable data before using evidence.
+
+#### Proposed follow-up work in priority order
+
+**1. P0 — Show and enforce scheduled package protection**
+
+- **Gap.** The Packaging review and Intake estimates already exist. The watched-folder path in `watch_intake.py` calls `complete_case` without a signing key. In `case_workflow.py`, this produces an unsigned ZIP with SHA-256 checks and no archive encryption. The transport setting cannot establish protection at rest.
+- **Implementation.** Reuse the existing verification, signing and encrypted archive support. Show source, destination, available space, archive encryption, signing identity, transport protection and source retention together in a read-only review. Bind the agreed settings to the schedule. Use credentials available to the scheduled account. Keep existing local-only schedules compatible.
+- **Acceptance.** Test missing or changed keys, unavailable credentials, insufficient space and an offline run. A failure of a required protection must stop delivery and preserve the source. Verify a protected test package independently and check that reports, job settings and logs contain no secrets.
+
+**2. P0 — Recover interrupted deliveries from Scheduler**
+
+- **Gap.** Transfer history has the ID before writing. The schedule currently saves it only upon a verified receipt. The chunk index records an object only after readback.
+- **Implementation.** Link the transfer ID to the schedule attempt before the first remote write. Record each planned chunk ID and expected digest before upload. When recovering, check that exact object before retrying. Require SHA-256 readback before marking it verified. Show Verify copy and Resume only after matching the run, manifest digest, profile fingerprint and checkpoint records.
+- **Acceptance.** Interrupt before upload, during a chunk, after writing but before readback and after the last readback but before the receipt. Require one verified object per chunk or pause for review. Flag unresolved objects. Reject changed profiles, mismatched digests and concurrent writers. Leave mismatches untouched. Never automatically requeue a claimed source or delete remote data.
+
+**3. P1 — Test a destination using synthetic data**
+
+- **Gap.** Listing a directory can succeed when the scheduled account cannot write or read back an object.
+- **Implementation.** Keep Test connection read-only. Add a separate opt-in write and restore check with a unique test path, existing connection validation and SHA-256 readback. Show the timestamp and exact profile tested. Invalidate results on profile changes and report any remaining test object.
+- **Acceptance.** Test a list-only account, denied readback, altered bytes, certificate failure and successful local server round trips. Only generated test data may be transmitted. Opening a page must never initiate network access.
