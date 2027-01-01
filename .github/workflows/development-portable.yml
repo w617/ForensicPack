@@ -86,7 +86,7 @@ jobs:
           python -c 'from moto.server import create_backend_app'
           python -m pytest -q test_vault.py::test_loopback_sftp test_vault.py::test_loopback_s3 test_ftp_loopback.py test_transfer_recovery.py::test_ftps_pending_chunk_real_readback test_destination_loopback.py --junitxml=build/loopback.xml
           python -c 'import xml.etree.ElementTree as et; assert len(et.parse("build/loopback.xml").findall(".//testcase")) == 15 and not et.parse("build/loopback.xml").findall(".//skipped")'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ForensicPack-development-${{ runner.os }}
           path: src/bundles/
@@ -110,7 +110,7 @@ jobs:
         working-directory: src
         run: |
           FP_ISOLATED_XVFB=1 xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python scripts/capture_workspace.py ../desktop-review
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ForensicPack-synthetic-desktop
