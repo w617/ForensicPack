@@ -1079,3 +1079,19 @@ The previous published release is v2.4.0. The next minor version covers the desk
 - Retain the administrator launcher at the ZIP root. Include the standard-user desktop in `Portable` for scheduled work, and a separate `ForensicPackVerifier` directory. Verify the packaged release number, launchers, transfer helper, request for elevation, protected case readback, recipient verification and rejection of damaged files.
 - Stage the versioned Windows ZIP, SHA-256 sidecar, CycloneDX SBOM and release public key on the matching version branch. When signing is configured, verify the detached checksum signature against the tracked release key before uploading it. Version branches create drafts. Existing main and tag publication triggers are unchanged. The vendored runtime directory is historical.
 - The local source run passed 517 tests with 68 skips. All seven new version checks passed. Deployment on live evidence systems still requires site-specific qualification.
+
+#### v2.5.0 build verification
+
+The [Windows release workflow](https://github.com/w617/ForensicPack/actions/runs/53078991024) created a GitHub draft for [605348c55](https://github.com/w617/ForensicPack/commit/605348c55f4b4c0db8289639e5562b5617ef4316) on `release/v2.5.0`. At verification time v2.4.0 remained Latest. No merge, tag replacement or release publication occurred.
+
+| Job | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| Windows release | 656 | 23 | Administrator startup, Windows version fields, protected package readback, verifier, damage detection and checksum signature |
+| Windows development | 655 | 24 | Portable desktop, offline transfer engine and protected scheduled case |
+| Linux development | 596 | 83 | 15 additional isolated protocol and scheduling cases, Debian extraction and native readback |
+| macOS development | 653 | 26 | Native recipient verification, damage detection and protected scheduled case |
+| Desktop interactions | 172 | 0 | The captured desktop displays 2.5.0 |
+
+The [cross-platform checks](https://github.com/w617/ForensicPack/actions/runs/53078988525) used the same commit. Counts overlap. The downloaded macOS, Debian and Linux archives matched their checksums. Nine destination tests passed again using the downloaded Linux build.
+
+All five draft assets matched the sizes and SHA-256 digests of the [downloaded release workflow files](https://github.com/w617/ForensicPack/actions/runs/53078991024/artifacts/18376359329). The Windows ZIP SHA-256 is `d6cf03bc469ada6f6ed2b171d65a12b53c91b5bfbaa814ab12728d909d5d773a`. OpenSSL and ForensicPack independently verified the detached checksum signature using the key retained from v2.4.0. The ZIP passed CRC checks. All three Windows executables report product and file version 2.5.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine and its license matched byte for byte. The CycloneDX SBOM describes the Python build environment. No Authenticode or hardware qualification is claimed.
