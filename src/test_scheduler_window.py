@@ -105,8 +105,25 @@ def test_scheduler_workspace_compact(tmp_path, monkeypatch):
         app.update()
         editor = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel))
         entries = [w for w in children(editor) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)]
+        frequency, destination = [w for w in children(editor) if isinstance(w, ttk.Combobox)]
+        assert entries[1].instate(["readonly"]) and entries[2].instate(["readonly"])
+        assert entries[-1].instate(["disabled"]) and destination.instate(["disabled"])
+        frequency.set("Custom")
+        frequency.event_generate("<<ComboboxSelected>>")
+        app.update()
+        assert entries[-1].instate(["!disabled"])
+        frequency.set("Daily")
+        frequency.event_generate("<<ComboboxSelected>>")
+        app.update()
+        assert entries[-1].instate(["disabled"])
+        edit_paths = next(w for w in children(editor)
+                          if isinstance(w, ttk.Checkbutton) and "manually" in w.cget("text"))
+        edit_paths.invoke()
+        assert all(e.instate(["!readonly", "!disabled"]) for e in entries[1:3])
         for widget, value in zip(entries, ("evidence", str(tmp_path / "input"), str(tmp_path / "delivery"))):
             widget.insert(0, value)
+        edit_paths.invoke()
+        assert entries[1].instate(["readonly"]) and entries[1].get() == str(tmp_path / "input")
         button(editor, "Review and enable").invoke()
         until(lambda: not editor.winfo_exists() and tree.get_children())
         assert tree.item(tree.get_children()[0], "values")[2] == "Daily"

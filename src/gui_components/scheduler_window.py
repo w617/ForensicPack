@@ -122,23 +122,28 @@ def watch_editor(parent, refresh, first_run=""):
     ttk.Label(panel, text="Place NAME.ready.json with a case_id beside each stable NAME folder. Originals stay in place.",
               style="Muted.TLabel", wraplength=680).grid(row=1, columnspan=3, sticky="w", pady=(4, 12))
     controls = []
+    folder_fields = []
+    type_paths = tk.BooleanVar(win)
 
     def field(n, title, value="", folder=False, options=None):
         ttk.Label(panel, text=title).grid(row=n, column=0, sticky="w", padx=(0, 18), pady=4)
         if options is None:
-            entry = ttk.Entry(panel, width=47)
-            entry.insert(0, value)
+            text = tk.StringVar(panel, value)
+            entry = ttk.Entry(panel, width=47, textvariable=text)
+            # Tk stores only a Tcl name. Keep the variable alive with its field.
+            entry.field_text = text
         else:
             entry = ttk.Combobox(panel, values=options, state="readonly", width=42)
             entry.set(value)
         controls.append(entry)
         entry.grid(row=n, column=1, columnspan=1 if folder else 2, sticky="ew", pady=3)
         if folder:
+            folder_fields.append(entry)
             def select():
                 chosen = filedialog.askdirectory(parent=win, mustexist=True)
                 if chosen:
-                    entry.delete(0, "end")
-                    entry.insert(0, chosen)
+                    text.set(chosen)
+                    entry.xview_moveto(1.0)
             browse = ttk.Button(panel, text="Browse", command=select)
             browse.grid(row=n, column=2, sticky="e", padx=(8, 0))
             controls.append(browse)
@@ -147,30 +152,37 @@ def watch_editor(parent, refresh, first_run=""):
     name = field(2, "Schedule name")
     source = field(3, "Watch folder", folder=True)
     output = field(4, "Output folder", folder=True)
-    cadence = field(5, "Frequency", "Daily", options=["Daily", "Weekly", "Monthly", "Custom"])
+    path_toggle = ttk.Checkbutton(panel, text="Enter folder paths manually", variable=type_paths,
+                                  command=lambda: options_changed())
+    path_toggle.grid(row=5, column=1, columnspan=2, sticky="w", pady=(0, 5))
+    controls.append(path_toggle)
+    cadence = field(6, "Frequency", "Daily", options=["Daily", "Weekly", "Monthly", "Custom"])
     soon = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=5)
-    first = field(6, "First run (UTC)", first_run or soon.strftime("%Y-%m-%d %H:%M"))
-    every = field(7, "Custom interval (s)", "3600")
+    first = field(7, "First run (UTC)", first_run or soon.strftime("%Y-%m-%d %H:%M"))
+    every = field(8, "Custom interval (s)", "3600")
     ttk.Label(panel, text="YYYY-MM-DD HH:MM sets the time, weekday or day of month. Custom intervals start at completion.",
-              style="Muted.TLabel", wraplength=680).grid(row=8, columnspan=3, sticky="w", pady=(3, 8))
+              style="Muted.TLabel", wraplength=680).grid(row=9, columnspan=3, sticky="w", pady=(3, 8))
     warning = ""
     try:
         profiles = list_profiles()
     except Exception:
         profiles = []
         warning = "Saved destinations unavailable. Check Transfers."
-    destination = field(9, "After verification", options=["Keep locally"] + [
+    destination = field(10, "After verification", options=["Keep locally"] + [
         f"{protocol_label(p)}   •   {p['remote']}" for p in profiles])
     destination.current(0)
     chunked = tk.BooleanVar(win)
     chunks = ttk.Checkbutton(panel, text="Use 64 MiB upload checkpoints", variable=chunked)
-    chunks.grid(row=10, column=1, columnspan=2, sticky="w", pady=3)
+    chunks.grid(row=11, column=1, columnspan=2, sticky="w", pady=3)
     controls.append(chunks)
     status = ttk.Label(panel, text=warning or "A running scheduler is required. Configure destinations in Transfers.",
                        style="Muted.TLabel", wraplength=660)
-    status.grid(row=11, columnspan=3, sticky="w", pady=(4, 9))
+    status.grid(row=12, columnspan=3, sticky="w", pady=(4, 9))
 
     def options_changed(*_):
+        for entry in folder_fields:
+            entry.configure(state="normal" if type_paths.get() else "readonly")
+        destination.configure(state="readonly" if profiles else "disabled")
         every.configure(state="normal" if cadence.get() == "Custom" else "disabled")
         if destination.current() <= 0:
             chunked.set(False)
@@ -220,7 +232,7 @@ def watch_editor(parent, refresh, first_run=""):
         _run(win, lambda: schedule(build_parser().parse_args(args)), done)
 
     save = ttk.Button(panel, text="Review and enable", command=create, style="Accent.TButton")
-    save.grid(row=12, column=1, columnspan=2, sticky="e")
+    save.grid(row=13, column=1, columnspan=2, sticky="e")
     controls.append(save)
     name.focus_set()
     return win

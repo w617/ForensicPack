@@ -105,6 +105,39 @@ class TransferSession:
             self.status = "Unable to start the transfer worker."
 
 
+def standard_port(backend, mode):
+    if backend == "sftp":
+        return 22
+    if backend == "ftps" and mode == "implicit":
+        return 990
+    return 21
+
+
+def connection_options(values, overrides):
+    """Only take editable values for the selected protocol. Rebuild locked defaults."""
+    backend = values["backend"]
+    options = {key: values[key].strip() for key in ("name", "backend", "destination", "credential")}
+    options["bandwidth"] = int(values["bandwidth"]) if "bandwidth" in overrides else 0
+    if "bandwidth" in overrides and options["bandwidth"] <= 0:
+        raise ValueError("Enter a positive MiB/s limit or turn off Limit speed.")
+    options["retries"] = int(values["retries"])
+    if backend == "s3":
+        options.update(region=values["region"].strip(), aws_profile=values["aws_profile"].strip())
+        if "endpoint" in overrides:
+            options["endpoint"] = values["endpoint"].strip()
+            if not options["endpoint"]:
+                raise ValueError("Enter a custom HTTPS endpoint or turn off Custom endpoint.")
+    else:
+        mode = values["tls_mode"] if backend == "ftps" else None
+        options.update(host=values["host"].strip(), user=values["user"].strip(),
+                       port=int(values["port"]) if "port" in overrides else standard_port(backend, mode))
+        if backend == "sftp":
+            options["known_hosts"] = values["known_hosts"].strip()
+        if backend == "ftps":
+            options["tls_mode"] = mode
+    return options
+
+
 def edit_connection(parent, selected, refresh):
     win = tk.Toplevel(parent)
     win.title("Edit connection" if selected else "New connection")
@@ -116,13 +149,14 @@ def edit_connection(parent, selected, refresh):
     fields, entries = {}, {}
     defaults = dict(port=22, aws_profile="default", region="us-east-1", retries=2, bandwidth=0,
                     backend="sftp", tls_mode="explicit")
-    choices = {"backend": ("sftp", "s3", "ftps", "ftp"), "tls_mode": ("explicit", "implicit")}
+    choices = {"backend": ("sftp", "s3", "ftps", "ftp"), "tls_mode": ("explicit", "implicit"),
+               "retries": tuple(str(n) for n in range(6))}
     for i, (key, title) in enumerate((
             ("name", "Connection name"), ("backend", "Protocol"), ("destination", "Folder or bucket/prefix"),
             ("host", "Host"), ("tls_mode", "TLS mode"), ("port", "Port"), ("user", "SSH user"),
             ("known_hosts", "Known hosts file"),
-            ("region", "Region"), ("endpoint", "Custom HTTPS endpoint"), ("aws_profile", "AWS profile"),
-            ("credential", "Credential file"), ("bandwidth", "MiB/s limit (0 = unlimited)"),
+            ("region", "Region"), ("endpoint", "HTTPS endpoint"), ("aws_profile", "AWS profile"),
+            ("credential", "Credential file"), ("bandwidth", "Speed limit (MiB/s)"),
             ("retries", "Extra attempts (0–5)"))):
         var = fields[key] = tk.StringVar(win, str(existing.get(key, defaults.get(key, ""))))
         label = ttk.Label(frame, text=title)
@@ -132,7 +166,7 @@ def edit_connection(parent, selected, refresh):
             entry = ttk.Combobox(frame, textvariable=var, values=choices[key], state="readonly")
         else:
             entry = ttk.Entry(frame, textvariable=var, width=38)
-        if key == "name" and selected:
+        if key in ("credential", "known_hosts") or (key == "name" and selected):
             entry.configure(state="readonly")
         entry.grid(row=i, column=1, sticky="ew", pady=4)
         if key in ("known_hosts", "credential"):
@@ -147,12 +181,37 @@ def edit_connection(parent, selected, refresh):
     create = ttk.Button(frame, text="Create…", command=lambda: create_password_file(win, fields["credential"]),
                         width=8)
     create.grid(row=11, column=3, padx=(6, 0))
-    note = ttk.Label(frame, wraplength=530)
+    note = ttk.Label(frame, wraplength=630)
     note.grid(row=14, columnspan=4, sticky="w", pady=(8, 10))
     visibility = {"host": ("sftp", "ftp", "ftps"), "port": ("sftp", "ftp", "ftps"),
                   "user": ("sftp", "ftp", "ftps"), "known_hosts": ("sftp",), "tls_mode": ("ftps",),
                   "region": ("s3",), "endpoint": ("s3",), "aws_profile": ("s3",)}
+    custom = {}
     last = None
+
+    def toggle(key, focus=True):
+        entry = entries[key][1]
+        active = custom[key].get()
+        if not active:
+            default = {"port": standard_port(fields["backend"].get(), fields["tls_mode"].get()),
+                       "endpoint": "", "bandwidth": "Unlimited"}[key]
+            fields[key].set(str(default))
+        elif key == "bandwidth" and fields[key].get() == "Unlimited":
+            fields[key].set("")
+        entry.configure(state="normal" if active else "disabled")
+        if focus and active:
+            entry.focus_set()
+            entry.selection_range(0, "end")
+
+    port_default = standard_port(fields["backend"].get(), fields["tls_mode"].get())
+    for key, label, enabled in (("port", "Custom port", existing.get("port", port_default) != port_default),
+                                ("endpoint", "Custom endpoint", bool(existing.get("endpoint"))),
+                                ("bandwidth", "Limit speed", bool(existing.get("bandwidth")))):
+        custom[key] = tk.BooleanVar(win, enabled)
+        check = ttk.Checkbutton(frame, text=label, variable=custom[key], command=lambda k=key: toggle(k))
+        check.grid(row=entries[key][1].grid_info()["row"], column=2, columnspan=2, sticky="w", padx=(8, 0))
+        entries[key] = (*entries[key][:2], check)
+        toggle(key, focus=False)
 
     def protocol(*_):
         nonlocal last
@@ -160,9 +219,11 @@ def edit_connection(parent, selected, refresh):
         if last and last != (backend, mode):
             if last[0] != backend:
                 fields["credential"].set("")
-            if backend != "s3":
-                port = 22 if backend == "sftp" else 990 if backend == "ftps" and mode == "implicit" else 21
-                fields["port"].set(str(port))
+                fields["known_hosts"].set("")
+                custom["port"].set(False)
+                custom["endpoint"].set(False)
+                toggle("endpoint", focus=False)
+            toggle("port", focus=False)
         last = (backend, mode)
         for key, protocols in visibility.items():
             for widget in entries[key]:
@@ -187,12 +248,9 @@ def edit_connection(parent, selected, refresh):
 
     def save():
         backend = fields["backend"].get()
-        options = {key: value.get().strip() for key, value in fields.items()
-                   if key not in visibility or backend in visibility[key]}
         try:
-            for key in ("port", "bandwidth", "retries"):
-                if key in options:
-                    options[key] = int(options[key])
+            options = connection_options({k: var.get() for k, var in fields.items()},
+                                         {k for k, var in custom.items() if var.get()})
             if backend == "ftp":
                 if not confirm_ftp(win, options, "Save this unencrypted connection?"):
                     return
@@ -310,7 +368,8 @@ class TransfersWindow(ttk.Frame):
         self.next.pack(side="left")
         self.send = ttk.Button(search, text="Send package", style="Accent.TButton", command=lambda: self.run("send"))
         self.send.pack(side="right")
-        ttk.Checkbutton(search, text="64 MiB chunks", variable=self.chunked).pack(side="right", padx=8)
+        self.chunks = ttk.Checkbutton(search, text="64 MiB chunks", variable=self.chunked)
+        self.chunks.pack(side="right", padx=8)
         self.packages = table(packages, [("Case ID", 118), ("Evidence", 188), ("Item ID", 110),
                                          ("Created (UTC)", 164), ("Last check", 112)])
         controls = ttk.Frame(history)
@@ -394,7 +453,8 @@ class TransfersWindow(ttk.Frame):
         ready = ready and self.available
         self.test.configure(state="normal" if ready else "disabled")
         eligible = self.eligible.intersection(self.packages.selection())
-        self.send.configure(state="normal" if ready and eligible else "disabled")
+        for button in (self.send, self.chunks):
+            button.configure(state="normal" if ready and eligible else "disabled")
         choice = self.history.selection()
         record = self.attempts.get(choice[0]) if choice else None
         for operation, button in self.actions.items():

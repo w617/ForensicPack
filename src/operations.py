@@ -142,6 +142,43 @@ LABELS = {"hot": "Hot folder | media ID", "warm": "Warm folder | media ID", "col
           "watch": "Watch folder | output", "run": "Run ID", "media": "Media ID", "days": "Minimum age (days)"}
 
 
+def inactive_fields(command, values):
+    """Use the same action rules for editability and for the arguments sent to the worker."""
+    action = values.get("action")
+    inactive = set()
+    if command == "schedule":
+        if values.get("cadence", "custom") != "custom":
+            inactive.add("every")
+        if action == "watch" and not values.get("upload_profile"):
+            inactive.add("chunked")
+        # A calendar shortcut starts with UTC populated. Clearing it unlocks delay.
+        when = values.get("at_utc", "").strip()
+        delay = values.get("delay", "").strip()
+        if when and not delay:
+            inactive.add("delay")
+        elif delay and not when:
+            inactive.add("at_utc")
+    elif command == "scheduler-service" and action != "register":
+        inactive.add("apply")
+    elif command == "tape-library":
+        if action != "load":
+            inactive.update(("drive", "slot", "barcode"))
+        if action not in ("load", "reconcile"):
+            inactive.add("exclusive_control")
+    elif command == "lab-policy":
+        if action not in ("initialize", "enroll", "rotate", "revoke"):
+            inactive.update(("admin_key", "admin_public", "reason"))
+        if action != "status":
+            inactive.add("expected_head")
+        if action not in ("enroll", "rotate", "revoke"):
+            inactive.add("station")
+        if action not in ("enroll", "rotate"):
+            inactive.add("station_key")
+    elif command == "lab-succession" and action not in ("rotate-admin", "recover-admin"):
+        inactive.add("successor_key")
+    return inactive
+
+
 def operations(parent, initial="storage-catalog", first_run="", receipt=None, *, preset=None):
     from gui_components import workflows
     dedicated = {"verify-delivery": workflows.verify_delivery, "chunk-recover": workflows.chunk_recover,
@@ -179,6 +216,25 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
 
     dialogs = {}
     destinations = {}
+    inputs = {}
+    pinned = {}
+
+    def update_fields(event=None, *_):
+        if selector.instate(["disabled"]):
+            return
+        inactive = inactive_fields(selector.get(), {a.dest: get() for a, get in fields})
+        for key, (widget, pickers) in inputs.items():
+            if key in pinned:
+                continue
+            locked = key in inactive or (key == "upload_profile" and not destinations)
+            if isinstance(widget, ttk.Checkbutton):
+                # A permission for one action must not carry over to a different action.
+                if locked or (key == "exclusive_control" and getattr(event, "widget", None) is inputs["action"][0]):
+                    widget.setvar(str(widget.cget("variable")), False)
+            state = "readonly" if isinstance(widget, ttk.Combobox) else "normal"
+            widget.configure(state="disabled" if locked else state)
+            for picker in pickers:
+                picker.configure(state="disabled" if locked else "normal")
 
     def open_form(key, opener, settings):
         dialog = dialogs.get(key)
@@ -191,6 +247,8 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
     def render(event=None, action="watch"):
         fields.clear()
         destinations.clear()
+        inputs.clear()
+        pinned.clear()
         for widget in form.winfo_children():
             widget.destroy()
         command = selector.get()
@@ -241,12 +299,13 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             elif action == "reports":
                 visible.add("name")
             description.configure(text="* Required   •   First run YYYY-MM-DD HH:MM UTC or delay in seconds. "
+                                  "Clear one to edit the other. "
                                   "Interval applies to custom frequency only. One run ID per line. "
                                   "Single uploads pause after one attempt. Stop all runners before acknowledging a crash.")
             if action == "watch":
                 description.configure(text="Use NAME.ready.json beside each case folder. Choose a saved destination to upload "
                                       "verified packages or leave it blank for local packaging. First run YYYY-MM-DD HH:MM UTC. "
-                                      "Interval applies to custom frequency only.")
+                                      "Clear the first run to use a delay. Interval applies to custom frequency only.")
             if action == "check-in":
                 description.configure(text="Select a protected JSON lab profile. Allow scrub opts in to one "
                                       "administrator-signed integrity check per contact. Failures pause the job.")
@@ -276,6 +335,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
             if a.required or a.dest in required:
                 label += " *"
             ttk.Label(form, text=label).grid(row=row, column=offset, sticky="w", padx=(16 if side else 5, 5))
+            buttons = []
             if a.nargs == 0:
                 var = tk.BooleanVar(form)
                 widget = ttk.Checkbutton(form, variable=var)
@@ -288,6 +348,7 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                     status.configure(text="Saved destinations unavailable. Check Transfers.")
                 widget = ttk.Combobox(form, state="readonly", values=["", *destinations])
                 getter = widget.get
+                widget.bind("<<ComboboxSelected>>", update_fields)
             elif isinstance(a, argparse._AppendAction):
                 widget = tk.Text(form, height=2, width=40)
                 getter = lambda w=widget: w.get("1.0", "end-1c")
@@ -300,10 +361,11 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                     widget.bind("<<ComboboxSelected>>", lambda e: render(action=e.widget.get()))
                 elif scheduled and a.dest == "cadence":
                     widget.set("custom")
+                    widget.bind("<<ComboboxSelected>>", update_fields)
+                elif a.dest == "action":
+                    widget.bind("<<ComboboxSelected>>", update_fields)
             else:
                 var = tk.StringVar(form)
-                if receipt and selector.get() == initial and a.dest in ("run", "remote", "transfer_id"):
-                    var.set(receipt["id" if a.dest == "transfer_id" else a.dest])
                 if scheduled and a.dest == "at_utc":
                     var.set(first_run)
                 if scheduled and a.dest == "every":
@@ -319,8 +381,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                             path = p(parent=win)
                             if path:
                                 v.set(path)
-                        ttk.Button(form, text=title, command=choose, width=6 if second_column else 9).grid(
-                            row=row, column=col)
+                        picker = ttk.Button(form, text=title, command=choose, width=6 if second_column else 9)
+                        picker.grid(row=row, column=col)
+                        buttons.append(picker)
             if selector.get() == initial and preset and a.dest in preset:
                 proposed = preset[a.dest]
                 if isinstance(widget, ttk.Checkbutton):
@@ -332,22 +395,32 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                         widget.set(proposed)
                 elif isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox):
                     var.set(proposed)
+            if receipt and command == initial and a.dest in ("run", "remote", "transfer_id"):
+                pinned[a.dest] = receipt["id" if a.dest == "transfer_id" else a.dest]
+                var.set(pinned[a.dest])
+                widget.configure(state="readonly")
+            if scheduled and a.dest in ("at_utc", "delay"):
+                var.trace_add("write", update_fields)
             widget.grid(row=row, column=1 + offset, sticky="ew", pady=2)
+            inputs[a.dest] = (widget, buttons)
             fields.append((a, getter))
+        update_fields()
 
     def start():
         try:
-            values = [(a, get()) for a, get in fields]
+            params = {a.dest: get() for a, get in fields}
+            params.update(pinned)
+            inactive = inactive_fields(selector.get(), params)
+            values = [(a, params[a.dest]) for a, _ in fields if a.dest not in inactive]
             destination = None
             if selector.get() == "schedule":
-                params = {a.dest: v for a, v in values}
                 action = params["action"]
+                if params.get("at_utc", "").strip() and params.get("delay", "").strip():
+                    raise ValueError("Choose either a first run in UTC or a delay.")
                 required = SCHEDULE_FIELDS.get(action, set()) - OPTIONAL_SCHEDULE_FIELDS
                 for a, value in values:
                     if (a.dest in required or (a.dest == "name" and action != "reports")) and not value.strip():
                         raise ValueError(f"Enter {a.dest}")
-                if params.get("cadence", "custom") != "custom":
-                    values = [(a, v) for a, v in values if a.dest != "every"]
                 if params.get("upload_profile"):
                     destination = destinations.get(params["upload_profile"])
                     if not destination:
@@ -368,7 +441,12 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
 
     button = ttk.Button(bar, text="Review and run", command=start)
     button.pack(side="right")
-    win.bind("<Destroy>", lambda e: fields.clear() if e.widget is win else None)
+    def clear(event):
+        if event.widget is win:
+            fields.clear()
+            inputs.clear()
+
+    win.bind("<Destroy>", clear)
     selector.bind("<<ComboboxSelected>>", render)
     render(action=(preset or {}).get("action", "watch"))
     return win

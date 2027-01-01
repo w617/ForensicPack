@@ -117,4 +117,5 @@ jobs:
           xvfb-run -a -s "-screen 0 1680x1050x24 -nolisten tcp" python -m pytest -q \
             test_workspace.py test_gui_components.py test_intake_layout.py test_evidence_browser.py \
             test_performance_chart.py test_enterprise.py test_transfer_profiles.py test_transfers_window.py \
-            test_scheduler_window.py test_schedule_calendar.py test_operations.py test_scheduled_delivery.py
+            test_scheduler_window.py test_schedule_calendar.py test_operations.py test_scheduled_delivery.py \
+            test_pack_field_states.py test_operation_field_states.py

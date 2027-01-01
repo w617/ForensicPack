@@ -6,6 +6,7 @@ import sys
 import threading
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -57,6 +58,17 @@ from gui_state import (
 )
 
 
+@dataclass(frozen=True)
+class _PackFields:
+    writing: bool
+    skip_existing: bool
+    seven_zip: bool
+    split_size: bool
+    hashing: bool
+    verification_temp: bool
+    source_deletion: bool
+
+
 class ForensicPackApp(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -77,6 +89,7 @@ class ForensicPackApp(tk.Tk):
         self._queue_filter = "All"
         self._queue_filter_buttons: dict[str, tk.Button] = {}
         self._mutable_bindings: list[WidgetStateBinding] = []
+        self._controls_locked = False
         self._run_started_at: float | None = None
         self._last_elapsed_seconds = 0.0
         self._current_phase = "idle"
@@ -284,12 +297,17 @@ class ForensicPackApp(tk.Tk):
         )
 
     def _set_mutable_controls_enabled(self, enabled: bool) -> None:
+        self._controls_locked = not enabled
         apply_widget_bindings(self._mutable_bindings, enabled=enabled)
         for role, (button, _, _) in self._path_recent_menus.items():
             if enabled:
                 self._refresh_recent_path_menu(role)
             else:
                 button.configure(state="disabled")
+        if enabled:
+            self._apply_mode_state()
+        else:
+            self._mask_password()
 
     def _card(self, parent, title):
         outer = ttk.Frame(parent, style="Card.TFrame")
@@ -301,7 +319,9 @@ class ForensicPackApp(tk.Tk):
         return inner
 
     def _current_run_mode(self) -> str:
-        return getattr(self, "_run_mode_var", tk.StringVar(value=str(self._settings.get("run_mode", "pack")))).get()
+        if hasattr(self, "_run_mode_var"):
+            return self._run_mode_var.get()
+        return str(self._settings.get("run_mode", "pack"))
 
     def _choose_source_path(self) -> str:
         if self._current_run_mode() == "verify":
@@ -360,7 +380,7 @@ class ForensicPackApp(tk.Tk):
             widget.drop_target_register(DND_FILES)
 
             def receive(event):
-                if self._thread is not None and self._thread.is_alive():
+                if self._controls_locked or (self._thread is not None and self._thread.is_alive()):
                     return REFUSE_DROP
                 try:
                     values = tuple(self.tk.splitlist(event.data))
@@ -548,6 +568,7 @@ class ForensicPackApp(tk.Tk):
         skip_row.pack(fill="x", pady=(4, 0))
         self._skip_existing_cb = tk.Checkbutton(skip_row, text="Skip existing archives only if they verify cleanly", variable=self._skip_existing_var, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
         self._skip_existing_cb.pack(side="left")
+        self._skip_existing_cb.configure(command=self._refresh_pack_fields)
         self._help_btn(skip_row, "Skip Existing Archives", "When enabled, ForensicPack verifies an existing output archive first. If verification passes, that item is skipped instead of repacked.")
         self._register_mutable(self._skip_existing_cb)
         selector_row = tk.Frame(inner, bg=theme.BG2)
@@ -592,6 +613,8 @@ class ForensicPackApp(tk.Tk):
         self._status_var.set(f"Preset applied: {self._preset_var.get()}")
 
     def _apply_settings_to_controls(self, settings: dict[str, object]) -> None:
+        if self._controls_locked:
+            return
         self._run_mode_var.set(str(settings.get("run_mode", "pack")))
         self._fmt_var.set(str(settings.get("archive_fmt", ARCHIVE_FORMATS[0])))
         self._level_var.set(str(settings.get("compress_level_label", "Normal (5)")))
@@ -611,12 +634,13 @@ class ForensicPackApp(tk.Tk):
         self._hash_threads_var.set(int(settings.get("hash_threads", 4)))
         self._state_db_var.set(str(settings.get("state_db_path", "")))
         self._verify_temp_var.set(str(settings.get("verify_temp_dir", "")))
+        self._use_metadata_var.set(bool(settings.get("use_metadata", False)))
+        for label, var in self._meta_vars.items():
+            var.set(str(settings.get("metadata_" + label.lower().replace(" ", "_"), "")))
         selected_hashes = {str(value) for value in settings.get("hash_algorithms", ["SHA256"])}
         for alg, var in self._hash_vars.items():
             var.set(alg in selected_hashes)
         self._preset_var.set(str(settings.get("selected_preset", "Custom")))
-        self._refresh_archive_hash_option_state()
-        self._on_format_changed()
         self._apply_mode_state()
 
     def _on_mode_changed(self, _event=None) -> None:
@@ -625,6 +649,8 @@ class ForensicPackApp(tk.Tk):
         self._apply_mode_state()
 
     def _apply_mode_state(self) -> None:
+        if self._controls_locked:
+            return
         mode = self._current_run_mode()
         is_verify = mode == "verify"
         self._path_labels["source"].config(text="Archive or folder" if is_verify else "Source folder")
@@ -641,20 +667,20 @@ class ForensicPackApp(tk.Tk):
         self._start_btn.config(text="Start Verification" if is_verify else "Start Processing")
         pack_state = "disabled" if is_verify else "normal"
         readonly_state = "disabled" if is_verify else "readonly"
-        for widget in [self._delete_cb, self._skip_existing_cb, self._select_items_btn, self._clear_selection_btn, self._intake_btn]:
+        for widget in (self._metadata_cb, self._select_items_btn, self._clear_selection_btn):
             self._set_widget_state(widget, pack_state)
-        for widget, state in [(self._format_cb, readonly_state), (self._level_cb, readonly_state), (self._split_entry, pack_state)]:
-            self._set_widget_state(widget, state)
+        self._set_widget_state(self._format_cb, readonly_state)
         for widget, default_state in getattr(self, "_verify_disabled_widgets", []):
             self._set_widget_state(widget, "disabled" if is_verify else default_state)
         if is_verify:
-            self._split_enabled.set(False)
-            self._delete_src_var.set(False)
             self._use_metadata_var.set(False)
         self._on_format_changed()
         self._on_metadata_toggle()
 
     def _reset_saved_settings(self):
+        if self._controls_locked:
+            messagebox.showinfo("Session Running", "Finish the active session before resetting settings.")
+            return
         if not messagebox.askyesno("Reset Saved Settings", "Clear persisted GUI settings and blank Source/Output fields?"):
             return
         settings_file = settings_path()
@@ -665,6 +691,8 @@ class ForensicPackApp(tk.Tk):
             messagebox.showerror("Reset Failed", f"Could not remove settings file:\n{exc}")
             return
         self._settings = load_gui_settings(path=settings_file)
+        self._pw_var.set("")
+        self._mask_password()
         self._src_var.set("")
         self._dst_var.set("")
         self._selected_item_names = None
@@ -886,8 +914,6 @@ class ForensicPackApp(tk.Tk):
         self._metadata_cb = tk.Checkbutton(inner, text="Enable forensic reporting metadata", variable=self._use_metadata_var, command=self._on_metadata_toggle, bg=theme.BG2, fg=theme.ACCENT, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=(design.FACE, 10, "bold"), cursor="hand2")
         self._metadata_cb.pack(anchor="w", pady=(0, 8))
         self._register_mutable(self._metadata_cb)
-        if hasattr(self, "_verify_disabled_widgets"):
-            self._verify_disabled_widgets.append((self._metadata_cb, "normal"))
         self._meta_fields_frame = tk.Frame(inner, bg=theme.BG2)
         self._meta_fields_frame.pack(fill="x")
         self._meta_vars = {
@@ -906,7 +932,8 @@ class ForensicPackApp(tk.Tk):
         self._on_metadata_toggle()
 
     def _on_metadata_toggle(self):
-        state = "normal" if self._use_metadata_var.get() else "disabled"
+        enabled = not self._controls_locked and self._current_run_mode() == "pack" and self._use_metadata_var.get()
+        state = "normal" if enabled else "disabled"
         for child in self._meta_fields_frame.winfo_children():
             for widget in child.winfo_children():
                 if isinstance(widget, (tk.Entry, tk.Label)):
@@ -956,18 +983,16 @@ class ForensicPackApp(tk.Tk):
         self._split_cb = tk.Checkbutton(split_row, text="Split Archive (7z only):", variable=self._split_enabled, command=self._on_split_toggle, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
         self._split_cb.pack(side="left")
         self._register_mutable(self._split_cb)
-        self._verify_disabled_widgets.append((self._split_cb, "normal"))
         self._split_size_var = tk.StringVar(value=str(self._settings.get("split_size_str", "4")))
         self._split_entry = tk.Entry(split_row, textvariable=self._split_size_var, bg=theme.BG3, fg=theme.WHITE, insertbackground=theme.WHITE, relief="flat", font=FONT_MAIN, width=6, highlightthickness=1, highlightbackground=theme.BORDER, highlightcolor=theme.ACCENT, state="disabled", disabledbackground=theme.BG3, disabledforeground=theme.FG2)
         self._split_entry.pack(side="left", padx=(6, 0))
         self._register_mutable(self._split_entry)
-        self._verify_disabled_widgets.append((self._split_entry, "normal"))
         tk.Label(split_row, text="GB", fg=theme.FG2, bg=theme.BG2, font=FONT_MAIN).pack(side="left", padx=4)
         self._help_btn(split_row, "Split Archive Policy", "Automatically segments large evidence collections into fixed-size volumes (e.g., 4GB for FAT32 compatibility or DVD storage).")
 
         row3 = tk.Frame(inner, bg=theme.BG2)
         row3.pack(fill="x", pady=3)
-        tk.Label(row3, text="Concurrent Jobs:", width=18, anchor="w", fg=theme.FG, bg=theme.BG2, font=FONT_MAIN).pack(side="left")
+        tk.Label(row3, text="Max concurrent jobs:", width=18, anchor="w", fg=theme.FG, bg=theme.BG2, font=FONT_MAIN).pack(side="left")
         self._threads_var = tk.IntVar(value=int(self._settings.get("threads", 4)))
         self._threads_spin = tk.Spinbox(row3, from_=1, to=16, textvariable=self._threads_var, bg=theme.BG3, fg=theme.WHITE, width=5, relief="flat", font=FONT_MAIN, buttonbackground=theme.BG3)
         self._threads_spin.pack(side="left")
@@ -978,7 +1003,7 @@ class ForensicPackApp(tk.Tk):
         self._auto_threads_cb.pack(side="left", padx=(8, 0))
         self._register_mutable(self._auto_threads_cb)
         self._verify_disabled_widgets.append((self._auto_threads_cb, "normal"))
-        self._help_btn(row3, "Concurrency Policy", "'Fixed' processes specified cases simultaneously. 'Auto' intelligently throttles based on file sizes to prevent I/O bottlenecks and disk thrashing.")
+        self._help_btn(row3, "Concurrency Policy", "Auto can reduce concurrency based on storage layout. The job limit still applies.")
 
         hash_threads_row = tk.Frame(inner, bg=theme.BG2)
         hash_threads_row.pack(fill="x", pady=3)
@@ -987,7 +1012,6 @@ class ForensicPackApp(tk.Tk):
         self._hash_threads_spin = tk.Spinbox(hash_threads_row, from_=1, to=32, textvariable=self._hash_threads_var, bg=theme.BG3, fg=theme.WHITE, width=5, relief="flat", font=FONT_MAIN, buttonbackground=theme.BG3)
         self._hash_threads_spin.pack(side="left")
         self._register_mutable(self._hash_threads_spin)
-        self._verify_disabled_widgets.append((self._hash_threads_spin, "normal"))
         tk.Label(hash_threads_row, text="threads used for parallel file hashing inside each job", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10)).pack(side="left", padx=(8, 0))
         self._help_btn(hash_threads_row, "Hashing Parallelism", "Controls internal parallelism of the manifest engine. Allows the tool to read and hash multiple files in parallel before writing the manifest.")
 
@@ -998,12 +1022,10 @@ class ForensicPackApp(tk.Tk):
         self._pw_entry = tk.Entry(pw_row, textvariable=self._pw_var, show="*", bg=theme.BG3, fg=theme.WHITE, insertbackground=theme.WHITE, relief="flat", font=FONT_MAIN, highlightthickness=1, highlightbackground=theme.BORDER, highlightcolor=theme.ACCENT)
         self._pw_entry.pack(side="left", fill="x", expand=True)
         self._register_mutable(self._pw_entry)
-        self._verify_disabled_widgets.append((self._pw_entry, "normal"))
         self._show_pw = tk.BooleanVar(value=False)
         self._show_pw_cb = tk.Checkbutton(pw_row, text="Show", variable=self._show_pw, command=lambda: self._pw_entry.config(show="" if self._show_pw.get() else "*"), bg=theme.BG2, fg=theme.FG2, activebackground=theme.BG2, selectcolor=theme.BG3, font=(design.FACE, 10), cursor="hand2")
         self._show_pw_cb.pack(side="left", padx=6)
         self._register_mutable(self._show_pw_cb)
-        self._verify_disabled_widgets.append((self._show_pw_cb, "normal"))
         self._help_btn(pw_row, "Password")
 
         flags_row = tk.Frame(inner, bg=theme.BG2)
@@ -1028,8 +1050,12 @@ class ForensicPackApp(tk.Tk):
             cb.pack(side="left", padx=(0, 8))
             if text == "Skip Archive Hash":
                 self._skip_archive_hash_cb = cb
+            elif text == "Embed Manifest":
+                self._embed_manifest_cb = cb
+            if text in {"Resume", "Dry Run", "Skip Archive Hash"}:
+                cb.configure(command=self._refresh_pack_fields)
             self._register_mutable(cb)
-            if text in {"Resume", "Dry Run", "Fast Scan", "Embed Manifest"}:
+            if text in {"Resume", "Dry Run", "Fast Scan"}:
                 self._verify_disabled_widgets.append((cb, "normal"))
             
             help_topics = {
@@ -1049,6 +1075,7 @@ class ForensicPackApp(tk.Tk):
         self._progress_interval_spin = tk.Spinbox(adv_row, from_=0, to=5000, textvariable=self._progress_interval_var, bg=theme.BG3, fg=theme.WHITE, width=7, relief="flat", font=FONT_MAIN, buttonbackground=theme.BG3)
         self._progress_interval_spin.pack(side="left")
         self._register_mutable(self._progress_interval_spin)
+        self._verify_disabled_widgets.append((self._progress_interval_spin, "normal"))
         self._help_btn(adv_row, "Progress Interval", "Throttles progress event updates to reduce UI overhead. Lower values update more frequently, higher values reduce noise.")
 
         temp_row = tk.Frame(inner, bg=theme.BG2)
@@ -1069,6 +1096,7 @@ class ForensicPackApp(tk.Tk):
         reset = tk.Button(temp_row, text="System", command=lambda: self._verify_temp_var.set(""))
         reset.pack(side="right")
         self._register_mutable(reset)
+        self._verify_temp_controls = (self._verify_temp_entry, browse, reset)
         self._help_btn(temp_row, "Verification temporary storage", "7z readback extracts into this folder. Leave blank for the system temporary folder. Space is checked and extraction can be cancelled.")
 
         db_row = tk.Frame(inner, bg=theme.BG2)
@@ -1083,14 +1111,57 @@ class ForensicPackApp(tk.Tk):
         self._browse_state_db_btn(db_row)
         self._help_btn(db_row, "State Database Path", "Choose where the SQLite resume database is stored. Leave default to place it in the output folder.")
         tk.Label(inner, text="Advanced policies can speed large runs but may change processing behavior.", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10), wraplength=420, justify="left").pack(anchor="w", pady=(6, 0))
-        self._refresh_archive_hash_option_state()
-        self._on_split_toggle()
+
+    def _mask_password(self):
+        self._show_pw.set(False)
+        self._pw_entry.configure(show="*")
+
+    def _pack_fields(self, algorithms: list[str]) -> _PackFields:
+        """Share availability rules between the widgets and the submitted job."""
+        pack = self._current_run_mode() == "pack"
+        writing = pack and not self._dry_run_var.get()
+        skip_existing = pack and not self._resume_var.get()
+        # Existing archives can be checked before a dry run, including encrypted volumes.
+        checking_existing = skip_existing and self._skip_existing_var.get()
+        seven_zip = (writing or checking_existing) and self._fmt_var.get() == "7z"
+        hashing = pack and bool(algorithms)
+        return _PackFields(
+            writing=writing,
+            skip_existing=skip_existing,
+            seven_zip=seven_zip,
+            split_size=seven_zip and self._split_enabled.get(),
+            hashing=hashing,
+            verification_temp=writing and seven_zip and hashing,
+            source_deletion=writing and hashing and not self._skip_archive_hash_var.get(),
+        )
+
+    def _refresh_pack_fields(self) -> None:
+        if self._controls_locked:
+            return
+        fields = self._pack_fields(self._selected_hash_algorithms())
+        if not fields.source_deletion:
+            self._delete_src_var.set(False)
+        if not fields.seven_zip:
+            self._mask_password()
+            if self._current_run_mode() != "pack" or self._fmt_var.get() != "7z":
+                self._pw_var.set("")
+                self._split_enabled.set(False)
+        self._level_cb.configure(state="readonly" if fields.writing else "disabled")
+        for enabled, widgets in (
+            (fields.writing, (self._intake_btn, self._embed_manifest_cb)),
+            (fields.skip_existing, (self._skip_existing_cb,)),
+            (fields.seven_zip, (self._split_cb, self._pw_entry, self._show_pw_cb)),
+            (fields.split_size, (self._split_entry,)),
+            (fields.hashing, (self._hash_threads_spin,)),
+            (fields.writing and fields.hashing, (self._skip_archive_hash_cb,)),
+            (fields.verification_temp, self._verify_temp_controls),
+            (fields.source_deletion, (self._delete_cb,)),
+        ):
+            for widget in widgets:
+                widget.configure(state="normal" if enabled else "disabled")
 
     def _on_split_toggle(self):
-        if self._fmt_var.get() != "7z":
-            self._split_entry.config(state="disabled")
-            return
-        self._split_entry.config(state="normal" if self._split_enabled.get() else "disabled")
+        self._refresh_pack_fields()
 
     def _on_format_changed(self, _event=None):
         from utils import SMART_ZIP_LABEL, ADAPTIVE_ZIP_LABEL
@@ -1102,10 +1173,7 @@ class ForensicPackApp(tk.Tk):
             ])
         if not is_zip and self._level_var.get() in (SMART_ZIP_LABEL, ADAPTIVE_ZIP_LABEL):
             self._level_var.set("Normal (5)")
-        if self._fmt_var.get() != "7z":
-            self._split_entry.config(state="disabled")
-        else:
-            self._on_split_toggle()
+        self._refresh_archive_hash_option_state()
 
     def _build_hash_panel(self, parent):
         inner = self._card(parent, "Hash Algorithms")
@@ -1142,20 +1210,14 @@ class ForensicPackApp(tk.Tk):
         tk.Label(verification_row, text="Member verification (SHA-256)", fg=theme.FG2, bg=theme.BG2).pack(side="left")
         self._help_btn(verification_row, "Member Verification")
         tk.Label(inner, text="Keep SHA-256 selected for member verification. Clearing all hashes disables source and member checks. Package checksums remain.", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
-        self._refresh_archive_hash_option_state()
 
     def _selected_hash_algorithms(self) -> list[str]:
         return [alg for alg, var in self._hash_vars.items() if var.get()]
 
     def _refresh_archive_hash_option_state(self) -> None:
-        if not hasattr(self, "_skip_archive_hash_var"):
-            return
-        has_hashes = bool(self._selected_hash_algorithms()) if hasattr(self, "_hash_vars") else False
-        if not has_hashes:
+        if not self._selected_hash_algorithms():
             self._skip_archive_hash_var.set(False)
-        if self._skip_archive_hash_cb is not None:
-            state = "normal" if has_hashes else "disabled"
-            self._skip_archive_hash_cb.config(state=state)
+        self._refresh_pack_fields()
 
     def _on_hash_selection_changed(self) -> None:
         self._refresh_archive_hash_option_state()
@@ -1789,6 +1851,7 @@ class ForensicPackApp(tk.Tk):
         self._delete_src_var.set(False)
         self._skip_existing_var.set(False)
         self._resume_var.set(False)
+        self._refresh_pack_fields()
         self._preset_var.set("Custom")
         dialog.destroy()
         messagebox.showinfo(
@@ -2113,31 +2176,36 @@ class ForensicPackApp(tk.Tk):
         case_metadata: dict[str, str] | None,
         selected_item_names: list[str] | None,
     ) -> JobConfig:
+        fields = self._pack_fields(algorithms)
+        pack = self._current_run_mode() == "pack"
+        temp = self._verify_temp_var.get().strip() if fields.verification_temp else ""
+        db = self._state_db_var.get().strip() if pack else ""
         return JobConfig(
             source_dir=Path(self._src_var.get().strip()),
             output_dir=Path(self._dst_var.get().strip()),
             archive_fmt=self._fmt_var.get(),
             compress_level_label=self._level_var.get(),
-            split_enabled=self._split_enabled.get(),
-            split_size_str=self._split_size_var.get(),
+            split_enabled=fields.split_size,
+            # Inactive volume sizes are part of existing packaging resume keys.
+            split_size_str=self._split_size_var.get() if pack else "",
             hash_algorithms=algorithms,
-            password=self._pw_var.get().strip() or None,
-            delete_source=self._delete_src_var.get(),
-            skip_existing=self._skip_existing_var.get(),
-            case_metadata=case_metadata,
-            threads=self._threads_var.get(),
+            password=(self._pw_var.get().strip() or None) if fields.seven_zip else None,
+            delete_source=fields.source_deletion and self._delete_src_var.get(),
+            skip_existing=fields.skip_existing and self._skip_existing_var.get(),
+            case_metadata=case_metadata if pack and self._use_metadata_var.get() else None,
+            threads=self._threads_var.get() if pack else 1,
             scan_mode="fast" if self._fast_scan_var.get() else "deterministic",
             archive_hash_mode="skip" if (not algorithms or self._skip_archive_hash_var.get()) else "always",
             thread_strategy="auto" if self._auto_threads_var.get() else "fixed",
-            progress_interval_ms=max(0, int(self._progress_interval_var.get())),
-            resume_enabled=self._resume_var.get(),
-            dry_run=self._dry_run_var.get(),
-            state_db_path=Path(self._state_db_var.get().strip()) if self._state_db_var.get().strip() else None,
-            verify_temp_dir=Path(self._verify_temp_var.get().strip()) if self._verify_temp_var.get().strip() else None,
+            progress_interval_ms=max(0, int(self._progress_interval_var.get())) if pack else 200,
+            resume_enabled=pack and self._resume_var.get(),
+            dry_run=pack and self._dry_run_var.get(),
+            state_db_path=Path(db) if db else None,
+            verify_temp_dir=Path(temp) if temp else None,
             report_json=self._report_json_var.get(),
             embed_manifest_in_archive=self._embed_manifest_in_archive_var.get(),
-            selected_item_names=selected_item_names,
-            hash_threads=max(1, int(self._hash_threads_var.get())),
+            selected_item_names=selected_item_names if pack else None,
+            hash_threads=max(1, int(self._hash_threads_var.get())) if fields.hashing else 1,
         )
 
     def _confirm_session_summary(self, config: JobConfig) -> bool:
@@ -2158,6 +2226,13 @@ class ForensicPackApp(tk.Tk):
         return True
 
     def _collect_settings_payload(self) -> dict[str, object]:
+        def saved_number(variable: tk.IntVar, fallback: int) -> int:
+            # A partially edited spinbox can become disabled before settings are saved.
+            try:
+                return variable.get()
+            except (tk.TclError, ValueError):
+                return fallback
+
         hashes = self._selected_hash_algorithms()
         recent_sources = push_recent_value(self._settings.get("recent_sources", []), self._src_var.get().strip())
         recent_outputs = push_recent_value(self._settings.get("recent_outputs", []), self._dst_var.get().strip())
@@ -2169,7 +2244,7 @@ class ForensicPackApp(tk.Tk):
             "archive_fmt": self._fmt_var.get(),
             "compress_level_label": self._level_var.get(),
             "hash_algorithms": hashes,
-            "threads": int(self._threads_var.get()),
+            "threads": saved_number(self._threads_var, 4),
             "auto_threads": bool(self._auto_threads_var.get()),
             "split_enabled": bool(self._split_enabled.get()),
             "split_size_str": self._split_size_var.get().strip(),
@@ -2180,12 +2255,12 @@ class ForensicPackApp(tk.Tk):
             "scan_mode": "fast" if self._fast_scan_var.get() else "deterministic",
             "archive_hash_mode": "skip" if (hashes and self._skip_archive_hash_var.get()) else "always",
             "thread_strategy": "auto" if self._auto_threads_var.get() else "fixed",
-            "progress_interval_ms": int(self._progress_interval_var.get()),
+            "progress_interval_ms": saved_number(self._progress_interval_var, 200),
             "state_db_path": self._state_db_var.get().strip(),
             "verify_temp_dir": self._verify_temp_var.get().strip(),
             "report_json": bool(self._report_json_var.get()),
             "embed_manifest_in_archive": bool(self._embed_manifest_in_archive_var.get()),
-            "hash_threads": max(1, int(self._hash_threads_var.get())),
+            "hash_threads": max(1, saved_number(self._hash_threads_var, 4)),
             "use_metadata": bool(self._use_metadata_var.get()),
             "metadata_examiner": self._meta_vars["Examiner"].get(),
             "metadata_case_id": self._meta_vars["Case ID"].get(),
@@ -2314,10 +2389,6 @@ class ForensicPackApp(tk.Tk):
         self._run_started_at = None
         if self._last_report_path:
             self._last_output_dir = self._dst_var.get().strip()
-        self._on_format_changed()
-        self._refresh_archive_hash_option_state()
-        self._on_metadata_toggle()
-        self._apply_mode_state()
         self._update_completion_summary_state()
         self._status_var.set("Ready")
         self._notify_completion()
