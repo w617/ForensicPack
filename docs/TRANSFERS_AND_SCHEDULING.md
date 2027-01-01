@@ -38,7 +38,14 @@ Use **Transfers** for saved connections. The existing dedicated rclone configura
 3. A completed upload must read back the remote bytes and verify them against the retained SHA-256 digests. Allow for the return traffic and temporary storage. The receiver stores archive objects under generated transfer IDs. Retain the sender's history database, manifests, receipts and recovery information.
 4. Select an attempt under **Recent transfers** and choose **Verify copy** or **Restore**. Restore publishes a new directory only after verification. Before **Resume**, stop all previous writers and inspect the interrupted attempt. For checkpointed transfers, export and protect a chunk index and its SHA-256 separately if independent recovery is required.
 
-**Interrupted upload.** The receiver may have accepted data before the local database recorded successful readback. Match the run and destination in the schedule report with the attempt in transfer history. If the match is ambiguous, leave the job paused for review. A missing chunk checkpoint prevents verification of that chunk. Resuming can write a replacement under a new object ID and leave the earlier object on the receiver. Record the affected transfer ID and review storage and retention requirements before any cleanup. A successful resume does not establish that only one copy exists.
+### Review an interrupted upload
+
+1. Stop the previous runner and confirm all associated writers, including rclone, have stopped. A helper can still be finishing a remote rename after the desktop exits. A temporary `.partial` file is not a verified object. Inspect the receiver and **Scheduler → Reports** before acknowledging a stopped job. Acknowledgement leaves the schedule paused.
+2. In the report for a failed or interrupted watched delivery, choose **Open transfer**. It matches the saved connection, destination, transfer ID, package run and manifest digest against recent history. It never sends anything. If there is no exact match, use the retained ID to review the records and leave the schedule paused.
+3. Use **Verify copy** for a read-only check. If the upload was incomplete, select its original send or resume attempt and choose **Resume** after review. The sender keeps the intended object ID and SHA-256 locally before writing a chunk. It reuses matching data, retries an absent object under the same ID and refuses a mismatch or ambiguous read failure. It records a verified checkpoint only after successful readback. Verification alone does not advance a pending checkpoint.
+4. Check the verified receipt and perform a test restore. Reconcile the marker and original schedule report separately. Resuming an upload never starts a schedule or erases the interruption from history.
+
+Older attempts may lack this linkage. A remote object written before the earlier client recorded its ID cannot be reliably associated after the fact. Retain the records, inventory the destination and resolve any unreferenced objects under the applicable retention policy. No automatic remote cleanup occurs.
 
 A verified copy records an integrity check at that time. It does not certify signer identity, custody, permanent retention or future availability.
 
@@ -46,7 +53,24 @@ A verified copy records an integrity check at that time. It does not certify sig
 
 Open **Scheduler → Schedule packaging**. Choose a new name. Use **Browse** to select a watch folder and a separate existing output directory. Enable **Enter folder paths manually** to type or paste paths. Select a frequency and the first run in UTC. Pick a future time within 365 days. A schedule keeps its UTC time when the local clock changes for daylight saving time.
 
-**Check protection before scheduling.** Watched folders produce an unsigned ZIP with SHA-256 verification and no archive password. FTPS and SFTP protect data during transport. The ZIP itself remains unencrypted at either end. If the package requires signing or archive encryption, use an appropriate manual workflow before transferring it.
+**Choose protection before scheduling.** Existing jobs keep their settings. The default is an unsigned ZIP with SHA-256 verification. Use the dedicated **Schedule packaging** dialog to select either protection or both. The generic Operations form and `watch-once` retain the ordinary ZIP workflow.
+
+| Selection | Package | What to retain |
+| --- | --- | --- |
+| Neither | ZIP with verified contents | Manifest and independently retained digest |
+| Encrypt archive (7z) | 7z with encrypted members and headers | Archive password in an approved protected store, manifest and digest |
+| Sign manifest | ZIP with detached manifest signature | Manifest, signature and independently trusted public key |
+| Both | Encrypted 7z and a signed manifest | Both sets of recovery material |
+
+**Encryption.** Select a standalone UTF-8 password file with one line of 12–128 printable characters and no surrounding whitespace. Use a strong, unique password. This file contains the actual archive password. It is separate from any rclone FTP password file. Keep a recoverable copy under your organization's key management procedures.
+
+**Signing.** Select an unencrypted RSA private PEM key of at least 2048 bits or EC private PEM key of at least 256 bits. Select the corresponding independently trusted PEM public key. Check its fingerprint separately. ForensicPack pins the public key and verifies the detached signature against it before delivery. This establishes key possession. Personal identity, certificate chain, revocation and trusted time require separate checks.
+
+Keep all three files outside the watched folder, output and application data. Use local files without links. Restrict access to the scheduler account. On Windows, review directory and file ACLs. On POSIX, use owner-only permissions such as `0600` for the private key and password. The public key must have no group or other write permissions. The local history database stores references, a signer fingerprint when applicable, and a separate salted scrypt password verifier for encryption. Protect the database and backups. A missing or altered credential that fails verification pauses the job. Review the change and register a new schedule.
+
+**Review and enable** shows the source, destination, UTC timing, archive protection, transport and available output space where measurable. Before claiming a new protected case the runner checks the output volume against an estimate based on logical file sizes and metadata. Allow extra space for temporary transfer staging and verification. This estimate does not reserve space or measure remote capacity.
+
+Only archive volumes or chunks go to the saved transfer destination. External manifests, signatures, history, case names, paths and receipts can contain readable metadata. Protect and retain these records separately. Supply the recipient with the exact manifest, detached signature if present and independently trusted verification material. Share the password separately through an approved channel. Never distribute the private signing key. FTPS and SFTP protect the transport. Archive encryption does not protect the FTP login or conceal all metadata.
 
 - Daily and weekly jobs retain the original UTC time. Monthly jobs use the selected day or the last available day in a shorter month, then return to the original day. Missed calendar slots are skipped after the next execution.
 - Select **Custom** to edit the interval. Custom intervals run 60 to 31,536,000 seconds after the previous completion.
@@ -82,9 +106,13 @@ python forensicpack.py transfer send --connection SecureArchive --run RUN_ID --c
 python forensicpack.py transfer check --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID
 python forensicpack.py transfer restore --connection SecureArchive --run RUN_ID --transfer-id TRANSFER_ID --output NEW_FOLDER
 python forensicpack.py schedule watch --name Training --watch INBOX OUTPUT --cadence daily --upload-profile SecureArchive --chunked
+python forensicpack.py schedule watch --name Protected --watch INBOX OUTPUT --cadence daily --archive-password-file /secure/archive.pass --signing-key /secure/private.pem --trusted-public-key /secure/trusted.pem
+python recipient_verify.py --manifest CASE.manifest.json --archive-dir DELIVERY --trusted-public-key /trusted/signer.pem --signature CASE.manifest.json.sig --ask-password
 ```
 
 Use `transfer resume` with the same connection, run and transfer ID only after reviewing the interrupted attempt and stopping prior writers. The command requires `--writers-stopped`. Every command that contacts a plaintext FTP connection requires `--allow-plaintext-ftp`. A watched upload takes that flag once when creating its schedule. The runner checks the saved approval on each attempt. Omit this flag for FTPS, SFTP and S3.
+
+The two schedule examples are alternatives. The protected example runs locally. Add `--upload-profile SecureArchive --chunked` to enable an explicit remote handoff. Substitute real paths to the retained files for verification. The verifier prompts for the archive password. Omit `--ask-password` for a signed ZIP. For unsigned archives use an independently trusted `--manifest-sha256` instead of the signature and key flags.
 
 ## Validate a new installation
 

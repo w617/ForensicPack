@@ -992,3 +992,43 @@ No workstation setup, production transfer, release or merge to main was performe
 - **Gap.** Listing a directory can succeed when the scheduled account cannot write or read back an object.
 - **Implementation.** Keep Test connection read-only. Add a separate opt-in write and restore check with a unique test path, existing connection validation and SHA-256 readback. Show the timestamp and exact profile tested. Invalidate results on profile changes and report any remaining test object.
 - **Acceptance.** Test a list-only account, denied readback, altered bytes, certificate failure and successful local server round trips. Only generated test data may be transmitted. Opening a page must never initiate network access.
+
+### M3.9 — Protected scheduled packages and interrupted delivery recovery (2026-12-31)
+
+[Implementation](https://github.com/w617/ForensicPack/compare/76a612c665b2abad442b0b8f359a7b4cdb8a1336...7a6f6ddf127984398454a36daadda1813ef6b236) on `dev/forensicpack-integrity` addresses the first two M3.8 priorities. See [Transfers and scheduled packaging](docs/TRANSFERS_AND_SCHEDULING.md) for credential handling, commands and recovery.
+
+**Operator workflow**
+
+- In **Scheduler → Schedule packaging**, select Encrypt archive (7z), Sign manifest, both or neither. Credential paths require Browse. Review the UTC time, source, destination, output space, archive and transport protection before enabling. Existing jobs and the generic Operations form retain their ordinary ZIP behavior. Keeping a job local requires no remote profile.
+- The encrypted writer uses the existing py7zr dependency, AES-256 and encrypted headers. It reads from the strict inventory. Member verification streams into hash sinks. The new path never puts the password in command arguments. Existing manual 7z and ZIP behavior remains available.
+- For signing, use a separate PEM private key and independently trusted public PEM key. Verify the detached signature and the expected public key fingerprint before handing off a package. Supported signing keys are RSA of at least 2048 bits and EC of at least 256 bits. A signature authenticates the key. It does not certify examiner identity, certificate validity or signing time.
+- Schedules reference external files. An additive SQLite table binds job settings and a salted scrypt password verifier. Protect the local database. A missing or changed key, changed password, invalid protection settings or inadequate estimated output space pauses the schedule for review. Keep originals, markers and protected credentials separate. No unattended downgrade to cleartext is allowed.
+- The transfer payload remains the archive volumes or chunks. Manifests, signatures, names, history and receipts can expose metadata locally. Preserve the exact external records and independently trusted verification material for recovery. Windows ACLs and operating system account access require local configuration.
+
+**Recovery and compatibility**
+
+- The scheduler links the transfer ID to the attempt in the same database transaction as the new upload record, before the first remote write. Managed records bind the package run, manifest digest, destination and connection fingerprint.
+- An additive pending-chunk table stores each planned object ID and digest before upload. Resume checks a pending object before writing. A match is reused. A confirmed missing object can be retried under its original ID. A mismatch or ambiguous failure stops recovery. A successful readback promotes the pending record to a verified checkpoint. Prior verified checkpoints are read back again. Whole-volume transfers also check an existing object before retry.
+- **Scheduler → Reports → Open transfer** locates an exact recent managed attempt for review. It does not automatically write, resume the schedule or clear the claim. Confirm all previous writers have stopped before a manual resume. No record is synthesized for untracked objects from older builds. Those require manual reconciliation. No remote cleanup was added.
+- Existing protected recovery checkpoints retain the original policy. New encrypted checkpoints retain the in-process writer selection for manual restart. Restart into a fresh location still requires a matching signing key and trust material when applicable. A post-commit recheck remains a reconciliation with a warning.
+
+**Reproduction and acceptance checks**
+
+- The M3.8 FTPS defect was reproduced against a loopback server before this change. This build tests an interruption after writing and before readback. Manual resume verified the original object without another STOR. An interruption before the first write reused the planned ID for the missing object. Regression tests also reject altered bytes, ambiguous read failures and changed credentials. The six Linux protocol checks use local test endpoints and the bundled helper.
+- On Debian 13 the downloaded desktop scheduled a signed, encrypted 7z with a disposable explicit FTPS receiver. The receiver signaled completion of its first write and the test stopped the desktop process. An initial inspection observed a temporary name before rclone finished renaming it. The repeated test waited for the helper to exit before inspecting the final object. Check, manual resume and restore completed with one remote object and no additional upload. The packaged recipient verified the restored archive members and signature. The source and ready marker remained intact.
+- A separate source test ran a signed, encrypted 65 MiB synthetic case against a disposable SFTP server on the Linux loopback interface. The sender process exited immediately before readback of the second object. Another tick sent nothing. After acknowledgement the schedule remained paused. Verify copy, manual resume, restore, archive verification and signature verification passed. Both object IDs, modification times and digests were unchanged. The source digest and readiness marker were retained.
+- The downloaded Linux archive and Debian package matched their SHA-256 sidecars. On Debian 13 the packaged scheduler produced a protected case. In a fresh recipient profile, the packaged verifier accepted the intact package and rejected a wrong password, a changed signature and an altered archive separately. It accepted the intact copy again. A changed password file paused the next due job. The generated password was absent from the retained sender files.
+- Local source subset on Linux passed 461 tests with 67 skipped and six upstream pyftpdlib deprecation warnings. The opt-in 65 MiB checkpoint test also passed. Ruff and Python compilation passed on the modified Python sources. Platform suites overlap. Do not sum their counts.
+
+[Development run 53072449571](https://github.com/w617/ForensicPack/actions/runs/53072449571) used application commit `7a6f6ddf127984398454a36daadda1813ef6b236`.
+
+| Runner | Passed | Skipped | Evidence |
+| --- | ---: | ---: | --- |
+| [Synthetic desktop](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849615) | 165 | 0 | Xvfb interaction tests and a capture of the protected schedule editor. |
+| [Ubuntu AMD64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849468) | 549 | 73 | Protected native case and standalone recipient verification before and after Debian extraction. Six additional protocol tests passed. |
+| [Windows AMD64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849112) | 608 | 14 | Portable protected scheduled run, native readback, existing independent verification and damage detection passed. |
+| [macOS ARM64](https://github.com/w617/ForensicPack/actions/runs/53072449571/job/164342849455) | 605 | 17 | Protected scheduled run, standalone recipient verification and existing damage detection passed. |
+
+The [Windows development artifact](https://github.com/w617/ForensicPack/actions/runs/53072449571/artifacts/18374398386) passed local sidecar and ZIP integrity checks. The inner `ForensicPack-dev-Windows-AMD64.zip` SHA-256 is `5b51dd127c326c0a77ccc32fddf7239ea7135a5f8b6fcd56a1ec4aeb34e498a5`. The portable executable's bundled rclone and license matched the folder build byte for byte.
+
+**Still open.** Test connection remains a read-only listing. A dedicated opt-in write and restore check with synthetic data remains the next priority. Before operational use, validate the workstation's scheduler identity, credential access, actual remote server, backup and restore procedures, and retention controls with disposable cases. No operating system task, live destination or production credential was configured. These are development builds. No main branch merge or public release.
