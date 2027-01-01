@@ -140,6 +140,37 @@ def test_no_data_and_failed_refresh(root, monkeypatch):
     assert dialog.report is None
 
 
+def test_current_status_meters_and_reported_first(root, monkeypatch):
+    import drive_review
+
+    values = report()
+    values["drives"].extend([
+        {"id": "unknown:source", "status": "unknown", "roles": ["source"]},
+        {"id": "linux:sdc", "status": "critical", "roles": [], "predict_failure": True},
+    ])
+    monkeypatch.setattr(drive_review, "snapshot", lambda: values)
+    dialog = open_drive_health(root)
+    dialog.geometry("820x540")
+    settle(dialog)
+    assert all(float(bar.place_info()["relwidth"]) == .25 for bar in dialog.meters.values())
+    assert dialog.tree.item("3", "text").strip() == "Critical"
+    assert "Preserve the source" in dialog.details.get("1.0", "end")
+    dialog.tree.selection_set("2")
+    dialog.tree.see("2")
+    root.update()
+    assert "independently" in dialog.details.get("1.0", "end")
+    dialog.tree.selection_set("0")
+    root.update()
+    readings = [dialog.smart.set(item, "value") for item in dialog.smart.get_children()]
+    assert readings[:3] == ["No", "39 °C", "0%"]
+    assert readings[3:] and all(value == "Unknown" for value in readings[3:])
+    values = {"drives": []}
+    dialog.scan.invoke()
+    settle(dialog)
+    assert all(not bar.winfo_manager() for bar in dialog.meters.values())
+    assert not dialog.smart.get_children() and not dialog.tree.get_children()
+
+
 def test_ignore_stale_results_and_close_in_flight(root, monkeypatch):
     import drive_review
     gate, started = threading.Event(), threading.Event()

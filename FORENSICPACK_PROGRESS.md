@@ -1126,3 +1126,15 @@ Local validation used Python 3.12 on Linux, Xvfb, disposable cases and simulated
 All four jobs passed in [development run 78](https://github.com/w617/ForensicPack/actions/runs/53154783497) for [7dd3f9d](https://github.com/w617/ForensicPack/commit/7dd3f9d492bf270f9db30c03d9c58a255c429f70). The Windows and macOS runners each passed 736 tests and skipped 35. Linux passed 681 and skipped 90. The separate desktop job passed 181 display tests and captured the native Drive Health Center with synthetic telemetry. All three packaged builds passed archive round trips, damage detection and encrypted, signed scheduled case readback. Linux also passed all 15 packaged transport and scheduler checks. GitHub Actions holds the development bundles and synthetic desktop captures.
 
 A separate Linux CLI check on storage with unresolved physical mapping returned unknown. The read-only review and the require-healthy packaging stop left both the destination and application profile absent. The default policy produced a ZIP with an independently verified 2 MiB payload and preserved the input digest and modification time. Build results do not establish hardware qualification.
+
+### M3.14 — Examiner desktop refresh (2027-01-01)
+
+Development branch only. The version and archive format are unchanged.
+
+- Dashboard and navigation use the same local icons, status symbols, and contrast-tested light and dark palettes. Drive health opens from the sidebar. The packaging shortcut still checks the chosen paths.
+- The integrity ring covers all runs matching the history search. Incomplete is a cross-cutting filter, so these runs appear once in the ring. The fraction rounds down to avoid reporting 100% for partial success. Free space refers to the app data volume. Expand the charts for live system activity.
+- Search with Ctrl+F or Cmd+F. The selected run shows original checks separately from later rechecks. Narrow windows keep those details inline. Copy manifest SHA-256 copies the selected stored digest on request.
+- The Packaging page previews the source, archive format and destination from the form without touching those paths. Session progress, elapsed time, estimated time remaining and finish time sit above the log. Performance settings expand from the footer.
+- Drive Health Center shows status proportions, role and selected device advisories with reported telemetry first. Missing readings stay unknown. No probe, preflight policy or evidence handling changed.
+
+Local validation used an isolated Linux desktop with synthetic cases and simulated drive telemetry. The capture script produced 18 views, including 1440×900 and 1040×640 dashboards, light mode and a deliberately damaged test package. The full run passed 773 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. Ruff, the medium-and-higher Bandit check of changed application modules, the eight synthetic installation checks and the Git whitespace check passed. Physical drives and native Windows and macOS rendering were not visually tested here.

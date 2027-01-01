@@ -33,10 +33,10 @@ def apply_ui_refresh(app_class) -> None:
 
     def card(self, parent, title):
         title_map = {
-            "Source & Destination": "1. Evidence & Destination",
-            "Basic Archive Setup": "2. Package Settings",
-            "Hash Algorithms": "3. Integrity",
-            "Case Metadata (Optional)": "Case Details (Optional)",
+            "Source & Destination": "1. Evidence and destination",
+            "Basic Archive Setup": "2. Package settings",
+            "Hash Algorithms": "3. Integrity checks",
+            "Case Metadata (Optional)": "4. Case details (optional)",
             "Advanced Runtime Policies": "Advanced Settings",
         }
         return original_card(self, parent, title_map.get(title, title))
@@ -127,10 +127,10 @@ def apply_ui_refresh(app_class) -> None:
         ctrl = tk.Frame(parent, bg=parent.cget("bg"))
         ctrl.pack(fill="x", pady=6)
         actions = tk.Frame(ctrl, bg=parent.cget("bg"))
-        actions.pack(anchor="w")
+        actions.pack(fill="x")
 
         def action_button(text, command):
-            button = ttk.Button(actions, text=text, command=command)
+            button = ttk.Button(actions, text=text, command=command, width=-1)
             button.pack(side="left", padx=(0, 6))
             return button
 
@@ -169,35 +169,34 @@ def apply_ui_refresh(app_class) -> None:
         self._clear_btn = more_btn
         self._save_log_btn = more_btn
 
-        stats = tk.Frame(ctrl, bg=parent.cget("bg"))
-        stats.pack(anchor="w", pady=(3, 0))
         self._status_var = tk.StringVar(value="Ready")
-        self._stats_var = tk.StringVar(value="Processed 0/0 | Phase: idle | Elapsed: 00:00 | ETA: --:--")
-        tk.Label(stats, textvariable=self._stats_var, fg=theme.FG2, bg=theme.BG, font=design.SMALL).pack(side="right")
-        tk.Label(stats, textvariable=self._status_var, fg=theme.FG2, bg=theme.BG, font=(design.FACE, 10, "bold")).pack(side="right", padx=(0, 12))
+        self._stats_var = tk.StringVar()
+
+        def toggle_performance():
+            panel = self._performance_panel
+            if panel.winfo_manager():
+                panel.pack_forget()
+            else:
+                panel.pack(fill="x")
+            update_toggle()
+
+        def update_toggle(*_):
+            panel = self._performance_panel
+            arrow = "▾" if panel.winfo_manager() else "▴"
+            self._performance_toggle.configure(text=f"Performance   {panel.mode.get()}   {arrow}")
+
+        self._performance_toggle = ttk.Button(actions, command=toggle_performance, width=-1, style="Quiet.TButton")
+        self._performance_toggle.pack(side="right")
+        self._performance_panel.mode.trace_add("write", update_toggle)
+        update_toggle()
 
     def build_ui(self):
         self.geometry(f"{min(1400, self.winfo_screenwidth()-30)}x{min(840, self.winfo_screenheight()-90)}")
         self.minsize(1040, 640)
 
         design.defaults(self)
-        title_frame = tk.Frame(self, bg=theme.BG2)
-        title_frame.pack(fill="x", side="top")
-        ttk.Button(title_frame, text="Menu", command=lambda: self.workspace.toggle_menu()).pack(
-            side="left", padx=(14, 10), pady=9)
-        tk.Label(title_frame, text="ForensicPack", font=(design.FACE, 15, "bold"),
-                 fg=theme.WHITE, bg=theme.BG2).pack(side="left")
-        tk.Label(title_frame, text=self.title().partition(" v")[2], font=design.SMALL,
-                 fg=theme.FG2, bg=theme.BG2).pack(side="left", padx=8)
-        self._theme_btn = ttk.Button(title_frame, text="Light mode" if theme.current_theme_name == "dark" else "Dark mode",
-                                     command=self._toggle_theme)
-        self._theme_btn.pack(side="right", padx=(6, 14))
-        ttk.Button(title_frame, text="Help (F1)", command=self._open_help).pack(side="right")
-        tk.Label(title_frame, text="Administrator" if self._is_elevated else "Standard user",
-                 font=design.SMALL, bg=theme.BG2, fg=theme.YELLOW if self._is_elevated else theme.FG2).pack(
-                     side="right", padx=16)
-
-        from gui_components.workspace import Workspace
+        from gui_components.workspace import Workspace, app_bar
+        app_bar(self)
         self.workspace = Workspace(self)
         package_host = self.workspace.package
         storage_bar = ttk.Frame(package_host)
@@ -207,16 +206,15 @@ def apply_ui_refresh(app_class) -> None:
         from drive_health_dialog import open_drive_health
         ttk.Button(storage_bar, text="Drive Health Center",
                    command=lambda: open_drive_health(self, packaging=True)).pack(side="right", padx=8)
-        ttk.Label(storage_bar, text="Reports and logs stay in the app data folder.",
-                  style="Muted.TLabel", wraplength=390, justify="left").pack(side="left", padx=16)
+        ttk.Label(storage_bar, text="Reports and logs stay in app data.",
+                  style="Muted.TLabel", wraplength=260, justify="left").pack(side="left", padx=16)
 
-        footer = tk.Frame(package_host, bg=theme.BG, bd=0, highlightthickness=1, highlightbackground=theme.BORDER)
+        footer = tk.Frame(package_host, bg=theme.BG, bd=0)
         footer.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
-        self._build_controls(footer)
         from gui_components.performance_panel import PerformancePanel
         self._performance_panel = PerformancePanel(
             footer, lambda msg: self._ui_queue.put(("log", (f"[{self._time()}] {msg}", theme.FG2))))
-        self._performance_panel.pack(fill="x")
+        self._build_controls(footer)
 
         self._paned = ttk.PanedWindow(package_host, orient=tk.HORIZONTAL)
         self._paned.pack(fill="both", expand=True, padx=16, pady=(10, 4))
@@ -230,7 +228,7 @@ def apply_ui_refresh(app_class) -> None:
         def first_size(event):
             if event.width >= 600:
                 self._paned.unbind("<Configure>", initial_size)
-                self._paned.sashpos(0, min(490, max(390, int(event.width * .44))))
+                self._paned.sashpos(0, min(490, max(365, int(event.width * .44))))
 
         initial_size = self._paned.bind("<Configure>", first_size, add="+")
         self._left_root = left

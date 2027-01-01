@@ -7,12 +7,13 @@ from collections import Counter
 from pathlib import Path
 from tkinter import ttk
 
-from gui_components.design import FACE, BODY, STRONG
+from gui_components.design import FACE, BODY, SMALL, STRONG
+from gui_components.icons import glyph
 from gui_components.themes import theme
 
 
 STATUS = ("critical", "warning", "unknown", "healthy")
-INVENTORY = (("status", "Status", 108), ("roles", "Role", 174), ("id", "Drive", 150),
+INVENTORY = (("status", "Status", 120), ("roles", "Role", 174), ("id", "Drive", 150),
              ("product", "Model", 185), ("bus", "Bus", 93), ("size", "Capacity", 121),
              ("temperature_c", "Temp.", 92), ("wear_percent", "Wear", 90))
 SMART = (
@@ -39,6 +40,11 @@ HISTORY = (("checked_at", "Checked (UTC)", 186), ("status", "Status", 98), ("tem
            ("uncorrectable_sectors", "Uncorrectable", 126), ("reallocated_sectors", "Reallocated", 116),
            ("media_errors", "Media errors", 115), ("power_on_hours", "Hours", 84))
 GUIDANCE = "Write blockers can hide telemetry. Unknown confirms neither drive health nor write protection."
+NEXT_STEP = {
+    "critical": "Preserve the source and review this drive before continuing.",
+    "warning": "Review these indicators before packaging.",
+    "unknown": "Confirm drive condition independently before relying on this result.",
+}
 
 
 def _status(row):
@@ -111,6 +117,17 @@ def summary(report):
     return "\n".join(lines)
 
 
+def _scroll(bar):
+    """Keep native scrollbars available only while content overflows."""
+    def update(first, last):
+        bar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            bar.grid_remove()
+        else:
+            bar.grid()
+    return update
+
+
 def _table(parent, columns):
     """A native, keyboard-navigable table with scrolling at larger system font sizes."""
     frame = ttk.Frame(parent)
@@ -122,11 +139,22 @@ def _table(parent, columns):
         tree.heading(key, text=label, anchor="w")
     vertical = ttk.Scrollbar(frame, command=tree.yview)
     horizontal = ttk.Scrollbar(frame, command=tree.xview, orient="horizontal")
-    tree.configure(xscrollcommand=horizontal.set, yscrollcommand=vertical.set)
+    tree.configure(xscrollcommand=_scroll(horizontal), yscrollcommand=_scroll(vertical))
     tree.grid(row=0, column=0, sticky="nsew")
     vertical.grid(row=0, column=1, sticky="ns")
     horizontal.grid(row=1, column=0, sticky="ew")
     return tree
+
+
+def _meter(parent, color):
+    """A proportional rail supplements the exact count and textual severity."""
+    box = tk.Frame(parent, bg=theme.BG2, padx=14, pady=10)
+    label = tk.Label(box, bg=theme.BG2, fg=color, font=(FACE, 13, "bold"), anchor="w", padx=0, pady=0)
+    label.pack(fill="x")
+    track = tk.Frame(box, height=4, bg=theme.BORDER)
+    track.pack(fill="x", pady=(9, 0))
+    fill = tk.Frame(track, bg=color)
+    return label, fill
 
 
 def open_drive_health(parent, *, packaging=False):
@@ -199,20 +227,22 @@ class DriveHealthCenter(tk.Toplevel):
         header = ttk.Frame(body)
         header.pack(fill="x")
         ttk.Label(header, text="Drive Health Center", style="Title.TLabel").pack(side="left")
+        tk.Label(header, text="READ ONLY", font=(FACE, 9, "bold"), fg=theme.ACCENT,
+                 bg=theme.get_color("TINT"), padx=9, pady=4).pack(side="left", padx=12)
         self.check = ttk.Button(header, text="Check packaging paths", style="Accent.TButton",
                                 command=lambda: self.refresh(True))
         self.check.pack(side="right")
         self.scan = ttk.Button(header, text="Refresh all drives", command=self.refresh)
         self.scan.pack(side="right", padx=8)
-        ttk.Label(body, text="Read only   •   " + GUIDANCE, style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
+        ttk.Label(body, text=GUIDANCE, style="Muted.TLabel").pack(anchor="w", pady=(3, 12))
         cards = ttk.Frame(body)
         cards.pack(fill="x")
         self.cards = {}
+        self.meters = {}
         for rank, (name, color) in enumerate(zip(STATUS, (theme.RED, theme.YELLOW, theme.FG2, theme.GREEN))):
             cards.columnconfigure(rank, weight=1, uniform="count")
-            label = tk.Label(cards, bg=theme.BG2, fg=color, font=(FACE, 13, "bold"), pady=11)
-            label.grid(column=rank, row=0, sticky="ew", padx=2)
-            self.cards[name] = label
+            self.cards[name], self.meters[name] = _meter(cards, color)
+            self.cards[name].master.grid(column=rank, row=0, sticky="ew", padx=(10 if rank else 0, 0))
         self.note = tk.StringVar(self)
         ttk.Label(body, textvariable=self.note, style="Heading.TLabel", anchor="w",
                   width=1).pack(fill="x", pady=(11, 6))
@@ -228,32 +258,41 @@ class DriveHealthCenter(tk.Toplevel):
         self.copy_text = ttk.Button(footer, text="Copy summary", command=self.copy_report)
         self.copy_text.pack(side="right")
 
-        sections = ttk.Panedwindow(body, orient="vertical")
+        sections = self.sections = ttk.Panedwindow(body, orient="vertical")
         sections.pack(fill="both", expand=True)
         self.tree = _table(sections, INVENTORY)
-        sections.add(self.tree.master, weight=2)
-        for key, _, _ in INVENTORY:
+        self.tree.configure(height=2, show="tree headings", displaycolumns=[key for key, *_ in INVENTORY[1:]])
+        self.tree.column("#0", width=INVENTORY[0][2], minwidth=INVENTORY[0][2], stretch=False)
+        self.tree.heading("#0", anchor="w", text="Status", command=lambda: self.sort("status"))
+        sections.add(self.tree.master, weight=0)
+        for key, _, _ in INVENTORY[1:]:
             self.tree.heading(key, command=lambda k=key: self.sort(k))
-        for name, card in self.cards.items():
-            self.tree.tag_configure(name, foreground=card.cget("fg"))
+        self._symbols()
+        self.tree.bind("<<ThemeChanged>>", self._symbols)
         self.tree.bind("<<TreeviewSelect>>", self._select)
         detail = ttk.Frame(sections, padding=(0, 6, 0, 0))
-        sections.add(detail, weight=3)
+        sections.add(detail, weight=1)
         detail.columnconfigure(0, weight=4, uniform="detail")
         detail.columnconfigure(1, weight=6, uniform="detail")
         detail.rowconfigure(1, weight=1)
-        ttk.Label(detail, text="Assessment", style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=8)
+        ttk.Label(detail, text="Drive assessment", style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=8)
         left = ttk.Frame(detail)
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
-        self.details = tk.Text(left, bg=theme.BG2, fg=theme.FG, wrap="word", height=4, width=1, relief="flat",
-                               padx=12, pady=8, spacing3=4, font=BODY, state="disabled")
-        self.details.tag_configure("heading", font=STRONG, foreground=theme.ACCENT)
+        left.rowconfigure(0, weight=1)
+        left.columnconfigure(0, weight=1)
+        self.details = tk.Text(left, bg=theme.BG2, fg=theme.FG, wrap="word", height=3, width=1, relief="flat",
+                               padx=16, pady=12, spacing3=4, font=BODY, state="disabled", highlightthickness=0)
+        self.details.tag_configure("heading", font=STRONG, foreground=theme.WHITE, spacing1=10)
+        self.details.tag_configure("drive", font=(FACE, 13, "bold"), foreground=theme.WHITE)
+        self.details.tag_configure("step", font=STRONG, spacing1=3)
+        for name, card in self.cards.items():
+            self.details.tag_configure("status_" + name, font=(FACE, 13, "bold"), foreground=card.cget("fg"))
         self.details.tag_configure("warning", foreground=theme.YELLOW)
-        self.details.tag_configure("muted", foreground=theme.FG2)
+        self.details.tag_configure("muted", foreground=theme.FG2, font=SMALL)
         scroll = ttk.Scrollbar(left, command=self.details.yview)
-        self.details.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.details.pack(fill="both", expand=True)
+        self.details.configure(yscrollcommand=_scroll(scroll))
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.details.grid(row=0, column=0, sticky="nsew")
 
         tabs = ttk.Notebook(detail)
         tabs.grid(row=0, column=1, rowspan=2, sticky="nsew")
@@ -261,8 +300,35 @@ class DriveHealthCenter(tk.Toplevel):
         self.device = _table(tabs, (("field", "Property", 174), ("value", "Reading", 242)))
         self.history = _table(tabs, HISTORY)
         for table, title in ((self.smart, "SMART & wear"), (self.device, "Device"), (self.history, "History")):
+            table.tag_configure("missing", foreground=theme.FG2)
             tabs.add(table.master, text=title)
+        self.auto_size = True
+        sections.bind("<B1-Motion>", lambda _: setattr(self, "auto_size", False))
+        sections.bind("<Configure>", self._fit_inventory)
+        self.tree.bind("<Configure>", self._fit_inventory)
         self._reset()
+
+    def _fit_inventory(self, *_):
+        """Keep two paths compact, and show more disks on taller inventory views."""
+        if not self.auto_size or not self.report:
+            return
+        extra = min(4, max(0, len(self.report["drives"]) - 2))
+        row_height = max(1, self.winfo_pixels(ttk.Style(self).lookup("Treeview", "rowheight") or 24))
+        base = self.tree.master.winfo_reqheight()
+        room = max(0, self.sections.winfo_height() - base - 240)
+        height = base + row_height * min(extra, room // row_height)
+        if self.sections.sashpos(0) != height:
+            self.sections.sashpos(0, height)
+
+    def _symbols(self, *_):
+        if getattr(self, "_symbol_theme", None) == theme.current_theme_name:
+            return
+        self._symbol_theme = theme.current_theme_name
+        self.symbols = {}
+        for name, icon, color in zip(STATUS, ("failed", "review", "help", "check"),
+                                     (theme.RED, theme.YELLOW, theme.FG2, theme.GREEN)):
+            self.symbols[name] = glyph(self.tree, icon, color, 18)
+            self.tree.tag_configure(name, image=self.symbols[name])
 
     def _destroyed(self, event):
         if event.widget is self:
@@ -278,6 +344,7 @@ class DriveHealthCenter(tk.Toplevel):
         self._select()
         for name, card in self.cards.items():
             card.configure(text=f"—   {name.title()}")
+            self.meters[name].place_forget()
         self.copy_text.configure(state="disabled")
         self.copy_json.configure(state="disabled")
         self.feedback.set("")
@@ -321,9 +388,12 @@ class DriveHealthCenter(tk.Toplevel):
             self.note.set(error)
             return
         self.report = report
+        self._fit_inventory()
         counts = Counter(_status(row) for row in report["drives"])
         for name, card in self.cards.items():
             card.configure(text=f"{counts[name]:,}   {name.title()}")
+            if counts[name]:
+                self.meters[name].place(relwidth=counts[name] / len(report["drives"]), relheight=1)
         mode = "Packaging paths" if paths else "Local inventory"
         count = len(report.get("warnings", ()))
         info = f"   •   {count} alert{'s' if count != 1 else ''}" if count else ""
@@ -334,7 +404,7 @@ class DriveHealthCenter(tk.Toplevel):
         self.copy_text.configure(state="normal")
         self.copy_json.configure(state="normal")
         for index, row in enumerate(report["drives"]):
-            self.tree.insert("", "end", iid=str(index), tags=(_status(row),),
+            self.tree.insert("", "end", iid=str(index), text="  " + _display(row, "status"), tags=(_status(row),),
                              values=[_display(row, key) for key, _, _ in INVENTORY])
         self.sort(*self.order)
         if self.tree.get_children():
@@ -352,7 +422,7 @@ class DriveHealthCenter(tk.Toplevel):
         self.order = key, descending
         for column, label, _ in INVENTORY:
             arrow = (" ▼" if descending else " ▲") if column == key else ""
-            self.tree.heading(column, text=label + arrow)
+            self.tree.heading("#0" if column == "status" else column, text=label + arrow)
         for position, index in enumerate(_ordered(self.report["drives"], *self.order)):
             self.tree.move(str(index), "", position)
         if self.tree.selection():
@@ -367,20 +437,25 @@ class DriveHealthCenter(tk.Toplevel):
         selection = self.tree.selection()
         if selection and self.report:
             row = self.report["drives"][int(selection[0])]
-            text.insert("end", f"{_display(row, 'status')}   •   {_display(row, 'id')}\n", "heading")
+            status = _status(row)
+            text.insert("end", _display(row, "status"), "status_" + status)
+            text.insert("end", f"   ·   {_display(row, 'id')}\n", "drive")
+            if status in NEXT_STEP:
+                text.insert("end", NEXT_STEP[status] + "\n", "step")
             for line in row.get("reasons", ()):
-                text.insert("end", line + "\n")
+                text.insert("end", "•   " + line + "\n")
             if row.get("smart_note") and not any(row["smart_note"] in reason for reason in row.get("reasons", ())):
                 text.insert("end", row["smart_note"] + "\n", "muted")
             for table, fields in ((self.smart, SMART), (self.device, DEVICE)):
-                for key, label in fields:
-                    table.insert("", "end", values=(label, _display(row, key)))
+                readings = [(label, _display(row, key)) for key, label in fields]
+                if table is self.smart:
+                    readings.sort(key=lambda item: item[1] == "Unknown")
+                for label, value in readings:
+                    table.insert("", "end", values=(label, value), tags=("missing",) if value == "Unknown" else ())
             for sample in reversed(row.get("history", ())):
                 self.history.insert("", "end", values=[_display(sample, key) for key, _, _ in HISTORY])
             if not row.get("history"):
                 self.history.insert("", "end", values=("No prior readings",))
-                if row.get("history_note"):
-                    text.insert("end", row["history_note"] + "\n", "muted")
             if row.get("changes"):
                 text.insert("end", "Changes since last check\n", "heading")
                 for change in row["changes"]:
@@ -389,9 +464,14 @@ class DriveHealthCenter(tk.Toplevel):
             for warning in _advisories(self.report):
                 text.insert("end", warning + "\n", "warning")
             if self.paths:
+                text.insert("end", "Packaging paths\n", "heading")
                 for label, path in zip(("Source", "Destination"), self.paths):
-                    text.insert("end", f"{label}   {path}\n")
-                text.insert("end", "Folder preview only. Packaging checks top-level source volumes again.\n", "muted")
+                    text.insert("end", f"{label}   ", "muted")
+                    text.insert("end", f"{path}\n")
+                text.insert("end", "Folder preview only. Packaging checks source volumes again.\n", "muted")
+            text.insert("end", "Check limitations\n", "heading")
+            if selection and not row.get("history") and row.get("history_note"):
+                text.insert("end", row["history_note"] + "\n", "muted")
             text.insert("end", self.report.get("scope") or GUIDANCE, "muted")
         text.yview_moveto(0)
         text.configure(state="disabled")

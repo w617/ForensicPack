@@ -340,3 +340,104 @@ def test_theme_text_contrast():
             for bg in ("BG", "BG2", "BG3"):
                 a, b = sorted(luminance(palette[k]) for k in (text, bg))
                 assert (b+.05)/(a+.05) >= 4.5, (text, bg)
+
+
+def test_dashboard_compact_checks_search_and_copy(tmp_path, monkeypatch):
+    import time
+    from gui import ForensicPackApp
+    from gui_components.themes import theme
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "profile"))
+    store = HistoryStore()
+    store.begin("verified-on-creation", tmp_path, tmp_path / "item", tmp_path / "out.zip",
+                config_for(tmp_path, tmp_path / "out"))
+    with store.connect() as db:
+        db.execute("UPDATE runs SET status='success',manifest_sha256=?,verification='PASS',"
+                   "content_verification='PASS',finished_utc=started_utc", ("a" * 64,))
+    store.record_verification("verified-on-creation", "failed", {})
+    try:
+        probe = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    probe.destroy()
+    app = ForensicPackApp()
+    initial = theme.current_theme_name
+    ws = app.workspace
+    errors, clipboard = [], []
+    app.report_callback_exception = lambda *exc: errors.append(str(exc[1]))
+    monkeypatch.setattr(app, "clipboard_clear", clipboard.clear)
+    monkeypatch.setattr(app, "clipboard_append", clipboard.append)
+
+    def settle():
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.update()
+            assert not errors
+            if not ws.loading:
+                return
+            time.sleep(.01)
+        pytest.fail("Dashboard did not settle")
+
+    try:
+        app.geometry("1440x900")
+        settle()
+        assert ws.totals["Failed"] == 1
+        assert ws.results_by_check["last_check"].cget("text") == "FAILED"
+        assert ws.results_by_check["verification"].cget("text") == "PASS"
+        ws.copy.invoke()
+        assert clipboard == ["a"*64]
+        app._toggle_theme()
+        settle()
+        assert ws.results_by_check["last_check"].cget("foreground") == theme.RED
+        app.geometry("1040x640")
+        settle()
+        assert not ws.checks.winfo_manager()
+        assert "Latest check    failed" in ws.detail.get("1.0", "end")
+        ws.toggle_stats()
+        settle()
+        assert ws.graph.winfo_height() >= 120
+        assert ws.tree.winfo_ismapped() and ws.detail.winfo_ismapped()
+        ws.toggle_stats()
+        ws.query.set("missing")
+        ws.refresh()
+        settle()
+        assert ws.copy.instate(["disabled"]) and ws.empty.winfo_ismapped()
+        assert not ws.hint.winfo_ismapped() and ws.selected is None
+        ws.empty_action.invoke()
+        settle()
+        assert ws.selected == "verified-on-creation" and not ws.query.get()
+        monkeypatch.setattr("drive_health_dialog.DriveHealthCenter.refresh", lambda *args: None)
+        ws.buttons["Drive health"].invoke()
+        assert app._drive_center.winfo_exists()
+    finally:
+        theme.current_theme_name = initial
+        app.destroy()
+
+
+def test_integrity_chart_excludes_overlapping_incomplete_runs(monkeypatch):
+    from gui_components import overview
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    calls = []
+
+    def capture(widget, size, segments, thickness):
+        calls.append(segments)
+        return tk.PhotoImage(master=widget, width=size, height=size)
+
+    monkeypatch.setattr(overview, "ring", capture)
+    try:
+        graph = tk.Canvas(root, width=920, height=110)
+        graph.pack()
+        root.update()
+        totals = {"All": 1000, "Verified": 999, "Review": 1, "Incomplete": 1}
+        for cpu in (11, 18):
+            overview.draw_overview(graph, totals, None, [(cpu, 25, None, None)])
+        assert len(calls) == 1 and sum(n for n, _ in calls[0]) == 1000
+        labels = [graph.itemcget(i, "text") for i in graph.find_all() if graph.type(i) == "text"]
+        assert "99%" in labels and "100%" not in labels
+        overview.draw_overview(graph, {"All": 0}, None, [])
+        assert not any(graph.itemcget(i, "text") == "All verified" for i in graph.find_all()
+                       if graph.type(i) == "text")
+    finally:
+        root.destroy()

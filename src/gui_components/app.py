@@ -179,6 +179,10 @@ class ForensicPackApp(tk.Tk):
         style.configure("Red.Horizontal.TProgressbar", troughcolor=theme.BG3, background=theme.RED, lightcolor=theme.RED, darkcolor=theme.RED, bordercolor=theme.BORDER)
 
         design.styles(self)
+        style.configure("Field.Help.TButton", font=(design.FACE, 10, "bold"), padding=(1, 1),
+                        background=theme.BG2, foreground=theme.FG2, borderwidth=0, width=2)
+        style.map("Field.Help.TButton", foreground=[("active", theme.ACCENT)],
+                  background=[("active", theme.BG3)])
 
     def _build_ui(self):
         title_frame = tk.Frame(self, bg=theme.BG2, height=60)
@@ -313,8 +317,14 @@ class ForensicPackApp(tk.Tk):
     def _card(self, parent, title):
         outer = ttk.Frame(parent, style="Card.TFrame")
         outer.pack(fill="x", pady=(0, 10))
-        tk.Label(outer, text=title, font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2).pack(anchor="w", padx=14, pady=(10, 4))
-        tk.Frame(outer, bg=theme.BORDER, height=1).pack(fill="x", padx=14, pady=(0, 8))
+        heading = tk.Frame(outer, bg=theme.BG2)
+        heading.pack(fill="x", padx=14, pady=(12, 9))
+        step, _, name = title.partition(". ")
+        if step.isdigit():
+            tk.Label(heading, text=step.zfill(2), font=(design.FACE, 10, "bold"), fg=theme.ACCENT,
+                     bg=theme.get_color("TINT"), padx=6, pady=3).pack(side="left", padx=(0, 8))
+            title = name
+        tk.Label(heading, text=title, font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2).pack(side="left")
         inner = tk.Frame(outer, bg=theme.BG2)
         inner.pack(fill="x", padx=14, pady=(0, 12))
         return inner
@@ -343,7 +353,7 @@ class ForensicPackApp(tk.Tk):
             selected = self._choose_source_path() if role == "source" else filedialog.askdirectory(mustexist=False)
             if selected:
                 var.set(selected)
-        btn = ttk.Button(parent, text="Browse…", command=_pick, width=9)
+        btn = ttk.Button(parent, text="Browse…", command=_pick, width=-1)
         btn.pack(side="right", padx=(6, 0))
         self._register_mutable(btn)
         return btn
@@ -365,7 +375,7 @@ class ForensicPackApp(tk.Tk):
         button.config(state="normal")
 
     def _recent_btn(self, parent, role: str, var: tk.StringVar):
-        btn = ttk.Menubutton(parent, text="Recent", width=7)
+        btn = ttk.Menubutton(parent, text="Recent", width=-1)
         menu = tk.Menu(btn, tearoff=False)
         btn.config(menu=menu)
         btn.pack(side="right", padx=(6, 0))
@@ -493,7 +503,7 @@ class ForensicPackApp(tk.Tk):
             else:
                 messagebox.showinfo(title, message or "", parent=self)
 
-        btn = ttk.Button(parent, text="?", style="Help.TButton", cursor="hand2",
+        btn = ttk.Button(parent, text="?", style="Field.Help.TButton", cursor="hand2",
                          takefocus=True, command=show)
         btn.pack(side="left", padx=(4, 0))
         if title in TOPICS:
@@ -514,6 +524,7 @@ class ForensicPackApp(tk.Tk):
         # sash or high DPI would otherwise put controls outside the viewport.
         canvas = parent.master
         if isinstance(canvas, tk.Canvas):
+            canvas.configure(width=1)
             host = canvas.master
             item = canvas.find_all()[0]
             bar = ttk.Scrollbar(host, orient="horizontal", command=canvas.xview)
@@ -567,7 +578,7 @@ class ForensicPackApp(tk.Tk):
         self._skip_existing_var = tk.BooleanVar(value=bool(self._settings.get("skip_existing", False)))
         skip_row = tk.Frame(inner, bg=theme.BG2)
         skip_row.pack(fill="x", pady=(4, 0))
-        self._skip_existing_cb = tk.Checkbutton(skip_row, text="Skip existing archives only if they verify cleanly", variable=self._skip_existing_var, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
+        self._skip_existing_cb = tk.Checkbutton(skip_row, text="Skip existing archives only if verified", highlightbackground=theme.BG2, variable=self._skip_existing_var, bg=theme.BG2, fg=theme.FG, activebackground=theme.BG2, activeforeground=theme.WHITE, selectcolor=theme.BG3, font=FONT_MAIN, cursor="hand2")
         self._skip_existing_cb.pack(side="left")
         self._skip_existing_cb.configure(command=self._refresh_pack_fields)
         self._help_btn(skip_row, "Skip Existing Archives", "When enabled, ForensicPack verifies an existing output archive first. If verification passes, that item is skipped instead of repacked.")
@@ -584,10 +595,9 @@ class ForensicPackApp(tk.Tk):
         self._selected_items_var = tk.StringVar()
         self._update_selected_items_label()
         tk.Label(inner, textvariable=self._selected_items_var, fg=theme.FG, bg=theme.BG2,
-                 font=FONT_MAIN, wraplength=345, justify="left").pack(anchor="w", pady=(6, 0))
+                 font=FONT_MAIN, wraplength=300, justify="left").pack(anchor="w", pady=(6, 0))
         self._path_hint_lbl = tk.Label(inner, fg=theme.FG2, bg=theme.BG2, font=FONT_MAIN,
-                                       wraplength=345, justify="left")
-        self._path_hint_lbl.pack(anchor="w", pady=(4, 0))
+                                       wraplength=300, justify="left")
 
     def _clear_item_selection(self):
         self._selected_item_names = None
@@ -656,14 +666,18 @@ class ForensicPackApp(tk.Tk):
         is_verify = mode == "verify"
         self._path_labels["source"].config(text="Archive or folder" if is_verify else "Source folder")
         self._path_labels["output"].config(text="Report folder" if is_verify else "Output folder")
-        hint = "Browse or paste a path."
+        hint = ""
         if self._is_elevated:
-            hint += " Explorer drops are unavailable in administrator mode."
+            hint = "Explorer drops are unavailable in administrator mode."
         elif self._has_tkdnd:
             hint = "Drop a path into either field, browse or paste."
         self._path_hint_lbl.config(text=hint)
+        if hint:
+            self._path_hint_lbl.pack(anchor="w", pady=(4, 0))
+        else:
+            self._path_hint_lbl.pack_forget()
         self._archive_hint_lbl.config(text="Archive format detected automatically." if is_verify
-                                      else "Apply a preset or select format and compression.")
+                                      else "Apply a preset or customize the settings.")
         self._update_queue_placeholder()
         self._start_btn.config(text="Start Verification" if is_verify else "Start Processing")
         if hasattr(self, "_performance_panel"):
@@ -931,7 +945,7 @@ class ForensicPackApp(tk.Tk):
         metadata_help.pack(fill="x")
         tk.Label(metadata_help, text="About case metadata", fg=theme.FG2, bg=theme.BG2).pack(side="left")
         self._help_btn(metadata_help, "Case Metadata")
-        tk.Label(inner, text="Advanced: optional metadata appears in manifest and session reports.", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10), wraplength=420, justify="left").pack(anchor="w", pady=(6, 0))
+        tk.Label(inner, text="Case details appear in the manifest and session reports.", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10), wraplength=300, justify="left").pack(anchor="w", pady=(6, 0))
         self._on_metadata_toggle()
 
     def _on_metadata_toggle(self):
@@ -953,13 +967,13 @@ class ForensicPackApp(tk.Tk):
             tk.Label(row, text=label, width=12, anchor="w", fg=theme.FG, bg=theme.BG2,
                      font=FONT_MAIN).pack(side="left")
             var = tk.StringVar(value=str(self._settings.get(setting, default)))
-            combo = ttk.Combobox(row, textvariable=var, values=choices, state="readonly", width=14, font=FONT_MAIN)
+            combo = ttk.Combobox(row, textvariable=var, values=choices, state="readonly", width=10, font=FONT_MAIN)
             if callback:
                 combo.bind("<<ComboboxSelected>>", callback)
             self._register_mutable(combo, enabled_state="readonly")
             combo.pack(side="left", fill="x", expand=True)
             if apply:
-                button = ttk.Button(row, text="Apply", width=6, command=apply)
+                button = ttk.Button(row, text="Apply", width=5, command=apply)
                 button.pack(side="left", padx=(6, 0))
                 self._register_mutable(button)
             self._help_btn(row, topic, get_selected=var.get)
@@ -974,7 +988,7 @@ class ForensicPackApp(tk.Tk):
         self._level_var, self._level_cb = selector("Compression", "compress_level_label", "Normal (5)",
                                                   list(COMPRESSION_LEVELS), "Compression")
         self._archive_hint_lbl = tk.Label(inner, fg=theme.FG2, bg=theme.BG2, font=FONT_MAIN,
-                                          wraplength=345, justify="left")
+                                          wraplength=300, justify="left")
         self._archive_hint_lbl.pack(anchor="w", pady=(4, 0))
 
     def _build_advanced_options_panel(self, parent):
@@ -1193,6 +1207,7 @@ class ForensicPackApp(tk.Tk):
             cb = tk.Checkbutton(
                 row,
                 text=alg,
+                highlightbackground=theme.BG2,
                 variable=var,
                 command=self._on_hash_selection_changed,
                 bg=theme.BG2,
@@ -1212,7 +1227,12 @@ class ForensicPackApp(tk.Tk):
         verification_row.pack(fill="x")
         tk.Label(verification_row, text="Member verification (SHA-256)", fg=theme.FG2, bg=theme.BG2).pack(side="left")
         self._help_btn(verification_row, "Member Verification")
-        tk.Label(inner, text="Keep SHA-256 selected for member verification. Clearing all hashes disables source and member checks. Package checksums remain.", fg=theme.FG2, bg=theme.BG2, font=(design.FACE, 10), wraplength=420, justify="left").pack(anchor="w", pady=(4, 0))
+        hint = tk.Label(inner, text="Keep SHA-256 selected for member verification. Clearing all hashes disables "
+                        "source and member checks. Package checksums remain.", fg=theme.FG2, bg=theme.BG2,
+                        font=design.SMALL, wraplength=300, justify="left")
+        hint.pack(anchor="w", pady=(4, 0))
+        # Wrap to the viewport, not the form's requested size, so the pane can shrink again.
+        parent.master.bind("<Configure>", lambda event: hint.configure(wraplength=max(300, event.width-36)), add="+")
 
     def _selected_hash_algorithms(self) -> list[str]:
         return [alg for alg, var in self._hash_vars.items() if var.get()]
@@ -1234,13 +1254,13 @@ class ForensicPackApp(tk.Tk):
         header = tk.Frame(outer, bg=theme.BG2)
         header.pack(fill="x", padx=12, pady=(10, 4))
         self._start_btn = ttk.Button(header, text="Start Processing", style="Accent.TButton", command=self._start)
-        self._start_btn.pack(side="left")
-        self._cancel_btn = ttk.Button(header, text="Cancel All", command=self._cancel, state="disabled")
-        self._cancel_btn.pack(side="left", padx=6)
-        self._queue_count_lbl = tk.Label(header, text="0 items", font=FONT_MAIN, fg=theme.FG2, bg=theme.BG2)
-        self._queue_count_lbl.pack(side="right")
+        self._start_btn.pack(side="right")
+        self._cancel_btn = ttk.Button(header, text="Cancel All", command=self._cancel, width=-1, state="disabled")
+        self._cancel_btn.pack(side="right", padx=6)
         self._queue_title = tk.Label(header, text="Queue", font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2)
-        self._queue_title.pack(side="right", padx=8)
+        self._queue_title.pack(side="left")
+        self._queue_count_lbl = tk.Label(header, text="0 items", font=design.SMALL, fg=theme.FG2, bg=theme.BG3, padx=6, pady=2)
+        self._queue_count_lbl.pack(side="left", padx=(5, 0))
         self._help_btn(header, "Performance")
         self._queue_filters = filters = tk.Frame(outer, bg=theme.BG2)
         self._queue_sort_var = tk.StringVar(value="Name")
@@ -1283,18 +1303,22 @@ class ForensicPackApp(tk.Tk):
         self._queue_divider.pack(fill="x", padx=14, pady=(4, 6))
         self._queue_placeholder = tk.Frame(outer, bg=theme.BG2)
         self._queue_placeholder.pack(fill="both", expand=True, padx=14)
-        self._queue_message = tk.Label(self._queue_placeholder, font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2)
-        self._queue_message.pack(anchor="w", pady=(6, 0))
+        from gui_components.pack_preview import RoutePreview
+        prompt = tk.Frame(self._queue_placeholder, bg=theme.BG2)
+        prompt.pack(fill="x", expand=True)
+        self._route = RoutePreview(prompt, self)
+        self._queue_message = tk.Label(prompt, font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2)
+        self._queue_message.pack()
         self._queue_placeholder.bind("<Configure>", self._fit_queue_hint)
-        self._run_hint_lbl = tk.Label(self._queue_placeholder, fg=theme.FG2, bg=theme.BG2,
-                                      font=FONT_MAIN, justify="left", wraplength=430)
-        self._run_hint_lbl.pack(anchor="w", pady=(2, 8))
-        browser = tk.Frame(self._queue_placeholder, bg=theme.BG2)
-        browser.pack(anchor="w")
+        self._run_hint_lbl = tk.Label(prompt, fg=theme.FG2, bg=theme.BG2, font=design.SMALL,
+                                      justify="center", wraplength=430)
+        self._run_hint_lbl.pack(pady=(2, 8))
+        self._browser_actions = browser = tk.Frame(prompt, bg=theme.BG2)
         self._intake_btn = ttk.Button(browser, text="Open evidence browser", command=self._open_intake)
         self._intake_btn.pack(side="left")
         self._register_mutable(self._intake_btn)
         self._help_btn(browser, "Evidence Intake")
+        self._show_all = ttk.Button(prompt, text="Show all items", command=lambda: self._set_queue_filter("All"))
         canvas_frame = tk.Frame(outer, bg=theme.BG2)
         self._queue_region = canvas_frame
         self._queue_canvas = tk.Canvas(canvas_frame, bg=theme.BG2, highlightthickness=0, height=180)
@@ -1315,19 +1339,35 @@ class ForensicPackApp(tk.Tk):
         if self._queue_inner.winfo_width() != width:
             self._queue_canvas.itemconfigure(self._queue_canvas_window, width=width)
 
-    def _fit_queue_hint(self, event):
-        self._run_hint_lbl.configure(wraplength=max(180, event.width - 6))
+    def _fit_queue_hint(self, event=None):
+        host = self._queue_placeholder
+        wrap = max(180, host.winfo_width() - 6)
+        self._run_hint_lbl.configure(wraplength=wrap)
+        self._queue_message.configure(wraplength=wrap)
+        required = (self._route.winfo_reqheight() + self._queue_message.winfo_reqheight()
+                    + self._run_hint_lbl.winfo_reqheight() + self._browser_actions.winfo_reqheight() + 40)
+        if not self._queue_rows and host.winfo_width() >= 300 and host.winfo_height() >= required:
+            self._route.pack(fill="x", before=self._queue_message, pady=(0, 14))
+        else:
+            self._route.pack_forget()
 
     def _update_queue_placeholder(self):
         if self._queue_rows:
-            title, hint = "No matching items", "Select All to see the full queue."
+            title, hint = "No matching items", "No items match the selected status."
         elif self._current_run_mode() == "verify":
-            title, hint = "No archives queued", "Review verification targets and warnings before starting."
+            title, hint = "Verify existing archives", "Review the archives and warnings before verification."
         else:
-            title = "No items queued"
-            hint = "Review the session before packaging. Deletion requires typing DELETE."
+            title = "Review before packaging"
+            hint = "Start Processing opens a review. Source deletion requires typing DELETE."
         self._queue_message.configure(text=title)
         self._run_hint_lbl.configure(text=hint)
+        if self._queue_rows:
+            self._browser_actions.pack_forget()
+            self._show_all.pack()
+        else:
+            self._show_all.pack_forget()
+            self._browser_actions.pack()
+        self._fit_queue_hint()
 
     def _build_queue_rows(self, item_names: list[str]):
         for widget in self._queue_inner.winfo_children():
@@ -1348,10 +1388,10 @@ class ForensicPackApp(tk.Tk):
             status_lbl.grid(row=0, column=0, sticky="w", padx=(0, 8))
             name_display = name if len(name) <= 64 else name[:42] + "…" + name[-21:]
             name_lbl = tk.Label(body, text=name_display, fg=theme.FG, bg=row_bg,
-                                font=FONT_MAIN, anchor="w", width=18)
+                                font=FONT_MAIN, anchor="w", width=10)
             name_lbl.grid(row=0, column=1, sticky="ew")
             phase_lbl = tk.Label(body, text="queued", fg=theme.FG2, bg=row_bg,
-                                 font=FONT_MAIN, width=16, anchor="w")
+                                 font=design.SMALL, width=14, anchor="w", wraplength=98, justify="left")
             phase_lbl.grid(row=1, column=0, sticky="w", padx=(0, 8))
             pb = ttk.Progressbar(body, mode="determinate", length=90, style="Horizontal.TProgressbar")
             pb.grid(row=1, column=1, sticky="ew", pady=3)
@@ -1510,7 +1550,8 @@ class ForensicPackApp(tk.Tk):
             self._queue_placeholder.pack(fill="both", expand=True, padx=14)
         for name, btn in self._queue_filter_buttons.items():
             is_active = name == self._queue_filter
-            btn.config(bg=theme.ACCENT if is_active else theme.BG3, fg=theme.BG if is_active else theme.FG)
+            btn.config(bg=theme.get_color("TINT") if is_active else theme.BG2,
+                       fg=theme.ACCENT if is_active else theme.FG2)
 
     def _refresh_queue_filter_counts(self):
         counts = queue_filter_counts([str(row["state"]) for row in self._queue_rows])
@@ -1560,14 +1601,28 @@ class ForensicPackApp(tk.Tk):
     def _build_log_panel(self, parent):
         outer = ttk.Frame(parent, style="Card.TFrame")
         outer.pack(fill="both", expand=True)
-        tk.Label(outer, text="Session log", font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2).pack(anchor="w", padx=14, pady=(10, 4))
-        tk.Frame(outer, bg=theme.BORDER, height=1).pack(fill="x", padx=14, pady=(0, 6))
-        prg_frame = tk.Frame(outer, bg=theme.BG2)
-        prg_frame.pack(fill="x", padx=14, pady=(0, 6))
-        tk.Label(prg_frame, text="Overall:", fg=theme.FG2, bg=theme.BG2, font=FONT_MAIN, width=8, anchor="w").grid(row=0, column=0, sticky="w")
-        self._prog_overall = ttk.Progressbar(prg_frame, orient="horizontal", mode="determinate", length=300)
-        self._prog_overall.grid(row=0, column=1, sticky="ew", padx=(4, 0), pady=2)
-        prg_frame.columnconfigure(1, weight=1)
+        header = tk.Frame(outer, bg=theme.BG2)
+        header.pack(fill="x", padx=14, pady=(10, 8))
+        tk.Label(header, text="Session log", font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2).pack(side="left")
+        tk.Label(header, textvariable=self._status_var, font=design.SMALL, fg=theme.ACCENT,
+                 bg=theme.get_color("TINT"), padx=8, pady=3).pack(side="right")
+        track = tk.Frame(outer, height=7, bg=theme.BG2)
+        track.pack(fill="x", padx=14, pady=(0, 8))
+        self._prog_overall = ttk.Progressbar(track, orient="horizontal", mode="determinate", length=100)
+        self._prog_overall.place(relwidth=1, relheight=1)
+        metrics = tk.Frame(outer, bg=theme.BG2)
+        metrics.pack(fill="x", padx=14, pady=(0, 10))
+        self._session_metrics = []
+        for column, title in enumerate(("Processed", "Elapsed", "Rough ETA", "Finish")):
+            metrics.columnconfigure(column, weight=4 if column == 3 else 3, uniform="session")
+            tk.Label(metrics, text=title, font=design.SMALL, fg=theme.FG2,
+                     bg=theme.BG2).grid(column=column, row=0, sticky="w")
+            value = tk.Label(metrics, fg=theme.WHITE, bg=theme.BG2, anchor="w", font=design.STRONG)
+            value.grid(column=column, row=1, sticky="ew")
+            self._session_metrics.append(value)
+        self._phase = tk.Label(header, fg=theme.FG2, bg=theme.BG2, font=design.SMALL)
+        self._phase.pack(side="left", padx=10)
+        self._update_runtime_stats()
         log_frame = tk.Frame(outer, bg=theme.BG2)
         log_frame.pack(fill="both", expand=True, padx=14, pady=(0, 12))
         self._log = tk.Text(log_frame, bg=theme.BG, fg=theme.FG, font=FONT_MONO, padx=10, pady=8, wrap="word", relief="flat", highlightthickness=1, highlightbackground=theme.BORDER, state="disabled", cursor="arrow")
@@ -1575,6 +1630,9 @@ class ForensicPackApp(tk.Tk):
         self._log.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self._log.pack(side="left", fill="both", expand=True)
+        self._log_hint = tk.Label(self._log, text="Session events will appear here.",
+                                  font=design.SMALL, fg=theme.FG2, bg=theme.BG)
+        self._log_hint.place(x=10, y=8)
         for tag, colour in [("info", theme.FG), ("success", theme.GREEN), ("warn", theme.YELLOW), ("error", theme.RED), ("accent", theme.ACCENT), ("white", theme.WHITE), ("muted", theme.FG2), ("purple", theme.PURPLE)]:
             self._log.tag_configure(tag, foreground=colour)
 
@@ -1587,6 +1645,8 @@ class ForensicPackApp(tk.Tk):
             theme.WHITE: "white", theme.FG2: "muted", theme.PURPLE: "purple", theme.FG: "info",
         }
         self._log.configure(state="normal")
+        if self._log_hint.winfo_manager():
+            self._log_hint.place_forget()
         self._log.insert("end", message + "\n", colour_map.get(colour, "info"))
         self._log.configure(state="disabled")
         self._log.see("end")
@@ -1594,6 +1654,7 @@ class ForensicPackApp(tk.Tk):
     def _clear_log(self):
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
+        self._log_hint.place(x=10, y=8)
         self._log.configure(state="disabled")
 
     def _save_log(self):
@@ -1999,9 +2060,17 @@ class ForensicPackApp(tk.Tk):
 
             finish_time = dt.datetime.now() + dt.timedelta(seconds=eta)
             eta_finish_label = finish_time.strftime("%b %d %H:%M")
-        self._stats_var.set(
-            f"Processed {completed}/{total} | Phase: {self._current_phase} | Elapsed: {format_duration(elapsed)} | Rough session ETA: {format_duration(eta)} | Finish: {eta_finish_label}"
-        )
+        values = (f"{completed} / {total}", format_duration(elapsed), format_duration(eta), eta_finish_label)
+        snapshot = (self._current_phase, values)
+        if getattr(self, "_last_metrics", None) != snapshot:
+            self._last_metrics = snapshot
+            self._phase.configure(text=self._current_phase if self._current_phase != "idle" else "")
+            for widget, value in zip(self._session_metrics, values):
+                widget.configure(text=value)
+            self._stats_var.set(
+                f"Processed {completed}/{total} | Phase: {self._current_phase} | Elapsed: {values[1]} "
+                f"| Rough session ETA: {values[2]} | Finish: {eta_finish_label}"
+            )
 
     def _open_job_history(self):
         from gui_components.history_window import HistoryWindow
@@ -2495,10 +2564,10 @@ class ForensicPackApp(tk.Tk):
         self._apply_style()
         design.recolor(self)
         if hasattr(self, "workspace"):
-            self._theme_btn.configure(text="Light mode" if theme.current_theme_name == "dark" else "Dark mode")
             self.workspace.colors()
             self.workspace.draw()
         self._apply_queue_filter()
+        self._route.draw()
 
     def _cancel(self):
         if self._token:

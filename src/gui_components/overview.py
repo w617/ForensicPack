@@ -1,76 +1,132 @@
-"""Canvas graphics for the examiner workspace. No external fonts or assets."""
-import tkinter as tk
-
+"""Live dashboard for local history, app data volume and host activity."""
+from gui_components.icons import ring
 from gui_components.themes import theme
 from gui_components.design import FACE, SMALL, STRONG
 
 
-def icon(master, index, color):
-    # Simple strokes on an 18-pixel grid.
-    shapes = (
-        ((2,2,7,7), (11,2,16,7), (2,11,7,16), (11,11,16,16)),
-        ((2,5,9,2,16,5,16,13,9,16,2,13,2,5,9,8,16,5), (9,8,9,16)),
-        ((2,4,7,4,9,6,16,6,16,15,2,15,2,4), (2,8,16,8)),
-        ((2,9,3,5,6,2,12,2,16,6,16,12,12,16,6,16,3,13), (9,5,9,9,12,11)),
-        ((2,4,9,2,16,4,15,11,9,16,3,11,2,4), (6,8,8,10,12,6)),
-        ((2,2,7,7), (11,11,16,16), (7,5,13,5,13,11), (5,7,5,13,11,13)),
-        ((2,5,16,5,12,1), (16,5,12,9), (16,14,2,14,6,10), (2,14,6,18)),
-        ((2,4,16,17), (5,1,5,6), (13,1,13,6), (2,8,16,8), (6,12,8,14,12,10)),
-        ((2,2,16,7), (2,11,16,16), (5,4,5,5), (5,13,5,14)),
-        ((2,16,16,16), (3,12,3,7), (9,12,9,2), (15,12,15,5)),
-    )
-    image = tk.PhotoImage(master=master, width=21, height=20)
-    for path in shapes[index]:
-        if len(path) == 4 and path[0] != path[2] and path[1] != path[3]:
-            a,b,c,d = path
-            path = (a,b,c,b,c,d,a,d,a,b)
-        for i in range(0, len(path)-2, 2):
-            a,b,c,d = path[i:i+4]
-            steps = max(abs(a-c), abs(b-d), 1)
-            for n in range(steps+1):
-                x, y = round(a+(c-a)*n/steps), round(b+(d-b)*n/steps)
-                image.put(color, to=(x,y,x+2,y+2))
-    return image
+def _panel(c, left, top, right, bottom):
+    r = 9
+    c.create_polygon(left+r, top, right-r, top, right, top, right, top+r,
+                     right, bottom-r, right, bottom, right-r, bottom, left+r, bottom,
+                     left, bottom, left, bottom-r, left, top+r, left, top,
+                     fill=theme.BG2, outline="", smooth=True, splinesteps=8)
 
 
-def draw_overview(canvas, counts, usage, samples):
+def _meter(c, left, right, y, value, color):
+    """No positive mark when the reading is missing or zero."""
+    c.create_line(left, y, right, y, fill=theme.BORDER, width=6, capstyle="round")
+    if value is not None and value > 0:
+        c.create_line(left, y, left + (right-left)*min(1, value), y,
+                      fill=color, width=6, capstyle="round")
+
+
+def _integrity(c, counts, x, y, size):
+    # Incomplete overlaps Review/Failed, so it must not add a second slice.
+    segments = tuple((counts.get(label, 0), color) for label, color in (
+        ("Verified", theme.GREEN), ("Failed", theme.RED), ("Review", theme.YELLOW), ("Unchecked", theme.FG2)))
+    total, verified = counts.get("All", 0), counts.get("Verified", 0)
+    if not total:
+        segments = ((1, theme.BORDER),)
+    # A one-second load update doesn't require rasterizing the same chart again.
+    if getattr(c, "_ring_key", None) != (size, segments):
+        c._ring = ring(c, size, segments, 7 if size > 60 else 5)
+        c._ring_key = size, segments
+    c.create_image(x, y, image=c._ring)
+    # Never round a partial result up to 100%.
+    c.create_text(x, y, text=f"{verified*100//total}%" if total else "—",
+                  fill=theme.WHITE, font=(FACE, 12 if size > 60 else 9, "bold"))
+
+
+def draw_overview(canvas, counts, usage, samples, *, expanded=False):
     canvas.delete("all")
     canvas.configure(bg=theme.BG)
-    width = canvas.winfo_width()
-    if width < 100:
+    width, height = canvas.winfo_width(), canvas.winfo_height()
+    if width < 380 or height < 40:
         return
-    height = canvas.winfo_height()
-    expanded = height > 70
-    mid = 20
-    total = counts.get("All", 0)
-    good = counts.get("Verified", 0)
-    # A single optional instrument strip. Status filters carry the breakdown.
-    canvas.create_rectangle(0, 0, width, height, fill=theme.BG2, width=0)
-
-    def text(x, y, value, color=theme.FG, face=SMALL, anchor="w"):
-        canvas.create_text(x, y, text=value, fill=color, anchor=anchor, font=face)
-
-    text(14, mid, f"{good:,} / {total:,} verified" if total else "Local history", theme.WHITE, STRONG)
-    if width > 630:
-        text(width * .35, mid, "App data", theme.FG2)
-        text(width * .35 + 78, mid, f"{usage.free / 2**30:,.1f} GiB free" if usage and usage.total else "Unavailable")
-    text(width-16, mid, "Hide system load  −" if expanded else "Show system load  +", theme.ACCENT, SMALL, "e")
-    if not expanded:
+    if expanded and height < 140:
+        _panel(canvas, 1, 1, width-1, height-1)
+        canvas.create_text(16, 20, text="System load", anchor="w", fill=theme.WHITE, font=STRONG)
+        canvas.create_text(width-16, 20, text="Hide charts  −", anchor="e", fill=theme.ACCENT, font=SMALL)
+        _charts(canvas, width, 38, samples)
         return
+    h = height - 88 if expanded else height
+    narrow = width < 925
+    compact = h < 96
+    pad = 14 if narrow else 20
+    step = (width+10) / 3
+    for i in range(3):
+        _panel(canvas, 1+i*step, 1, (i+1)*step-11, h-1)
+
+    def text(x, y, value, color=theme.FG2, face=SMALL, anchor="w", room=None):
+        item = canvas.create_text(x, y, text=value, fill=color, anchor=anchor, font=face)
+        if room:
+            for smaller in (STRONG, SMALL):
+                box = canvas.bbox(item)
+                if box[2]-box[0] <= room:
+                    break
+                canvas.itemconfigure(item, font=smaller)
+
+    total, good = counts.get("All", 0), counts.get("Verified", 0)
+    size = 52 if compact else 64 if narrow else 76
+    sub = 19 if compact else 24
+    face = (FACE, 14 if narrow else 17, "bold")
+    _integrity(canvas, counts, pad+size/2, h/2, size)
+    left = pad+size+pad
+    room = step-10-left-8
+    text(left, sub, "Package integrity", room=room)
+    text(left, h/2+1, f"{good:,} / {total:,} verified" if total else "No runs" if counts else "—",
+         theme.WHITE, face, room=room)
+    failed, review = counts.get("Failed", 0), counts.get("Review", 0)
+    if failed:
+        note, tone = f"{failed:,} failed", theme.RED
+        if review:
+            note += f"   ·   {review:,} for review"
+    elif review:
+        note, tone = f"{review:,} for review", theme.YELLOW
+    elif counts.get("Unchecked"):
+        note, tone = f"{counts['Unchecked']:,} unchecked", theme.FG2
+    else:
+        note, tone = ("All verified", theme.GREEN) if total else ("Local history", theme.FG2)
+    text(left, h-sub, note, tone, SMALL, room=room)
+
+    left, right = step+pad, 2*step-10-pad
+    available = usage and usage.total > 0
+    text(left, sub, "App data volume")
+    if available and not narrow:
+        text(right, sub, f"{usage.total / 2**30:,.1f} GiB total", anchor="e")
+    text(left, h/2+1, f"{usage.free / 2**30:,.1f} GiB free" if available else "Unavailable",
+         theme.WHITE, face, room=right-left)
+    _meter(canvas, left+3, right-3, h-sub, usage.free/usage.total if available else None, theme.ACCENT)
+
+    left, right = 2*step+pad, width-pad
+    text(left, sub, "System load")
+    text(right, sub, "Hide charts  −" if expanded else "Charts  +", theme.ACCENT, SMALL, "e")
+    for index, (name, color) in enumerate((("CPU", theme.ACCENT), ("RAM", theme.PURPLE))):
+        current = samples[-1][index] if samples else None
+        y = h-sub if index else h/2+1
+        text(left, y, name, theme.FG, SMALL)
+        _meter(canvas, left+50, right-60, y, current/100 if current is not None else None, color)
+        text(right, y, "—" if current is None else f"{current:.0f}%", theme.WHITE, STRONG, "e")
+    if expanded:
+        _panel(canvas, 1, h+7, width-1, height-1)
+        _charts(canvas, width, h+7, samples)
+
+
+def _charts(canvas, width, top, samples):
     for i, (label, color) in enumerate(zip(("CPU", "Memory", "Read", "Write"),
                                            (theme.ACCENT, theme.PURPLE, theme.GREEN, theme.YELLOW))):
-        x, space = i * width / 4 + 14, width / 4 - 30
+        x, space = i * width / 4 + 16, width / 4 - 32
         values = [sample[i] for sample in samples]
         current = values[-1] if values else None
         units = "%" if i < 2 else " MiB/s"
         value = "—" if current is None else f"{current:,.1f}{units}"
-        text(x, 58, label, theme.FG2)
-        text(x + space, 58, value, theme.WHITE, SMALL, "e")
+        canvas.create_text(x, top+20, anchor="w", text=label, fill=color, font=SMALL)
+        canvas.create_text(x+space, top+20, anchor="e", text=value, fill=theme.WHITE, font=SMALL)
         peak = 100 if i < 2 else max([1] + [v for v in values if v is not None])
-        canvas.create_line(x, 105, x+space, 105, fill=theme.BORDER)
+        canvas.create_line(x, top+66, x+space, top+66, fill=theme.BORDER)
         prev = None
         for n, v in enumerate(values):
-            point = (x+(60-len(values)+n)*space/59, 104-31*v/peak) if v is not None else None
+            point = (x+(60-len(values)+n)*space/59, top+65-31*v/peak) if v is not None else None
             if prev and point:
                 canvas.create_line(*prev, *point, fill=color, width=2)
             prev = point

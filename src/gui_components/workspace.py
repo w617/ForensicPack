@@ -2,7 +2,6 @@
 import json
 import shutil
 import queue
-from gui_components.overview import draw_overview, draw_checks, icon
 import threading
 import sqlite3
 import time
@@ -11,6 +10,8 @@ from collections import deque
 from tkinter import ttk, messagebox
 
 from gui_components.themes import theme
+from gui_components.overview import draw_overview, draw_checks
+from gui_components.icons import glyph
 from gui_components.design import BODY, STRONG, SMALL, FACE, MONO, status_color
 from gui_components.case_actions import case_action
 from history import HistoryStore, utc_now
@@ -178,6 +179,52 @@ def _latest_alert(results):
         results.put(-1)
 
 
+def _scroll_when_needed(scroll, content):
+    def adjust(first, last):
+        scroll.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            scroll.pack_forget()
+        elif not scroll.winfo_manager() and content.winfo_manager():
+            scroll.pack(side="right", fill="y", before=content)
+    return adjust
+
+
+def app_bar(app):
+    """Persistent navigation and privilege context for all workspaces."""
+    bar = tk.Frame(app, bg=theme.BG2)
+    bar.pack(fill="x", side="top")
+    logo = tk.Label(bar, bg=theme.BG2)
+    logo.image = glyph(logo, "logo", theme.ACCENT, 35)
+    logo.configure(image=logo.image)
+    logo.pack(side="left", padx=(16, 7), pady=9)
+    tk.Label(bar, text="ForensicPack", font=(FACE, 15, "bold"), fg=theme.WHITE,
+             bg=theme.BG2).pack(side="left")
+    tk.Label(bar, text=app.title().partition(" v")[2], font=SMALL,
+             fg=theme.FG2, bg=theme.BG2).pack(side="left", padx=(5, 14))
+
+    def divider(side):
+        tk.Frame(bar, width=1, bg=theme.BORDER).pack(side=side, fill="y", pady=15, padx=6)
+
+    divider("left")
+    menu = ttk.Button(bar, text="Menu", style="Toolbar.TButton", command=lambda: app.workspace.toggle_menu())
+    menu.pack(side="left")
+    app._theme_btn = ttk.Button(bar, style="Toolbar.TButton", command=app._toggle_theme)
+    app._theme_btn.pack(side="right", padx=(2, 14))
+    help_button = ttk.Button(bar, text="Help (F1)", style="Toolbar.TButton", command=app._open_help)
+    help_button.pack(side="right")
+    divider("right")
+    user = tk.Label(bar, text="  Administrator" if app._is_elevated else "  Standard user",
+                    font=SMALL, bg=theme.BG2, fg=theme.YELLOW if app._is_elevated else theme.FG2)
+    user.pack(side="right", padx=10)
+    app._bar_icons = {menu: "menu", help_button: "help", user: "user"}
+    tk.Frame(app, height=1, bg=theme.BORDER).pack(fill="x", side="top")
+
+
+def _set_icon(widget, title, color, size=17):
+    widget.glyph = glyph(widget, title, color, size)
+    widget.configure(image=widget.glyph, compound="left")
+
+
 class Workspace:
     def __init__(self, app):
         self.app = app
@@ -196,6 +243,9 @@ class Workspace:
         self.buttons = {}
         self.offset = 0
         self.query = tk.StringVar(app)
+        self.query.trace_add("write", self._hint)
+        self.shortcut = "Cmd" if app.tk.call("tk", "windowingsystem") == "aqua" else "Ctrl"
+        app.bind("<Command-f>" if self.shortcut == "Cmd" else "<Control-f>", self._find, add="+")
         self.selected = None
         self.last_theme = None
         self.review_id = None
@@ -203,13 +253,12 @@ class Workspace:
         self.alerts = queue.SimpleQueue()
         self.alert_check = False
         self.review_pending = False
+        from drive_health_dialog import open_drive_health
         self.rail = tk.Frame(app, bg=theme.BG2)
         self.rail.pack(side="left", fill="y")
         self.package = tk.Frame(app, bg=theme.BG)
         self.body = tk.Frame(app, bg=theme.BG)
-        self.rail_title = tk.Label(self.rail, text="WORKSPACE", font=(FACE, 10, "bold"),
-                                   bg=theme.BG2, fg=theme.FG2)
-        self.rail_title.pack(anchor="w", padx=18, pady=(18, 8))
+        self.page_icons = {}
         for title, action in [
             ("Dashboard", lambda: self.show("Dashboard")),
             ("Packaging", lambda: self.show("Packaging")),
@@ -217,20 +266,25 @@ class Workspace:
             ("Job history", app._open_job_history),
             ("Verification", lambda: self.show("Verification")),
             ("Chain of custody", lambda: self.show("Chain of custody")),
+            ("Drive health", lambda: open_drive_health(app)),
             ("Transfers", lambda: self.show("Transfers")),
             ("Scheduler", lambda: self.show("Scheduler")),
             ("Storage activity", lambda: monitor(app)),
             ("Operations center", lambda: self.show("Operations center")),
         ]:
-            if title == "Transfers":
-                ttk.Separator(self.rail).pack(fill="x", padx=14, pady=12)
-            btn = tk.Button(self.rail, text=title, anchor="w", relief="flat", bd=0, padx=15, pady=8,
-                            highlightthickness=0, width=17, font=BODY, command=action, cursor="hand2")
-            btn.pack(fill="x", padx=5, pady=2)
+            if title in ("Dashboard", "Drive health"):
+                caption = "WORKSPACE" if title == "Dashboard" else "OPERATIONS"
+                tk.Label(self.rail, text=caption, font=(FACE, 9, "bold"), bg=theme.BG2,
+                         fg=theme.FG2).pack(anchor="w", padx=20, pady=(18, 8))
+            btn = tk.Button(self.rail, text="   " + title, anchor="w", relief="flat", bd=0,
+                            padx=12, pady=8, highlightthickness=1, highlightcolor=theme.ACCENT,
+                            font=BODY, command=action, cursor="hand2", takefocus=True)
+            btn.pack(fill="x", padx=10, pady=1)
             self.buttons[title] = btn
-        self.live = tk.Label(self.rail, bg=theme.BG2, fg=theme.FG2, wraplength=145,
-                             justify="left", font=(FACE, 10))
-        self.live.pack(side="bottom", padx=12, pady=18, anchor="w")
+        self.live = tk.Label(self.rail, bg=theme.BG2, fg=theme.FG2, wraplength=166,
+                             justify="left", font=SMALL)
+        self.live.pack(side="bottom", padx=18, pady=15, anchor="w")
+        tk.Frame(self.rail, bg=theme.BORDER, height=1).pack(side="bottom", padx=18, fill="x")
 
     def toggle_menu(self):
         if self.rail.winfo_manager():
@@ -276,37 +330,58 @@ class Workspace:
 
     def colors(self):
         self.last_theme = theme.current_theme_name
-        self.rail.configure(bg=theme.BG2)
-        self.rail_title.configure(fg=theme.FG2, bg=theme.BG2)
-        for index, (title, button) in enumerate(self.buttons.items()):
-            button.glyph = icon(button, index, theme.ACCENT if title == self.active else theme.FG2)
-            button.configure(image=button.glyph, compound="left", width=180, text="  " + title,
-                             font=STRONG if title == self.active else BODY)
-            button.configure(bg=theme.BG3 if title == self.active else theme.BG2,
-                             fg=theme.ACCENT if title == self.active else theme.FG,
-                             activebackground=theme.BG3, activeforeground=theme.ACCENT)
+        dark = theme.current_theme_name == "dark"
+        self.app._theme_btn.configure(text="Light mode" if dark else "Dark mode")
+        _set_icon(self.app._theme_btn, "sun" if dark else "moon", theme.FG)
+        for widget, key in self.app._bar_icons.items():
+            _set_icon(widget, key, theme.YELLOW if key == "user" and self.app._is_elevated else theme.FG2)
+        for title, button in self.buttons.items():
+            selected = title == self.active
+            bg = theme.get_color("TINT") if selected else theme.BG2
+            _set_icon(button, title, theme.ACCENT if selected else theme.FG2, 19)
+            button.configure(font=STRONG if selected else BODY, width=172, bg=bg, highlightbackground=bg,
+                             fg=theme.ACCENT if selected else theme.FG, activebackground=theme.BG3,
+                             activeforeground=theme.ACCENT)
         style = ttk.Style(self.app)
         style.configure("Runs.Treeview", background=theme.BG2, fieldbackground=theme.BG2,
-                        foreground=theme.FG, font=BODY, borderwidth=0)
-        style.configure("Runs.Treeview.Heading", background=theme.BG3, foreground=theme.FG,
-                        font=(FACE, 10, "bold"), padding=(6, 9))
-        style.map("Runs.Treeview", background=[("selected", theme.BORDER)],
+                        foreground=theme.FG, font=BODY, borderwidth=0, indent=8,
+                        rowheight=max(36, self.app.tk.call("font", "metrics", BODY, "-linespace") + 14))
+        style.configure("Runs.Treeview.Heading", background=theme.BG3, foreground=theme.FG2,
+                        font=(FACE, 10, "bold"), padding=(6, 8))
+        style.map("Runs.Treeview", background=[("selected", theme.get_color("TINT"))],
                   foreground=[("selected", theme.WHITE)])
         if self.active not in SPECIAL_PAGES:
+            for widget, key in self.page_icons.items():
+                _set_icon(widget, key, theme.FG2)
             self.dots = {}
-            for name in ("Verified", "Review", "Failed", "Unchecked"):
-                dot = tk.PhotoImage(master=self.tree, width=19, height=14)
-                for y, pad in enumerate((3, 2, 1, 0, 0, 0, 0, 1, 2, 3)):
-                    dot.put(status_color(name), to=(2+pad, y+2, 12-pad, y+3))
-                self.dots[name] = dot
+            for name, mark in (("Verified", "check"), ("Review", "review"),
+                               ("Failed", "failed"), ("Unchecked", "unchecked")):
+                dot = self.dots[name] = glyph(self.tree, mark, status_color(name), 18)
                 self.tree.tag_configure(name, image=dot)
+            self.tree.tag_configure("Failed", foreground=theme.RED)
+            self.tree.tag_configure("Review", foreground=theme.YELLOW)
             self.paint_filters()
             if self.track:
                 self.draw_track()
 
     def paint_filters(self):
         for key, button in self.filters.items():
-            button.configure(style="Current.Filter.TButton" if self.filter_name == key else "Filter.TButton")
+            accent = key in ("Failed", "Review") and self.totals.get(key)
+            style = f"{key}.Filter.TButton" if accent else "Filter.TButton"
+            button.configure(style="Current.Filter.TButton" if self.filter_name == key else style)
+
+    def _find(self, *_):
+        if self.active and self.active not in SPECIAL_PAGES:
+            self.search.focus_set()
+            self.search.selection_range(0, "end")
+            return "break"
+
+    def _hint(self, *_):
+        if self.active and self.active not in SPECIAL_PAGES:
+            if self.query.get() or self.app.focus_get() == self.search:
+                self.hint.place_forget()
+            else:
+                self.hint.place(x=9, rely=.5, anchor="w", relwidth=1, width=-18)
 
     def clear_query(self):
         self.query.set("")
@@ -314,15 +389,26 @@ class Workspace:
 
     def toggle_stats(self, *_):
         self.expanded = not self.expanded
-        self.draw()
-        self.graph.configure(height=120 if self.expanded else 40)
+        self._size_overview()
         return "break"
+
+    def _size_overview(self, *_):
+        if self.active == "Dashboard":
+            height = 76 if self.body.winfo_height() < 690 else 110
+            if self.expanded:
+                height = 120 if height < 90 else height + 88
+            if int(self.graph.cget("height")) != height:
+                self.graph.configure(height=height)
 
     def show(self, page):
         if self.active not in SPECIAL_PAGES and self.active:
             self.remember()
         self.request = None
         self.active = page
+        self.page_icons.clear()
+        if getattr(self, "_resize_id", None):
+            self.body.unbind("<Configure>", self._resize_id)
+            self._resize_id = None
         self.package.pack_forget()
         self.body.pack_forget()
         for child in self.body.winfo_children():
@@ -333,7 +419,6 @@ class Workspace:
             return
         self.body.pack(fill="both", expand=True, padx=18, pady=12)
         if page in ("Transfers", "Scheduler"):
-            self.body.unbind("<Configure>")
             if page == "Transfers":
                 from gui_components.transfers_window import TransfersWindow
                 self.transfers = TransfersWindow(self.body, self.app, self.selected)
@@ -345,14 +430,12 @@ class Workspace:
             return
         if page == "Operations center":
             from gui_components.enterprise_window import enterprise_workspace
-            self.body.unbind("<Configure>")
             self.enterprise = enterprise_workspace(self.body, self.app)
             self.colors()
             return
         top = ttk.Frame(self.body)
         top.pack(fill="x", pady=(1, 9))
         ttk.Label(top, text=page, style="Title.TLabel").pack(side="left")
-        self.body.unbind("<Configure>")
         if page == "Dashboard":
             from recovery_dialog import open_recovery
             ttk.Button(top, text="Open packaging", style="Accent.TButton",
@@ -375,11 +458,13 @@ class Workspace:
             ttk.Label(self.body, style="Muted.TLabel",
                       text="Local records in UTC. Use Signed custody to verify signatures and export the signed chain.").pack(anchor="w")
         if page in ("Dashboard", "Verification"):
-            height = (120 if self.expanded else 40) if page == "Dashboard" else 78
+            height = (198 if self.expanded else 110) if page == "Dashboard" else 78
             self.graph = tk.Canvas(self.body, height=height, bg=theme.BG, highlightthickness=0)
             self.graph.pack(fill="x", pady=(2, 10))
             self.graph.bind("<Configure>", lambda _: self.draw())
             if page == "Dashboard":
+                self._resize_id = self.body.bind("<Configure>", self._size_overview)
+                self._size_overview()
                 self.graph.configure(cursor="hand2", takefocus=True, highlightthickness=1,
                                      highlightbackground=theme.BG, highlightcolor=theme.ACCENT)
                 for event in ("<Button-1>", "<Return>", "<space>"):
@@ -391,14 +476,28 @@ class Workspace:
 
         bar = ttk.Frame(self.body)
         bar.pack(fill="x", pady=(6, 8))
-        ttk.Label(bar, text="Find a run").pack(side="left")
-        search = ttk.Entry(bar, textvariable=self.query, width=12)
+        tk.Label(bar, text="Run history", font=(FACE, 13, "bold"), fg=theme.WHITE,
+                 bg=theme.BG).pack(side="left", padx=(0, 12))
+        self.search = search = ttk.Entry(bar, textvariable=self.query, width=12)
         search.pack(side="left", fill="x", expand=True, padx=(10, 6), ipady=2)
+        self.hint = tk.Label(search, text="Search by case, evidence, item, archive or run ID", anchor="w",
+                             bg=theme.BG2, fg=theme.FG2, font=SMALL, cursor="xterm")
+        self.hint.bind("<Button-1>", self._find)
+        search.bind("<Configure>", lambda event: self.hint.configure(
+            text="Search by case, evidence, item, archive or run ID" if event.width >= 375 else "Search run history"))
+        search.bind("<FocusIn>", lambda _: self.hint.place_forget())
+        search.bind("<FocusOut>", self._hint)
+        self._hint()
         search.bind("<Return>", lambda _: self.page(0))
         search.bind("<Escape>", lambda _: self.clear_query())
-        for label, action in [("Search", lambda: self.page(0)), ("Clear", self.clear_query),
-                              ("Full-text search", fulltext), ("Refresh", self.refresh)]:
-            ttk.Button(bar, text=label, command=action).pack(side="left", padx=(4, 0))
+        for label, action, key in (("Search", lambda: self.page(0), "search"),
+                                   ("Clear", self.clear_query, None), ("Full-text search", fulltext, None),
+                                   ("Refresh", self.refresh, "refresh")):
+            button = ttk.Button(bar, text=label, command=action, width=-1,
+                                style="TButton" if label == "Search" else "Quiet.TButton")
+            if key:
+                self.page_icons[button] = key
+            button.pack(side="left", padx=(4, 0))
         self.filter_name = "All"
         self.offset = 0
         strip = ttk.Frame(self.body)
@@ -413,10 +512,11 @@ class Workspace:
         footer.pack(side="bottom", fill="x", pady=(8, 0))
         self.summary = ttk.Label(footer, style="Muted.TLabel", wraplength=420)
         self.summary.pack(side="left")
-        self.next = ttk.Button(footer, text="Next", command=lambda: self.page(1))
+        self.next = ttk.Button(footer, text="Next", style="Quiet.TButton", command=lambda: self.page(1))
         self.next.pack(side="right")
-        self.prev = ttk.Button(footer, text="Previous", command=lambda: self.page(-1))
+        self.prev = ttk.Button(footer, text="Previous", style="Quiet.TButton", command=lambda: self.page(-1))
         self.prev.pack(side="right", padx=5)
+        self.page_icons.update({self.prev: "previous", self.next: "next"})
         self.range = ttk.Label(footer, style="Muted.TLabel")
         self.range.pack(side="right", padx=10)
         self.split = ttk.PanedWindow(self.body, orient="vertical")
@@ -431,17 +531,39 @@ class Workspace:
                   style="Heading.TLabel").pack(side="left")
         self.open_run = ttk.Button(header, text="Open in history", command=self.history)
         self.open_run.pack(side="right")
+        self.page_icons[self.open_run] = "Job history"
+        self.copy = ttk.Button(header, text="Copy manifest SHA-256", style="Quiet.TButton", command=self.copy_digest)
+        self.copy.pack(side="right", padx=8)
+        self.page_icons[self.copy] = "copy"
+        self.checks = None
+        if page == "Dashboard":
+            self.checks = tk.Frame(box, bg=theme.BG2, padx=21, pady=12)
+            self.checks.grid_columnconfigure(1, weight=1)
+            tk.Label(self.checks, text="Recorded checks", bg=theme.BG2, fg=theme.WHITE, font=STRONG
+                     ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+            self.results_by_check = {}
+            for index, (key, title) in enumerate((("verification", "Archive structure"),
+                                                  ("content_verification", "Member hashes"),
+                                                  ("last_check", "Latest recheck")), 1):
+                tk.Label(self.checks, text=title, font=SMALL, bg=theme.BG2, fg=theme.FG2
+                         ).grid(row=index, column=0, sticky="w", pady=3)
+                result = tk.Label(self.checks, font=STRONG, bg=theme.BG2)
+                result.grid(row=index, column=1, sticky="e", padx=(26, 0))
+                self.results_by_check[key] = result
+            box.bind("<Configure>", self._arrange_checks)
+
         self.track = None
         if page == "Chain of custody":
             self.track = tk.Canvas(box, width=34, bg=theme.BG2, highlightthickness=0)
             self.track.pack(side="left", fill="y")
         self.detail = tk.Text(box, height=7 if self.track else 5, width=20, wrap="word",
                               bg=theme.BG2, fg=theme.FG, font=BODY, relief="flat",
-                              padx=6 if self.track else 14, pady=9, state="disabled", spacing1=2 if self.track else 6)
+                              padx=6 if self.track else 14, pady=9, state="disabled", highlightthickness=0, spacing1=2 if self.track else 6)
         if not self.track:
             self.detail.configure(tabs=(self.detail.tk.call("font", "measure", SMALL, "Manifest SHA-256     "),))
         scroll = ttk.Scrollbar(box, command=self.detail.yview)
-        self.detail.configure(yscrollcommand=scroll.set)
+        self.detail_scroll = scroll
+        self.detail.configure(yscrollcommand=_scroll_when_needed(scroll, self.detail))
         if self.track:
             self.detail.configure(yscrollcommand=lambda *args: (scroll.set(*args), self.draw_track()))
             self.detail.bind("<Configure>", self.draw_track)
@@ -454,16 +576,31 @@ class Workspace:
                                   ("started", "Started (UTC)", 177)):
             self.tree.heading(key, text=title, anchor="w")
             self.tree.column(key, width=width, minwidth=85, stretch=key != "#0")
-        self.empty = ttk.Label(frame, text="", anchor="center", style="Empty.TLabel")
+        self.empty = tk.Frame(frame, bg=theme.BG2)
+        self.empty_title = tk.Label(self.empty, font=(FACE, 13, "bold"), bg=theme.BG2, fg=theme.WHITE)
+        self.empty_title.pack()
+        self.empty_action = ttk.Button(self.empty)
+        self.empty_action.pack(pady=(5, 0))
+        frame.bind("<Configure>", self._fit_empty)
         scroll = ttk.Scrollbar(frame, command=self.tree.yview)
         scroll.pack(side="right", fill="y")
-        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.configure(yscrollcommand=_scroll_when_needed(scroll, self.tree))
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self.details)
         self.tree.bind("<Double-1>", self.history)
         self.tree.bind("<Return>", self.history)
         self.colors()
         self.refresh()
+
+    def _fit_empty(self, event):
+        if event.height < 112:
+            self.empty_action.pack_forget()
+        elif not self.empty_action.winfo_manager():
+            self.empty_action.pack(pady=(5, 0))
+
+    def _show_all(self):
+        self.query.set("")
+        self.filter_by("All")
 
     def remember(self):
         if self.tree.selection():
@@ -486,9 +623,14 @@ class Workspace:
         self.rows = {}
         self.range.configure(text="")
         self.open_run.state(["disabled"])
+        self.copy.state(["disabled"])
+        self.copy.configure(text="Copy manifest SHA-256")
+        if self.checks is not None:
+            self.checks.pack_forget()
         self.empty.place_forget()
         self.write("No run selected.")
         self.totals = {}
+        self.usage = None
         self.draw()
         self.summary.configure(text="Searching local history…")
         self.paint_filters()
@@ -526,6 +668,7 @@ class Workspace:
             return
         self.store, rows, totals, self.offset, self.usage = payload
         self.totals = totals
+        self.paint_filters()
         self.draw()
         total = totals[self.filter_name]
         self.rows = {r["run_id"]: r for r in rows}
@@ -533,12 +676,12 @@ class Workspace:
         for label, button in self.filters.items():
             button.configure(text=f"{label}  {totals[label]:,}", state="disabled" if label == self.filter_name else "normal")
         self.summary.configure(text="Also included in Review or Failed." if self.filter_name == "Incomplete"
-                               else "Search by case, evidence, item, archive or run ID.")
+                               else f"{self.shortcut}+F to search   ·   Double-click a run to open its history")
         self.range.configure(text=f"{self.offset + bool(rows)}–{self.offset + len(rows)} of {total:,}")
         self.prev.configure(state="normal" if self.offset else "disabled")
         self.next.configure(state="normal" if self.offset + len(rows) < total else "disabled")
         for row, label in zip(rows, counts):
-            self.tree.insert("", "end", iid=row["run_id"], text=label, tags=(label,), values=(
+            self.tree.insert("", "end", iid=row["run_id"], text="  " + label, tags=(label,), values=(
                 row["case_name"], row["case_id"] or "—", row["evidence_id"] or "—",
                 row["started_utc"][:19].replace("T", " ")))
         if rows:
@@ -551,8 +694,10 @@ class Workspace:
             self.selected = None
             self.draw()
             filtered = self.filter_name != "All" or self.request[1]
-            self.empty.configure(text="No matching runs" if filtered else "No packages recorded yet")
-            self.empty.place(relx=.5, rely=.6, anchor="center")
+            self.empty_title.configure(text="No matching runs" if filtered else "No packages recorded yet")
+            self.empty_action.configure(text="Show all runs" if filtered else "Open packaging",
+                                        command=self._show_all if filtered else lambda: self.show("Packaging"))
+            self.empty.place(relx=.5, rely=.5, y=18, anchor="center")
             self.write("Change the filter or clear the search." if filtered else
                        "Open Packaging to create a package, or import prior runs from Job history.")
 
@@ -562,6 +707,45 @@ class Workspace:
         self.detail.delete("1.0", "end")
         self.detail.insert("end", text)
         self.detail.configure(state="disabled")
+
+    def copy_digest(self):
+        selected = self.tree.selection()
+        row = self.rows.get(selected[0]) if selected else None
+        if row and row["manifest_sha256"]:
+            try:
+                self.app.clipboard_clear()
+                self.app.clipboard_append(row["manifest_sha256"])
+                self.copy.configure(text="Copied")
+            except tk.TclError:
+                self.copy.configure(text="Copy failed")
+
+    def _arrange_checks(self, event=None):
+        """Keep every check inline when a side column would clip the result."""
+        row = self.rows.get(self.selected)
+        if self.checks is None or not row:
+            return
+        was_visible = bool(self.checks.winfo_manager())
+        for key, result in self.results_by_check.items():
+            raw = row[key] or ("Not run" if key == "last_check" else "—")
+            value = raw.upper()
+            color = theme.GREEN if value == "PASS" else theme.RED if value.startswith("FAIL") else theme.FG2
+            result.configure(text=value if value in ("PASS", "FAILED", "FAIL") else raw, fg=color)
+        box = self.checks.master
+        # Use measured text widths here. Requested widget sizes can still refer
+        # to the previously selected run until the next Tk geometry pass.
+        width = max(self.app.tk.call("font", "measure", STRONG, value.cget("text"))
+                    for value in self.results_by_check.values())
+        visible = (box.winfo_width() >= 980 + width
+                   and box.winfo_height() >= 52 + self.checks.winfo_reqheight())
+        if visible == was_visible:
+            return
+        if visible:
+            self.checks.pack(side="right", before=self.detail_scroll if self.detail_scroll.winfo_manager() else self.detail,
+                             fill="y", padx=(10, 0))
+        else:
+            self.checks.pack_forget()
+        if event is not None:
+            self.details()
 
     def draw_track(self, *_):
         if not self.track or not self.track.winfo_exists():
@@ -588,13 +772,15 @@ class Workspace:
         if not row:
             return
         self.open_run.state(["!disabled"])
+        self.copy.configure(text="Copy manifest SHA-256", state="normal" if row["manifest_sha256"] else "disabled")
+        self._arrange_checks()
         self.draw()
         label = disposition(row)
         d = self.detail
         self.nodes = []
         d.configure(state="normal")
         d.delete("1.0", "end")
-        d.tag_configure("heading", foreground=theme.WHITE, font=STRONG)
+        d.tag_configure("heading", foreground=theme.WHITE, font=(FACE, 12, "bold"))
         d.tag_configure("result", foreground=status_color(label), font=STRONG)
         d.tag_configure("field", foreground=theme.FG2, font=SMALL)
         d.tag_configure("digest", foreground=theme.FG, font=MONO)
@@ -602,7 +788,7 @@ class Workspace:
         d.tag_configure("note", foreground=theme.FG, spacing3=6)
         d.insert("end", row["case_name"], "heading")
         d.insert("end", f"     {label}     ", "result")
-        d.insert("end", f"Run status  {row['status']}", "field")
+        d.insert("end", f"Original run   {row['status']}", "field")
         if self.active == "Chain of custody":
             d.insert("end", f"     Run ID  {self.selected}\n", "field")
             try:
@@ -618,10 +804,11 @@ class Workspace:
             d.insert("end", row["case_id"] or "—")
             d.insert("end", "        Evidence ID    ", "field")
             d.insert("end", row["evidence_id"] or "—")
-            d.insert("end", "\nAt packaging\t", "field")
-            d.insert("end", f"Structure  {row['verification'] or '—'}        Members  {row['content_verification'] or '—'}")
-            d.insert("end", "        Latest check    ", "field")
-            d.insert("end", row["last_check"] or "Not run")
+            if self.checks is None or not self.checks.winfo_manager():
+                d.insert("end", "\nAt packaging\t", "field")
+                d.insert("end", f"Structure  {row['verification'] or '—'}        Members  {row['content_verification'] or '—'}")
+                d.insert("end", "        Latest check    ", "field")
+                d.insert("end", row["last_check"] or "Not run")
             for key, value in (("Manifest SHA-256", row["manifest_sha256"]), ("Archive", row["archive_path"]),
                                ("Run ID", self.selected)):
                 d.insert("end", "\n" + key + "\t", "field")
@@ -747,4 +934,4 @@ class Workspace:
         if self.active == "Verification":
             draw_checks(self.graph, self.rows.get(self.selected))
         elif self.active == "Dashboard":
-            draw_overview(self.graph, self.totals, self.usage, self.samples)
+            draw_overview(self.graph, self.totals, self.usage, self.samples, expanded=self.expanded)
