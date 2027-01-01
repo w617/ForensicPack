@@ -1204,3 +1204,9 @@ Counts overlap. [Native builds](https://github.com/w617/ForensicPack/actions/run
 The [Windows release build](https://github.com/w617/ForensicPack/actions/runs/53177135688) passed administrator startup, independent verification, damaged archive detection and signed, encrypted scheduled case readback. All 1,913 ZIP entries passed CRC checks. All three launchers report 2.6.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine, license files and version match. The CycloneDX build inventory contains 90 components.
 
 Windows ZIP SHA-256 is `2dce3dd7da7655d9d4d285d45ebd623d38b06e527643096c3ba94a18edf13460`. ForensicPack and OpenSSL verified the detached checksum signature with the existing release key. [Publication](https://github.com/w617/ForensicPack/actions/runs/53178831175) succeeded before the anonymous Latest API query returned HTTP 403. A [read-only check](https://github.com/w617/ForensicPack/actions/runs/53179030251) confirmed Latest, the tag target, all five public download digests and the signature. The temporary workflow was retired. This release makes no claim of Authenticode signing or physical hardware validation.
+
+### M3.18 — Public repository presentation (2027-01-01)
+
+- Refreshed the landing page with the native app mark, direct signed-release downloads, developer attribution and concise capability descriptions.
+- Added a desktop gallery with 12 unchanged synthetic-case screenshots from the v2.6.0 desktop review and a version-pinned documentation index. Links, pinned headings and screenshot hashes were checked.
+- No changes to the released source, native binaries, release assets or tags.

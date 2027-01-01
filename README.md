@@ -1,56 +1,83 @@
-# ForensicPack
+<div align="center">
+  <img src="docs/images/forensicpack.png" width="84" alt="ForensicPack logo">
+  <h1>ForensicPack</h1>
+  <p>Digital evidence packaging, integrity verification and secure delivery.</p>
+  <p>Developed by <a href="https://github.com/w617">github.com/w617</a></p>
+  <p>
+    <a href="https://github.com/w617/ForensicPack/releases/latest"><img src="https://img.shields.io/github/v/release/w617/ForensicPack?label=release&color=155ecc" alt="Latest release"></a>
+    <a href="LICENSE.txt"><img src="https://img.shields.io/badge/license-MIT-24806b" alt="MIT license"></a>
+    <a href="https://github.com/w617/ForensicPack/actions/runs/53177223542"><img src="https://img.shields.io/badge/v2.6.0-native%20builds%20passed-24806b" alt="v2.6.0 native builds passed"></a>
+  </p>
+  <p><strong><a href="https://github.com/w617/ForensicPack/releases/download/v2.6.0/ForensicPack-v2.6.0-windows.zip">Download for Windows</a></strong> &nbsp;·&nbsp; <a href="https://github.com/w617/ForensicPack/releases/latest">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/w617/ForensicPack/tree/v2.6.0">v2.6.0 source</a> &nbsp;·&nbsp; <a href="docs/README.md">Documentation</a></p>
+</div>
 
-Developed by [github.com/w617](https://github.com/w617) · [MIT License](LICENSE.txt)
+[![ForensicPack v2.6.0 dashboard showing verified evidence, a failed recheck and system resources](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-ForensicPack creates and verifies logical evidence archives. It records source hashes, compares archive members with the inventory, and keeps reports and custody records separate from the delivery folder. Packaging, verification and recovery work offline.
+<sub>ForensicPack v2.6.0 on Linux with synthetic evidence. <a href="docs/SCREENSHOTS.md">View the desktop gallery.</a></sub>
 
-[Download the latest public release](https://github.com/w617/ForensicPack/releases/latest) · [Release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Build history](https://github.com/w617/ForensicPack/actions/workflows/development-portable.yml)
+## Features
 
-## Install on Windows
+| Capability | Description |
+| :-- | :-- |
+| **Evidence packaging** | ZIP, 7z and TAR workflows, split archives, manifests, archive and member hashes. |
+| **Drive Health Center** | Read-only source and destination checks, available SMART data, wear, temperature and drive history. |
+| **Independent verification** | Archive structure and content checks, portable recipient verifier, signed manifests and custody records. |
+| **Secure delivery** | SFTP, S3 and FTPS profiles, readback verification, resumable transfer and protected recovery. |
+| **Storage and scheduling** | Watched folders, integrity scrubs, retention and tiering, recovery and optional lab coordination. |
+| **Offline desktop** | Light and dark themes, searchable run history, system performance and local reports. |
 
-Download the Windows ZIP from GitHub Releases. The source archives contain the code.
+## Workspace
 
-1. Download the Windows ZIP and its matching `.sha256` file. For a signed release, also download the adjacent `.sha256.sig` file.
-2. [Verify the download](docs/RELEASE_ARTIFACT_POLICY.md#verify-a-download) with an independently trusted key before running it.
-3. Extract the entire ZIP into a new folder. Keep your previous installation, credentials, case history and receipts until you have tested recovery.
+| Packaging | Drive Health Center |
+| :-- | :-- |
+| [![Packaging workspace with the paths, archive settings and preview](docs/images/packaging.png)](docs/images/packaging.png) | [![Drive Health Center showing source and destination assessments](docs/images/drive-health.png)](docs/images/drive-health.png) |
+| Review the planned operation and retain originals. | Review device warnings before processing. |
+| **Verified transfers** | **Settings** |
+| [![Transfer history and tested SFTP destination](docs/images/transfers.png)](docs/images/transfers.png) | [![Settings with the MIT license and developer link](docs/images/settings.png)](docs/images/settings.png) |
+| Track delivery, readback and recovery. | Developer credit, theme and offline license. |
 
-| In the v2.6.0 ZIP | Use |
-| --- | --- |
-| `Portable\ForensicPackPortable.exe` | Standard-user desktop and per-user scheduling. Keep the executable at a stable path. |
-| `ForensicPack.exe` | Administrator desktop. Keep the adjacent `_internal` folder. |
-| `ForensicPackVerifier\ForensicPackVerifier.exe` | Independent recipient verification. Keep its runtime folder with it. |
+[View all 12 screenshots](docs/SCREENSHOTS.md)
 
-## First package
+## Get started
 
-Use a disposable source with known contents for the first run. Open **Packaging**, select the source and an empty destination, choose ZIP with member verification, and leave source deletion off. Review the result, any scan warnings and the content verification status. In **Job history**, reverify the archive against the retained record.
+1. Download the [Windows ZIP](https://github.com/w617/ForensicPack/releases/download/v2.6.0/ForensicPack-v2.6.0-windows.zip), [SHA-256 checksum](https://github.com/w617/ForensicPack/releases/download/v2.6.0/ForensicPack-v2.6.0-windows.zip.sha256) and [signature](https://github.com/w617/ForensicPack/releases/download/v2.6.0/ForensicPack-v2.6.0-windows.zip.sha256.sig).
+2. [Verify the download](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/RELEASE_ARTIFACT_POLICY.md#verify-a-download) using an independently trusted release key. Extract the entire ZIP into a new folder.
+3. Open the appropriate executable.
 
-The archive goes to the selected destination. On Windows, application records normally go under `%LOCALAPPDATA%\ForensicPack`. Use **Packaging → Metadata** to find the records for that destination. Protect those records separately. They may contain readable case details and are needed for later checks.
+| Use | Executable |
+| :-- | :-- |
+| Standard user | `Portable\ForensicPackPortable.exe` |
+| Administrator | `ForensicPack.exe` with its `_internal` folder |
+| Independent verification | `ForensicPackVerifier\ForensicPackVerifier.exe` with its runtime folder |
 
-## Workflows
+Start with disposable data. Select a source and a separate destination, use member verification and SHA-256, and keep source deletion disabled. Reverify the archive independently before operational use.
 
-| Task | Guide |
-| --- | --- |
-| Review drive condition, SMART readings and automatic packaging checks | [Drive Health Center](docs/OPERATOR_GUIDE.md#drive-health-center) |
-| Choose archive settings, use the CLI, handle split volumes or reverify a moved package | [Packaging and verification](docs/OPERATOR_GUIDE.md) |
-| Set up SFTP, S3, FTPS or FTP and test readback with generated data | [Transfers and destination tests](docs/TRANSFERS_AND_SCHEDULING.md) |
-| Schedule protected packages, start a runner or recover an interrupted upload | [Scheduling and recovery](docs/TRANSFERS_AND_SCHEDULING.md#schedule-packaging) |
-| Evaluate a build on synthetic evidence and record the results | [Acceptance and validation](docs/VALIDATION.md) |
-| Configure optional lab coordination | [Lab network](docs/LAB_NETWORK.md) |
+## Documentation
 
-**Test connection** lists a remote location. **Test destination** asks before writing a 16 KiB synthetic file, compares the downloaded SHA-256 and reports cleanup separately. Opening Transfers or Scheduler starts no upload. Plain FTP exposes passwords and data. Prefer a protected protocol.
+| Operators | Developers |
+| :-- | :-- |
+| [Packaging and verification](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/OPERATOR_GUIDE.md) | [Source and native builds](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/DEVELOPMENT.md) |
+| [Drive health](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/OPERATOR_GUIDE.md#drive-health-center) | [Architecture](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/ARCHITECTURE.md) |
+| [Transfers and scheduling](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/TRANSFERS_AND_SCHEDULING.md) | [Development branch](https://github.com/w617/ForensicPack/tree/dev/forensicpack-integrity) |
+| [Lab coordination](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/LAB_NETWORK.md) | [Progress tracker](https://github.com/w617/ForensicPack/blob/dev/forensicpack-integrity/FORENSICPACK_PROGRESS.md) |
+| [Acceptance testing](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/VALIDATION.md) | [Release notes](https://github.com/w617/ForensicPack/blob/v2.6.0/RELEASE_NOTES.md) · [Changelog](https://github.com/w617/ForensicPack/blob/v2.6.0/CHANGELOG.md) |
 
-ForensicPack handles logical files. Archives have format-specific metadata limits and cannot substitute for a physical disk image. Validate the intended format, recovery path and storage environment before operational use.
+## Build and validation
 
-## Run from source
+The v2.6.0 [Windows release build](https://github.com/w617/ForensicPack/actions/runs/53177135688) passed 760 tests. [Development builds](https://github.com/w617/ForensicPack/actions/runs/53177223542) passed on Windows, macOS and Linux, including 189 desktop tests. The public Windows download has a verified detached checksum signature and CycloneDX SBOM. macOS and Linux bundles are development artifacts.
 
-Use Python 3.10 or later with Tk. From the repository root in a fresh virtual environment, install the development dependencies and run the built-in synthetic checks.
+To run the released source, check out the matching tag and use Python 3.10+ with Tk.
 
 ```sh
+git clone --branch v2.6.0 https://github.com/w617/ForensicPack.git
+cd ForensicPack
 python -m pip install -r src/requirements-dev.txt -r src/requirements-codecs.txt
 python src/forensicpack.py validate-installation
 python src/forensicpack.py gui
 ```
 
-For command-line use, run `python src/forensicpack.py --help`. See the [developer guide](docs/DEVELOPMENT.md) for optional dependencies, offline builds, tests and Windows packaging.
+ForensicPack creates logical evidence packages. Format-specific metadata limits, unavailable drive telemetry and physical write protection must be assessed in your own environment. Review the [validation guide](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/VALIDATION.md) before using live evidence. The Windows release does not include Authenticode signing.
 
-[Architecture](docs/ARCHITECTURE.md) · [Implementation progress](FORENSICPACK_PROGRESS.md) · [Release process](docs/RELEASE_ARTIFACT_POLICY.md)
+---
+
+[MIT License](LICENSE.txt) · [github.com/w617](https://github.com/w617)
