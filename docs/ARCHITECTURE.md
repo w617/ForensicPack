@@ -1,11 +1,13 @@
 # Architecture
 
+> Historical source architecture for the v2.4.0 branch. See the [v2.6.0 architecture](https://github.com/w617/ForensicPack/blob/v2.6.0/docs/ARCHITECTURE.md) for the published release.
+
 ## Top-Level Layout
 
 - `.github/workflows/`: CI, smoke, and release automation
 - `src/`: Python application source, tests, scripts, and assets
-- `release/windows/`: packaged EXE output (vendored/runtime files)
-- `checksums/`: SHA256 checksum artifacts for distributables
+- [GitHub Releases](https://github.com/w617/ForensicPack/releases): downloadable Windows packages
+- Release assets include checksums alongside the downloadable packages.
 - `docs/`: operational and repository documentation
 
 ## Runtime Modules
@@ -44,4 +46,4 @@
 
 - Build automation is in `.github/workflows/release-windows.yml`.
 - Tagged releases (`v*`) build and publish ZIP artifacts.
-- Runtime bundle in `release/windows/` is marked vendored for language stats.
+- Compiled outputs and generated checksum copies are excluded from the tracked source tree.
