@@ -1146,3 +1146,16 @@ A separate 50,000-run synthetic history exposed a label overflow at 1040×640. T
 The packaging queue keeps locked paths readable, removes duplicate status lines and reserves red for failures. The session bar uses the native control height so partial progress stays visible. The sidebar names the active workflow while the log names the current item.
 
 A separate GUI run took four synthetic folders through preflight and created four ZIP packages. The destination was absent until Start. All four archived payloads matched the source SHA-256 values in a separate ZIP reader, source digests and modification times were unchanged, and all four rechecks passed. The run used disposable storage, not physical evidence.
+
+#### Final desktop validation
+
+The final local run passed 775 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. All four jobs in [development run 81](https://github.com/w617/ForensicPack/actions/runs/53160967207) passed for [6373ed0](https://github.com/w617/ForensicPack/commit/6373ed0bba75a3d59929cfaccffffede60ba905c).
+
+| Environment | Passed | Skipped | Additional checks |
+| --- | ---: | ---: | --- |
+| Windows | 745 | 35 | Standard and portable builds |
+| macOS | 745 | 35 | Desktop bundle |
+| Linux | 681 | 99 | 15 packaged transfer and scheduler tests passed |
+| Isolated Linux desktop | 185 | 0 | 18 screenshots of native views with synthetic cases |
+
+All three platforms passed packaged archive round trips, damage detection and encrypted, signed scheduled case readback. Screenshots were reviewed on Linux only. Development artifacts are attached to the workflow run. No release or main-branch change.
