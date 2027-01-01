@@ -1178,3 +1178,9 @@ The native capture script produced 18 views with eight packages and one delibera
 - Sidebar Settings includes the existing appearance preference, the application version and the full MIT license. The desktop asset matches the repository license byte for byte. Copy license preserves the copyright and terms.
 
 Linux regression testing passed 790 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. All 49 focused tests passed after the last keyboard and layout changes. Ruff, Bandit at medium severity and above, installation validation and the Git whitespace check passed. The native capture produced 19 views using synthetic cases. Local checks covered compact and expanded layouts, light and dark themes, keyboard activation with a simulated browser and an exact clipboard comparison. Visual review was limited to Linux.
+
+### M3.17 — ForensicPack v2.6.0 release preparation (2027-01-01)
+
+The release branch takes the Drive Health Center, desktop redesign, developer credit and offline MIT license from `da3b3c3`. The application, fallback version, Windows file properties, release notes and guides now target 2.6.0. The Windows release workflow stages a draft with the standard-user desktop, administrator launcher and standalone verifier.
+
+[Development checks](https://github.com/w617/ForensicPack/actions/runs/53172333267) passed on Windows, Linux and the isolated desktop. The macOS job was cancelled. This release targets Windows. Physical drives and write blockers still require validation in each lab.

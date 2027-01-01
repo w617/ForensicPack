@@ -149,7 +149,7 @@ If a delivery fails, the schedule pauses. Check the receiver for incomplete or t
 
 ## Build and deployment checks
 
-The v2.5.0 Windows package and native development builds include a pinned rclone helper and license. The packaged application requires that helper and will not substitute a PATH executable. Source deployments use rclone on a trusted PATH. No engine download occurs at application startup.
+The v2.6.0 Windows package and native development builds include a pinned rclone helper and license. The packaged application requires that helper and will not substitute a PATH executable. Source deployments use rclone on a trusted PATH. No engine download occurs at application startup.
 
 For a published build, [verify the Windows ZIP](RELEASE_ARTIFACT_POLICY.md#verify-a-download), extract it and place `Portable/ForensicPackPortable.exe` at its final location before registering a task. For a development build, verify the inner archive against its matching checksum and locate the portable executable under `dist`. Validate the scheduler account and a disposable recovery trial before operational use.
 

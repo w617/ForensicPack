@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.0 — 01-Jan-2027 — Drive Health Center and desktop redesign
+
+- Check source and destination health before packaging. Show available SMART data, wear, temperature and history. Preserve unknown readings and stop on critical findings by default.
+- Add read-only drive checks to the desktop and CLI. Include health findings in session reports.
+- Separate initial verification from later rechecks. Improve dashboard search, paging, history and compact layouts.
+- Show paths, warnings and the action on originals before packaging. Honor Skip and Cancel during verification.
+- Credit [github.com/w617](https://github.com/w617) on the dashboard and in Settings. Include the MIT license offline.
+
 ## 2.5.0 — 31-Dec-2026 — Managed delivery and protected scheduled packaging
 
 - Add desktop Transfers and Scheduler views, evidence browsing, custody and performance displays, and conditional editing of optional settings.

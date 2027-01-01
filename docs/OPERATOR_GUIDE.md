@@ -20,7 +20,7 @@ On **Dashboard**, press **Ctrl+F** (**Cmd+F** on macOS) to find a run. Press **E
 
 ## Drive Health Center
 
-This feature is in development after v2.5.0. In **Packaging**, set both folders and choose **Drive Health Center** to inspect the selected paths. Choose **Drive health** in the sidebar for local inventory. Select a row to review **SMART & wear**, **Device** or **History**. **Limitations** explains the scope of the readings. Changing a packaging folder clears the previous path review.
+In **Packaging**, set both folders and choose **Drive Health Center** to inspect the selected paths. Choose **Drive health** in the sidebar for local inventory. Select a row to review **SMART & wear**, **Device** or **History**. **Limitations** explains the scope of the readings. Changing a packaging folder clears the previous path review.
 
 Pack checks the selected top-level source volumes and the destination before it starts hashing. The desktop shows a preview before confirmation and the engine checks again at startup. A missing destination is checked using its nearest existing parent. A shared disk gets one row with both roles. A folder preview alone can miss separately mounted children. A drive check does not inspect every mount nested inside a case.
 

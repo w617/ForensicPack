@@ -10,7 +10,7 @@
 4. Stop on a mismatch or unexpected signature status. Extract the complete verified ZIP into a new directory. Follow the release-specific installation instructions.
 
 ```powershell
-$archive = "ForensicPack-v2.5.0-windows.zip"
+$archive = "ForensicPack-v2.6.0-windows.zip"
 $expected = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
 $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 if ($expected -ne "$actual  $archive") { throw "Archive digest or filename mismatch" }
