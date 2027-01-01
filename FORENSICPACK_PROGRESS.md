@@ -1140,3 +1140,9 @@ Development branch only. The version and archive format are unchanged.
 Local validation used an isolated Linux desktop with synthetic cases and simulated drive telemetry. The capture script produced 18 views, including 1440×900 and 1040×640 dashboards, light mode and a deliberately damaged test package. The full run passed 773 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. Ruff, the medium-and-higher Bandit check of changed application modules, the eight synthetic installation checks and the Git whitespace check passed. Physical drives and native Windows and macOS rendering were not visually tested here.
 
 A separate 50,000-run synthetic history exposed a label overflow at 1040×640. The summary now measures its text and drops the secondary count when needed. Exact totals stay in the filters. The compact rendering regression, 33 focused UI tests and a repeat of paging, filtering, selection, keyboard search, theme switches and workspace navigation passed.
+
+#### Running queue review
+
+The packaging queue keeps locked paths readable, removes duplicate status lines and reserves red for failures. The session bar uses the native control height so partial progress stays visible. The sidebar names the active workflow while the log names the current item.
+
+A separate GUI run took four synthetic folders through preflight and created four ZIP packages. The destination was absent until Start. All four archived payloads matched the source SHA-256 values in a separate ZIP reader, source digests and modification times were unchanged, and all four rechecks passed. The run used disposable storage, not physical evidence.

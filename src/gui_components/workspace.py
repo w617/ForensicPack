@@ -904,9 +904,12 @@ class Workspace:
             text, color = "Review Transfers", theme.RED
         elif self.review_pending:
             text, color = "Review Scheduler", theme.YELLOW
+        elif running:
+            # A one-second sidebar refresh can otherwise name a previous item.
+            mode = "Verification" if self.app._current_run_mode() == "verify" else "Packaging"
+            text, color = f"{mode} in progress", theme.ACCENT
         else:
-            text = self.app._status_var.get() if running else "Local workspace"
-            color = theme.FG2
+            text, color = "Local workspace", theme.FG2
         self.live.configure(text=text, fg=color)
         if self.active in ("Dashboard", "Verification"):
             try:

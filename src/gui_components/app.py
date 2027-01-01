@@ -561,6 +561,7 @@ class ForensicPackApp(tk.Tk):
             self._recent_btn(row, role, var)
             self._browse_btn(row, var, role)
             entry = tk.Entry(row, textvariable=var, width=12, bg=theme.BG3, fg=theme.WHITE,
+                             disabledbackground=theme.BG3, disabledforeground=theme.FG,
                              insertbackground=theme.WHITE, relief="flat", font=FONT_MAIN,
                              highlightthickness=1, highlightbackground=theme.BORDER, highlightcolor=theme.ACCENT)
             entry.pack(side="left", fill="x", expand=True, ipady=5)
@@ -1392,7 +1393,11 @@ class ForensicPackApp(tk.Tk):
             name_lbl.grid(row=0, column=1, sticky="ew")
             phase_lbl = tk.Label(body, text="queued", fg=theme.FG2, bg=row_bg,
                                  font=design.SMALL, width=14, anchor="w", wraplength=98, justify="left")
+            # Retain phase text for sorting but only display it when it adds detail.
+            body.columnconfigure(0, minsize=phase_lbl.winfo_reqwidth() + 8)
             phase_lbl.grid(row=1, column=0, sticky="w", padx=(0, 8))
+            phase_lbl.grid_remove()
+            status_lbl.grid_configure(rowspan=2)
             pb = ttk.Progressbar(body, mode="determinate", length=90, style="Horizontal.TProgressbar")
             pb.grid(row=1, column=1, sticky="ew", pady=3)
             skip_btn = tk.Button(
@@ -1550,8 +1555,8 @@ class ForensicPackApp(tk.Tk):
             self._queue_placeholder.pack(fill="both", expand=True, padx=14)
         for name, btn in self._queue_filter_buttons.items():
             is_active = name == self._queue_filter
-            btn.config(bg=theme.get_color("TINT") if is_active else theme.BG2,
-                       fg=theme.ACCENT if is_active else theme.FG2)
+            bg = theme.get_color("TINT") if is_active else theme.BG2
+            btn.config(bg=bg, highlightbackground=bg, fg=theme.ACCENT if is_active else theme.FG2)
 
     def _refresh_queue_filter_counts(self):
         counts = queue_filter_counts([str(row["state"]) for row in self._queue_rows])
@@ -1606,10 +1611,9 @@ class ForensicPackApp(tk.Tk):
         tk.Label(header, text="Session log", font=FONT_HEAD, fg=theme.WHITE, bg=theme.BG2).pack(side="left")
         tk.Label(header, textvariable=self._status_var, font=design.SMALL, fg=theme.ACCENT,
                  bg=theme.get_color("TINT"), padx=8, pady=3).pack(side="right")
-        track = tk.Frame(outer, height=7, bg=theme.BG2)
-        track.pack(fill="x", padx=14, pady=(0, 8))
-        self._prog_overall = ttk.Progressbar(track, orient="horizontal", mode="determinate", length=100)
-        self._prog_overall.place(relwidth=1, relheight=1)
+        # Keep the native requested height so the progress fill is never clipped.
+        self._prog_overall = ttk.Progressbar(outer, orient="horizontal", mode="determinate", length=100)
+        self._prog_overall.pack(fill="x", padx=14, pady=(0, 8))
         metrics = tk.Frame(outer, bg=theme.BG2)
         metrics.pack(fill="x", padx=14, pady=(0, 10))
         self._session_metrics = []
@@ -2229,6 +2233,8 @@ class ForensicPackApp(tk.Tk):
             pb.config(style="Yellow.Horizontal.TProgressbar")
             if not str(row.get("failure_reason", "")).strip():
                 row["failure_reason"] = "Job cancelled by operator."
+        phase_lbl.grid_remove()
+        status_lbl.grid_configure(rowspan=2)
         if state in {"done", "warning", "error", "skipped", "cancelled"}:
             skip_btn = row.get("skip_btn")
             if isinstance(skip_btn, tk.Button):
@@ -2268,7 +2274,11 @@ class ForensicPackApp(tk.Tk):
         eta_secs = phase_eta_seconds(now - sample[1], sample[2], fraction)
         if eta_secs is not None and eta_secs >= 1.0:
             friendly_phase = f"{friendly_phase} (~{format_duration(eta_secs)} phase)"
-        phase_lbl.config(text=friendly_phase, fg=theme.FG2 if phase not in {"done", "failed"} else theme.GREEN)
+        color = {"failed": theme.RED, "done": theme.GREEN}.get(phase, theme.FG2)
+        phase_lbl.config(text=friendly_phase, fg=color)
+        if phase not in {"queued", "running", "done"} and row["state"] in {"queued", "running"}:
+            status_lbl.grid_configure(rowspan=1)
+            phase_lbl.grid()
         pb.config(mode="determinate", value=fraction * 100)
         self._current_phase = friendly_phase_label(phase, self._current_run_mode())
         if fraction > 0 and status_lbl.cget("text") == "Queued":

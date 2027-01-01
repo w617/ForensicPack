@@ -71,3 +71,27 @@ def test_compact_queue_and_log(packaging):
     assert not app._log_hint.winfo_manager()
     app._clear_log()
     assert app._log_hint.winfo_manager() and not app._log.get("1.0", "end-1c")
+
+
+def test_live_queue_legibility(packaging):
+    from gui_components.themes import theme
+    app = packaging
+    app._set_mutable_controls_enabled(False)
+    try:
+        for entry in app._path_entries.values():
+            assert entry.cget("disabledbackground") == theme.BG3
+            assert entry.cget("disabledforeground") == theme.FG
+        app._build_queue_rows(["Item"])
+        row = app._queue_rows[0]
+        assert not row["phase_lbl"].winfo_manager()
+        app._update_item_status(0, "running")
+        app._update_item_progress(0, .7, "verify")
+        assert row["phase_lbl"].winfo_manager()
+        app._update_item_progress(0, .7, "failed")
+        assert row["phase_lbl"].cget("foreground") == theme.RED
+        app._update_item_status(0, "error")
+        assert not row["phase_lbl"].winfo_manager()
+        assert row["status_lbl"].cget("foreground") == theme.RED
+        assert row["why_visible"]
+    finally:
+        app._set_mutable_controls_enabled(True)
