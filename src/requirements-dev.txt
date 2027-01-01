@@ -10,5 +10,5 @@ ruff==0.14.10
 mypy==1.19.0
 bandit==1.9.2
 pip-audit==2.10.0
-cyclonedx-bom==7.2.1
+cyclonedx-bom==9.0.2
 -r requirements-7z.txt
