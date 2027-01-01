@@ -149,8 +149,8 @@ If a delivery fails, the schedule pauses. Check the receiver for incomplete or t
 
 ## Build and deployment checks
 
-Native development packages include a pinned rclone helper and license. The packaged application requires that helper and will not substitute a PATH executable. Source deployments use rclone on a trusted PATH. No engine download occurs at application startup.
+The v2.5.0 Windows package and native development builds include a pinned rclone helper and license. The packaged application requires that helper and will not substitute a PATH executable. Source deployments use rclone on a trusted PATH. No engine download occurs at application startup.
 
-Use the Windows AMD64 development ZIP inside the GitHub Actions artifact. Check the inner ZIP against its accompanying SHA-256, extract it and keep the portable executable in its final location before registering a task. Development builds have not been independently qualified for evidence handling. The Linux build uses the Ubuntu 24.04 runner for compatibility with systems that have an older glibc than the latest Ubuntu runner.
+For a published build, [verify the Windows ZIP](RELEASE_ARTIFACT_POLICY.md#verify-a-download), extract it and place `Portable/ForensicPackPortable.exe` at its final location before registering a task. For a development build, verify the inner archive against its matching checksum and locate the portable executable under `dist`. Validate the scheduler account and a disposable recovery trial before operational use.
 
 The build host needs GnuPG to verify the pinned release signature and archive SHA-256. For an offline build, set `FORENSICPACK_RCLONE_RELEASE_DIR` to a directory containing the pinned platform ZIP and original signed `SHA256SUMS`. Run the build script for the intended platform. The `transfer-engine --require-bundled` command checks the installed helper and license without connecting to a remote. Use its exit status for a windowed executable.

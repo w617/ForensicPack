@@ -1,4 +1,4 @@
-# Python
+# Python and development environments
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -6,21 +6,31 @@ __pycache__/
 .ruff_cache/
 .coverage
 coverage.xml
-
-# Virtual environments
+htmlcov/
 .venv/
-src/.venv-build/
+.venv-build/
 
-# Build outputs
-src/build/
-src/dist/
-release/windows/
+# Build and distribution outputs. Keep src/ForensicPack.spec tracked.
+/src/build/
+/src/dist/
+/src/bundles/
+/src/ForensicPackPortable.spec
+/src/ForensicPackVerifier.spec
 *.spec.bak
+/release/windows/
+/checksums/
+/desktop-review/
+/ForensicPack-v*-windows.zip
+/ForensicPack-v*-sbom.cdx.json
+*.sha256.sig
 
 # ForensicPack runtime outputs
 ForensicPack_Report_*
 ForensicPack_Audit_*
 forensicpack_state.db*
+history.db
+history.db-*
+gui_settings.json
 *.partial
 *.partial.*
 tmp_*_manifest.txt
@@ -32,4 +42,4 @@ tmp_*_manifest.txt
 *.audit.jsonl
 
 # Local test output
-src/TestOutput*/
+/src/TestOutput*/

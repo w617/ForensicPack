@@ -2,7 +2,10 @@
 
 **Audit date:** 2026-12-27  
 **Baseline:** v2.3.5, commit [276a0618d3efd9142f5e041a8a64acf45935d13f](https://github.com/w617/ForensicPack/commit/276a0618d3efd9142f5e041a8a64acf45935d13f)  
-**Status:** Development in progress on dev/forensicpack-integrity. See the implementation log below. The original audit describes v2.3.5.
+**Current source** — v2.5.0 on `dev/forensicpack-integrity`. The original audit below describes v2.3.5. The M3 series identifies roadmap milestones. Published version numbers come from [GitHub Releases](https://github.com/w617/ForensicPack/releases).
+
+[Release verification](#v250-build-verification) · [Repository cleanup](#m312--repository-cleanup) · [Operator guide](docs/OPERATOR_GUIDE.md) · [Development](docs/DEVELOPMENT.md)
+
 **Owner:** ForensicPack maintainers  
 **Mission:** A fast, offline-first, verifiable logical evidence packaging, delivery and archival platform; not an acquisition, analysis, or physical imaging product.
 
@@ -1095,3 +1098,13 @@ The [Windows release workflow](https://github.com/w617/ForensicPack/actions/runs
 The [cross-platform checks](https://github.com/w617/ForensicPack/actions/runs/53078988525) used the same commit. Counts overlap. The downloaded macOS, Debian and Linux archives matched their checksums. Nine destination tests passed again using the downloaded Linux build.
 
 All five draft assets matched the sizes and SHA-256 digests of the [downloaded release workflow files](https://github.com/w617/ForensicPack/actions/runs/53078991024/artifacts/18376359329). The Windows ZIP SHA-256 is `d6cf03bc469ada6f6ed2b171d65a12b53c91b5bfbaa814ab12728d909d5d773a`. OpenSSL and ForensicPack independently verified the detached checksum signature using the key retained from v2.4.0. The ZIP passed CRC checks. All three Windows executables report product and file version 2.5.0. Only the administrator launcher requests elevation. The portable and folder copies of the transfer engine and its license matched byte for byte. The CycloneDX SBOM describes the Python build environment. No Authenticode or hardware qualification is claimed.
+
+### M3.12 — Repository cleanup
+
+The [pre-cleanup revision](https://github.com/w617/ForensicPack/tree/05f73c10e94141834fa99cb53baf77980153818a) retains the original distribution for historical review. Use [GitHub Releases](https://github.com/w617/ForensicPack/releases) to obtain published software.
+
+- Removed the checked-in Windows runtime (1,006 generated files), two obsolete checksum lists and the old distribution readme from the development branch. The old executable digest in two locations had 65 hex digits. No release assets or Git history were deleted.
+- The README now points to the current download channel and distinguishes the Windows launchers. The operator and developer guides preserve the verification, metadata, source retention and build instructions. Updated architecture and release documentation describe the active engine, signed artifacts and draft workflow.
+- Preserved all 203 tracked source files, including the synthetic cases, application assets and build recipes. The workflows, public trust material, release version and release notes are unchanged. The cleanup does not publish a release or merge to main.
+- A clean copy of the complete source tree passed 602 tests with 77 skips. Ruff and all eight synthetic installation checks passed. The seven operator example commands ran successfully on disposable data. The source stayed unchanged and the copied archive matched byte for byte. The standalone verifier accepted the signed v2.5.0 ZIP against the trusted release key.
+- The ignore check covers 14 generated paths and all retained paths. Validate the complete proposed Git tree against the parent before updating the branch. A smaller checkout does not reduce the history already stored in Git.

@@ -17,8 +17,3 @@
 *.7z binary
 *.ico binary
 *.png binary
-
-# Keep packaged runtime/vendor files out of GitHub language stats
-release/windows/** linguist-vendored
-release/windows/** linguist-generated
-checksums/** linguist-generated

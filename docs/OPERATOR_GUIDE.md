@@ -1,0 +1,82 @@
+# Packaging and verification
+
+Start with a disposable copy of a small case and record a known SHA-256 value. Use separate folders for source, output, application data and verification scratch space. Keep the originals until an independent restore and the applicable retention review are complete.
+
+## Package a case
+
+1. From **Dashboard**, open **Packaging**. Browse for a source or use the evidence browser to queue items. Review the source, destination, exclusions and case identifiers. Saved queues can contain sensitive paths.
+2. Choose an archive format. For a first trial, select ZIP with member verification and SHA-256 enabled. Leave source deletion off. Review the free space estimate. A dry run can check the inventory without creating a package.
+3. Start packaging. Keep the source stable throughout the scan and readback. Packaging operates on live files and cannot provide a filesystem snapshot.
+4. Review the session report, scan issues, warnings and member verification outcome. **Last report** opens the most recent report. **Metadata** opens the destination's records.
+5. Reverify a copy from the delivery location. Confirm that the source remains available and its independently measured digest is unchanged.
+
+Use **Help (F1)** for offline guidance. The elevated Windows desktop may reject drag-and-drop from ordinary Explorer. Use the internal browser or browse controls in that case.
+
+## Select an archive format
+
+| Format | Considerations |
+| --- | --- |
+| ZIP | Supports Smart and Adaptive ZIP compression. Member readback checks content without unpacking the entire archive to disk. |
+| TAR.GZ, TAR.BZ2, TAR.ZST | Streamed member checks. TAR.ZST requires the Zstandard codec. |
+| 7z | Supports passwords and split volumes. Normal desktop creation uses external 7-Zip. The Windows release excludes `7z.exe`. Protected scheduled jobs use the bundled Python 7z library. |
+
+For ordinary 7z verification, **Verification temporary folder** or `--verify-temp-dir` selects existing scratch storage outside the source and destination. Leave it blank for the system temporary folder. Allow space for the inventoried contents plus the larger of 10% or 64 MiB. The application tracks reservations within one process. Other processes can still consume the space. A crash can leave extracted files behind. Treat the scratch area as sensitive.
+
+Native 7z creation uses an explicit file list. Newline, carriage return and NUL cannot safely represent a name there. For single-volume 7z, `pack --stream-7z` supports member hashing without extracting to disk. It requires `py7zr`, member verification and source retention. Keep all parts of a split archive together. Use `--ask-password` for encrypted archives to keep the password out of process arguments.
+
+## Find the records
+
+For a normal packaging session, the destination contains the deliverable archive or split volumes. ForensicPack keeps the supporting records under the application data root. On Windows this defaults to `%LOCALAPPDATA%\ForensicPack`. An isolated profile can use `FORENSICPACK_APPDATA`. Set it before launching. Keep it outside intake and output folders.
+
+| Location under the application data root | What to retain |
+| --- | --- |
+| `history.db` | Searchable run history, verification events and local workflow records |
+| `forensicpack_state.db` | Default resume state, unless a custom database is configured |
+| `Cases\<destination>-<identifier>\Runs\<run-id>` | Original attempt log, manifests, checksums and other enabled sidecars |
+| `Cases\<destination>-<identifier>\History` | Preserved older metadata when applicable |
+| `Cases\<destination>-<identifier>` | Session reports and compatibility copies of the latest completed records |
+
+The workspace identifier uses the resolved destination path. For a failed attempt follow the audit path in the report. The latest completed copy may describe a different attempt. Historical metadata cannot recover archive bytes replaced by a rebuild.
+
+Case names, source paths and reports can remain readable even with encrypted archives. Restrict application data, credentials, external trust files and backups to the intended accounts. Preserve independently trusted keys or manifest digests for the recipient. See [scheduled packaging](TRANSFERS_AND_SCHEDULING.md) for password files, signing keys and saved connection settings.
+
+## Choose the right check
+
+| Check | What it establishes |
+| --- | --- |
+| Package member verification | Compares the SHA-256 of each archived member to the source inventory. Review omissions and warnings separately. |
+| `verify` | Tests archive structure and checks available checksum sidecars. A structural pass alone cannot confirm every source file was included. |
+| `reverify` | Uses an indexed run to check retained records, archive volumes, structure and member content at the selected location. Original source files are unnecessary. |
+| `transfer-verify` | Copies data and compares the transferred bytes using the selected hash. |
+| `verify-records` | Checks the exported inventory and optionally the supplied archive volumes. Authenticate signatures or digests separately. |
+| `check-release` | Checks the software download using the signed checksum and an independently trusted release key. |
+
+In **Job history**, find the original run and choose **Reverify**. Select the current archive folder. Reverification creates a separate result and preserves the original outcome. Imported historical runs still need verification. An interrupted run can remain incomplete.
+
+**Export Records** produces a checked ZIP of the retained documentation. It excludes archive evidence. Session reports can name other items processed together. Review the contents before sharing. Use a new filename for each export.
+
+## Command-line trial
+
+Run these examples from the repository root after [setting up the source environment](DEVELOPMENT.md). Use a disposable input directory containing a case subfolder, a new output directory and a separate delivery folder. Replace `RUN_ID` with the value returned by history. The copy keeps the source folder name, so the delivered archives are in `Delivery/Output`. Use fresh trial folders on repeat runs.
+
+```sh
+python src/forensicpack.py pack --source Input --output Output --format zip --hash SHA256 --scan-errors strict --strict-result --report-json --examiner "Training" --case-id DEMO-001 --evidence-id ITEM-1
+python src/forensicpack.py verify --input Output --hash SHA256 --report-json
+python src/forensicpack.py transfer-verify --source Output --destination Delivery --hash SHA256 --report transfer-report.json
+python src/forensicpack.py history --query DEMO-001
+python src/forensicpack.py reverify --run RUN_ID --archive-dir Delivery/Output
+python src/forensicpack.py export-records --run RUN_ID --output verification-records.zip
+python src/forensicpack.py verify-records --input verification-records.zip --archive-dir Delivery/Output
+```
+
+The strict packaging example requires member checks, archive hashes and retained sources. Review any nonzero exit status. Use `history --import-existing` for retained prior runs. Repeat `--run` when exporting multiple records.
+
+## Same-folder output, resume and deletion
+
+When a populated folder is both source and destination, ForensicPack excludes recognized generated items. These include prior archives associated with sibling sources, split volumes, manifests, audit logs, reports, checksum sidecars, partial files and legacy `_ForensicPack_Metadata` folders. A standalone archive or unrelated PEM, SIG or JSON file can itself be evidence. Review the planned inventory before continuing.
+
+**Resume** rechecks the manifest digest, expected path, complete volume set, archive hashes and current source hashes. Changed inputs, incomplete records or an old job without the required digest can require rebuilding. **Skip Existing** cannot override these checks. Allow time for a full readback.
+
+**Delete Source** is an optional advanced operation. A complete scan, verified member hashes, a warning-free result and a fresh source check are required. A file can still change after inspection. Keep source deletion off while validating the workflow. After interruption, inspect the audit and source retirement records before taking further action.
+
+For remote copies, use the [transfer recovery procedure](TRANSFERS_AND_SCHEDULING.md#review-an-interrupted-upload). Test restores and media handling with the [acceptance matrix](VALIDATION.md).

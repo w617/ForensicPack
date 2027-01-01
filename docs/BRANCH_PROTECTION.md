@@ -1,38 +1,13 @@
-# Branch Protection Setup (main)
+# Suggested protections for main
 
-Apply these settings on GitHub for `main`:
+These are recommendations for maintainers. They do not describe or change the repository's live rules.
 
-- Require a pull request before merging
-- Require status checks to pass before merging
-  - `CI / Tests (ubuntu-latest / py3.10) (push)`
-  - `CI / Tests (ubuntu-latest / py3.11) (push)`
-  - `CI / Tests (ubuntu-latest / py3.12) (push)`
-  - `CI / Tests (windows-latest / py3.10) (push)`
-  - `CI / Tests (windows-latest / py3.11) (push)`
-  - `CI / Tests (windows-latest / py3.12) (push)`
-  - `Smoke CLI / smoke (push)`
-- Require branches to be up to date before merging
-- Restrict direct pushes to `main` (recommended)
+Use a pull request for integration. Select status checks from a recent pull request for the target branch, using the check names reported by GitHub. A workflow displayed only on a push may leave a pull request waiting indefinitely.
 
-## Manual Path
+| Workflow | Checks to review |
+| --- | --- |
+| [CI](../.github/workflows/ci.yml) | Ubuntu and Windows tests for Python 3.10, 3.11, 3.12 and 3.13, quality and security checks, coverage and the Windows packaged executable |
+| [Smoke CLI](../.github/workflows/smoke-cli.yml) | The smoke job runs a packaging dry run and verification against the tracked synthetic cases. |
+| [Development portable builds](../.github/workflows/development-portable.yml) | Inspect desktop and native build results separately. This workflow is scoped to selected development pushes and manual runs. |
 
-1. Open: `Settings -> Branches -> Add branch protection rule`
-2. Branch name pattern: `main`
-3. Enable options above and save.
-
-## Optional CLI (GitHub CLI)
-
-If `gh` is installed and authenticated:
-
-```bash
-gh api \
-  --method PUT \
-  -H "Accept: application/vnd.github+json" \
-  /repos/w617/ForensicPack/branches/main/protection \
-  -f required_status_checks.strict=true \
-  -f enforce_admins=true \
-  -f required_pull_request_reviews.dismiss_stale_reviews=true \
-  -f restrictions=
-```
-
-Then add required checks in the GitHub UI (recommended for reliability).
+Confirm that required checks run on pull requests before enforcing them. Review [publication triggers](RELEASE_ARTIFACT_POLICY.md#maintainer-workflow) separately when integrating release metadata.
