@@ -26,6 +26,8 @@
 | **Storage and scheduling** | Watched folders, integrity scrubs, retention and tiering, recovery and optional lab coordination. |
 | **Offline desktop** | Light and dark themes, searchable run history, system performance and local reports. |
 
+[Direct transfer between two computers](docs/DIRECT_TRANSFER.md) is available in development builds.
+
 ## Workspace
 
 | Packaging | Drive Health Center |

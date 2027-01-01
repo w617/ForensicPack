@@ -387,10 +387,12 @@ class TransfersWindow(ttk.Frame):
             info = "SHA-256 readback required"
         except (RuntimeError, OSError, ValueError):
             self.available = False
-            info = "Transfer engine unavailable"
+            info = "rclone unavailable"
         ttk.Label(top, text=info, style="Muted.TLabel").pack(side="left", padx=14)
         self.add = ttk.Button(top, text="New connection", command=lambda: edit_connection(app, None, self.refresh))
         self.add.pack(side="right")
+        self.direct = ttk.Button(top, text="Direct transfer", command=self.open_direct)
+        self.direct.pack(side="right", padx=(0, 8))
         row = ttk.Frame(self)
         row.pack(fill="x")
         ttk.Label(row, text="Connection").pack(side="left")
@@ -459,6 +461,16 @@ class TransfersWindow(ttk.Frame):
         self.poll()
         self.bind("<Destroy>", lambda e: self.after_cancel(self.timer) if e.widget is self else None, add="+")
 
+    def open_direct(self):
+        from gui_components.direct_window import DirectWindow
+
+        if self.session.running:
+            return
+        selected = self.packages.selection()
+        run = selected[0] if selected and selected[0] in self.eligible else None
+        values = self.packages.item(run, "values") if run else ()
+        return DirectWindow(self.app, self.session, run, "   ·   ".join(v for v in values[:3] if v))
+
     def connection(self):
         return self.profiles.get(self.name.get())
 
@@ -514,7 +526,7 @@ class TransfersWindow(ttk.Frame):
             message = (f"{protocol_label(data)}   ·   {connection_address(data)}   /   {data['destination']}"
                        f"   ·   {speed}   ·   {data['retries']} {retry}")
         else:
-            message = "Add a connection to send packages. Credentials stay in external files."
+            message = "Use Direct transfer for another ForensicPack computer or add a server connection."
         self.summary.configure(text=message, foreground=theme.YELLOW if data and data["backend"] == "ftp" else theme.FG2)
         self.load_check(data)
         self.enable()
@@ -556,7 +568,8 @@ class TransfersWindow(ttk.Frame):
 
     def enable(self, *_):
         ready = self.connection() and not self.session.running
-        self.add.configure(state="disabled" if self.session.running else "normal")
+        for button in (self.direct, self.add):
+            button.configure(state="disabled" if self.session.running else "normal")
         self.selector.configure(state="disabled" if self.session.running else "readonly")
         for button in (self.edit, self.remove):
             button.configure(state="normal" if ready else "disabled")

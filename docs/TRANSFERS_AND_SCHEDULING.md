@@ -2,6 +2,8 @@
 
 ForensicPack works offline with local packaging, verification and history. Network access starts when an operator tests a connection, requests a remote operation or enables a job with a remote destination and a scheduler processes it. Opening Transfers or Scheduler does not contact an endpoint.
 
+For a one-time handoff between two development builds, see [Direct transfer](DIRECT_TRANSFER.md). Select **Start receiver** to listen on the receiving computer. Select **Send package** and confirm the target on the sending computer.
+
 ## Set up a destination
 
 1. Open **Transfers → New connection**. Give the connection a unique name with 2–40 letters, digits, dashes or underscores. Start with a letter. The name becomes read-only after saving.
