@@ -4,17 +4,21 @@ Start with a disposable copy of a small case and record a known SHA-256 value. U
 
 ## Package a case
 
-1. From **Dashboard**, open **Packaging**. Browse for a source or use the evidence browser to queue items. Review the source, destination, exclusions and case identifiers. Saved queues can contain sensitive paths.
+1. From **Dashboard**, choose **New package**. Browse for a source or use the evidence browser to queue items. Review the source, destination, exclusions and case identifiers. Saved queues can contain sensitive paths.
 2. Choose an archive format. For a first trial, select ZIP with member verification and SHA-256 enabled. Leave source deletion off. Review the free space estimate. A dry run can check the inventory without creating a package.
 3. Start packaging. Keep the source stable throughout the scan and readback. Packaging operates on live files and cannot provide a filesystem snapshot.
-4. Review the session report, scan issues, warnings and member verification outcome. **Last report** opens the most recent report. **Metadata** opens the destination's records.
+4. Review the session report, scan issues, warnings and member verification outcome. The **Open** menu contains **Last report** and **Metadata folder**.
 5. Reverify a copy from the delivery location. Confirm that the source remains available and its independently measured digest is unchanged.
 
-Use **Help (F1)** for offline guidance. The elevated Windows desktop may reject drag-and-drop from ordinary Explorer. Use the internal browser or browse controls in that case.
+Use **F1** on a field or open **Field help** for offline guidance. The elevated Windows desktop may reject drag-and-drop from ordinary Explorer. Use the internal browser or browse controls in that case.
+
+## Review a run
+
+On **Dashboard**, press **Ctrl+F** (**Cmd+F** on macOS) to find a run. Press **Esc** to clear the search. The document search icon opens ranked full-text results. Select a run and choose **Open in history** to review its verification events. The original outcome stays visible after a failed recheck.
 
 ## Drive Health Center
 
-This feature is in development after v2.5.0. In **Packaging**, set both folders and choose **Drive Health Center** to inspect the selected paths. **Storage health → Drive health** requests local inventory. The center lists the drive, its role, the reason for its rating and available measurements. Select a row to review **SMART & wear**, **Device** or **History**. Changing a packaging folder clears the previous path review.
+This feature is in development after v2.5.0. In **Packaging**, set both folders and choose **Drive Health Center** to inspect the selected paths. Choose **Drive health** in the sidebar for local inventory. Select a row to review **SMART & wear**, **Device** or **History**. **Limitations** explains the scope of the readings. Changing a packaging folder clears the previous path review.
 
 Pack checks the selected top-level source volumes and the destination before it starts hashing. The desktop shows a preview before confirmation and the engine checks again at startup. A missing destination is checked using its nearest existing parent. A shared disk gets one row with both roles. A folder preview alone can miss separately mounted children. A drive check does not inspect every mount nested inside a case.
 

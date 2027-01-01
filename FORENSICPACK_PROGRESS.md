@@ -1159,3 +1159,15 @@ The final local run passed 775 tests with five Windows-only skips and 12 pyftpdl
 | Isolated Linux desktop | 185 | 0 | 18 screenshots of native views with synthetic cases |
 
 All three platforms passed packaged archive round trips, damage detection and encrypted, signed scheduled case readback. Screenshots were reviewed on Linux only. Development artifacts are attached to the workflow run. No release or main-branch change.
+
+### M3.15 — Examiner workflow and verification controls (2027-01-01)
+
+- The sidebar collapses at laptop widths. The dashboard groups integrity, free space and system load. The inspector keeps packaging checks separate from later rechecks.
+- Dashboard search filters as you type. Ranked search pages beyond 200 results and opens the selected run in history. An unavailable history clears the previous counts.
+- Intake, packaging, drive health, transfers, scheduling and operations use shorter labels and fewer idle controls. F1 opens help for the focused packaging field.
+- Preflight shows drive findings, paths and the action on originals before Start. Detailed settings remain available. The resume path comes from the engine resolver. Packaging and verification previews leave absent destination folders untouched.
+- Verification now honors the queue cancellation token. Interrupted jobs report skipped or cancelled, and late progress events cannot re-enable Skip. Existing callers can omit the token.
+
+Local Linux validation used synthetic evidence only. The regression suite passed 786 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. A further 25 tests passed after the last dialog and Operations center edits. Ruff, Bandit at medium severity and higher on changed application modules, the Git whitespace check and eight installation checks passed.
+
+The native capture script produced 18 views with eight packages and one deliberately damaged archive. A separate 50,000-run history exercised search, paging, resizing and both themes. Four ZIPs created through the desktop passed independent readback. Source hashes and modification times stayed unchanged. Two additional GUI runs exercised Skip and Cancel during verification and preserved the input archive. Drive health used synthetic telemetry. Windows and macOS appearance, physical drives and write blockers still require direct review.

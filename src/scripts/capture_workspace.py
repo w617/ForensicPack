@@ -65,7 +65,9 @@ def capture(target):
         source, out = root / "Intake", root / "Delivery"
         runs = []
         store = HistoryStore()
-        for i, name in enumerate(("Camera export", "Workstation", "Lab notes", "Mobile export", "USB image"), 1):
+        cases = ("Camera export", "Lab notes", "SD card", "Network logs", "Workstation",
+                 "Mailbox export", "Mobile export", "USB image")
+        for i, name in enumerate(cases, 1):
             case = source / f"Demo-{i:03}"
             item = case / name
             item.mkdir(parents=True)
@@ -80,10 +82,11 @@ def capture(target):
             runs.append(result)
         transfer(store, result.run_id, "Intake desk", "Examiner A", "Initial review")
         assert reverify_run(result.run_id)["status"] == "pass"
-        broken = Path(runs[1].archive_path)
+        damaged = runs[cases.index("Workstation")]
+        broken = Path(damaged.archive_path)
         assert out.resolve() in broken.resolve().parents
         broken.write_bytes(b"deliberately damaged synthetic fixture")
-        assert reverify_run(runs[1].run_id)["status"] == "failed"
+        assert reverify_run(damaged.run_id)["status"] == "failed"
         app = ForensicPackApp()
         errors = []
         app.report_callback_exception = lambda *exc: errors.append("".join(traceback.format_exception(*exc)))
@@ -121,14 +124,14 @@ def capture(target):
             ws = app.workspace
             app.geometry("1440x900+0+0")
             wait(lambda: not ws.loading)
-            assert ws.totals["Failed"] == 1 and ws.totals["Verified"] == 4
+            assert ws.totals["Failed"] == 1 and ws.totals["Verified"] == len(cases) - 1
             ws.tree.selection_set(result.run_id)
             wait()
             assert result.run_id in ws.detail.get("1.0", "end")
             wait(lambda: len(ws.samples) >= 2)
             snap("Dashboard")
-            ws.tree.selection_set(runs[1].run_id)
-            wait(lambda: ws.selected == runs[1].run_id)
+            ws.tree.selection_set(damaged.run_id)
+            wait(lambda: ws.selected == damaged.run_id)
             snap("Failed-recheck")
             ws.tree.selection_set(result.run_id)
             wait(lambda: ws.selected == result.run_id)
@@ -197,7 +200,7 @@ def capture(target):
             book = ws.enterprise
             book.select(book.tabs()[-1])
             chart = next(child for child in descendants(book) if isinstance(child, PerformanceChart))
-            wait(lambda: len(chart.series) == 5)
+            wait(lambda: len(chart.series) == len(cases))
             chart.step(-1)
             wait()
             snap("Performance")
@@ -218,7 +221,7 @@ def capture(target):
             ws.transfers.query.set("")
             ws.transfers.search()
             wait()
-            assert len(ws.transfers.packages.get_children()) == 5
+            assert len(ws.transfers.packages.get_children()) == len(cases)
             snap("Transfers")
             from gui_components.transfers_window import show_destination_result
             dialog = show_destination_result(app, ws.transfers.last_check)

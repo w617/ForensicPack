@@ -17,6 +17,31 @@ def status_color(label):
     return {"Verified": theme.GREEN, "Review": theme.YELLOW, "Failed": theme.RED}.get(label, theme.FG2)
 
 
+def scrollbars(widget, *, horizontal=False):
+    """Only show scrollbars on a gridded table or text pane when its contents overflow."""
+    frame = widget.master
+    row = int(widget.grid_info()["row"])
+
+    def connect(axis, row, column, sticky):
+        vertical = axis == "y"
+        bar = ttk.Scrollbar(frame, orient="vertical" if vertical else "horizontal",
+                            command=widget.yview if vertical else widget.xview)
+        bar.grid(row=row, column=column, sticky=sticky)
+
+        def update(first, last):
+            bar.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                bar.grid_remove()
+            elif not bar.winfo_manager():
+                bar.grid()
+
+        widget.configure(**{axis + "scrollcommand": update})
+
+    connect("y", row, 1, "ns")
+    if horizontal:
+        connect("x", row + 1, 0, "ew")
+
+
 def defaults(root):
     # Set classic Tk defaults before constructing any forms, including future popups.
     for name, value in (("TkDefaultFont", BODY), ("TkTextFont", BODY), ("TkMenuFont", BODY),
@@ -65,7 +90,7 @@ def _button_surfaces(root, style):
             ("Quiet.TButton", theme.BG, theme.BG3),
             ("Toolbar.TButton", theme.BG2, theme.BG3),
             ("Filter.TButton", theme.BG, theme.BG3),
-            ("Current.Filter.TButton", tint, tint),
+            ("Current.Filter.TButton", theme.BG, theme.BG3),
             ("TMenubutton", theme.BG3, tint)):
         part = "Menubutton" if name == "TMenubutton" else "Button"
         element = f"Pack.{theme.current_theme_name}.{name}.surface"
@@ -113,12 +138,12 @@ def styles(root):
     s.configure("TNotebook", borderwidth=0, tabmargins=0, lightcolor=theme.BG, darkcolor=theme.BG, bordercolor=theme.BG)
     s.configure("TNotebook.Tab", padding=(10, 8), font=(FACE, 10, "bold"),
                 lightcolor=theme.BG3, darkcolor=theme.BG3, bordercolor=theme.BG)
-    s.map("TNotebook.Tab", lightcolor=[("selected", theme.ACCENT)], darkcolor=[("selected", theme.BG2)])
+    s.map("TNotebook.Tab", padding=[("selected", (10, 8))], lightcolor=[("selected", theme.ACCENT)], darkcolor=[("selected", theme.BG2)])
     s.configure("TPanedwindow", background=theme.BG)
     s.configure("Sash", sashthickness=7, gripcount=0, background=theme.BORDER, lightcolor=theme.FG2, gripcolor=theme.BORDER)
     s.configure("Empty.TLabel", background=theme.BG2, foreground=theme.FG2, font=BODY)
     s.configure("Filter.TButton", foreground=theme.FG, background=theme.BG,
-                font=SMALL, padding=(3, 7), borderwidth=0, relief="flat", width=-1)
+                font=SMALL, padding=(8, 7), borderwidth=0, relief="flat", width=-1)
     s.map("Filter.TButton", background=[("active", theme.BG3)], foreground=[("active", theme.WHITE)])
     s.map("Current.Filter.TButton", foreground=[("disabled", theme.ACCENT), ("!disabled", theme.ACCENT)])
     for action, tone in (("Failed", theme.RED), ("Review", theme.YELLOW)):

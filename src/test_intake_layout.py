@@ -70,6 +70,17 @@ def test_intake_queue_navigation(tmp_path, monkeypatch):
         intake.up.invoke()
         assert intake.items[0].path == b.resolve() and intake.selected() == 0
         assert intake.path_preview.get() == str(b.resolve())
+        assert intake.tree.set("0", "order") == "1"
+        assert intake.tree.set("0", "path") == b.name
+        assert intake.tree.set("0", "preset") == intake.items[0].preset
+        intake.set_busy("review")
+        app.update()
+        assert intake.cancel_button.winfo_ismapped() and not intake.close_button.winfo_ismapped()
+        assert intake.review_button.instate(["disabled"])
+        intake.set_busy("")
+        app.update()
+        assert intake.close_button.winfo_ismapped() and not intake.cancel_button.winfo_ismapped()
+        assert intake.review_button.instate(["!disabled"])
         intake.toggle_performance()
         app.update()
         assert intake.performance_panel.winfo_ismapped()

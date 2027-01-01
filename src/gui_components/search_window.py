@@ -1,67 +1,93 @@
 """Ranked full-text search across local history records."""
+import sqlite3
 import tkinter as tk
 from tkinter import ttk
 
-from gui_components.themes import theme
+from gui_components.design import scrollbars
 from history import HistoryStore, fulltext_search
 
 
 def search_window(parent):
     win = tk.Toplevel(parent)
     win.title("ForensicPack • Search history")
-    win.geometry("860x520")
-    frame = ttk.Frame(win, padding=14)
+    win.geometry(f"{min(1090, win.winfo_screenwidth()-50)}x520")
+    win.minsize(650, 360)
+    win.bind("<Escape>", lambda _: win.destroy())
+    frame = ttk.Frame(win, padding=16)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Search local history", style="Title.TLabel").pack(anchor="w")
-    ttk.Label(frame, text="Matches case names, case and evidence IDs, run IDs and archive paths. "
-                          "The FTS index is rebuilt for each query.").pack(anchor="w", pady=(2, 8))
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(2, weight=1)
+    ttk.Label(frame, text="Full-text search", style="Title.TLabel").grid(row=0, column=0, sticky="w")
     bar = ttk.Frame(frame)
-    bar.pack(fill="x", pady=(0, 8))
-    query = tk.StringVar(win)
-    entry = ttk.Entry(bar, textvariable=query, width=44)
-    entry.pack(side="left", fill="x", expand=True)
+    bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 10))
+    entry = ttk.Entry(bar)
+    entry.pack(side="left", fill="x", expand=True, ipady=3)
     entry.bind("<Return>", lambda _: run_search())
-    columns = ("Run", "Case ID", "Evidence ID", "Item", "Status", "Archive path")
+    columns = ("Evidence item", "Case ID", "Evidence ID", "Original run", "Archive path", "Run ID")
     tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse", style="Runs.Treeview")
-    for name, width in zip(columns, (190, 95, 95, 130, 95, 300)):
-        tree.column(name, width=width, anchor="w")
+    for name, width in zip(columns, (162, 102, 104, 124, 238, 286)):
+        tree.column(name, width=width, minwidth=width, anchor="w")
         tree.heading(name, text=name, anchor="w")
-    tree.pack(fill="both", expand=True)
-    note = tk.StringVar(win, value="Enter a term to search.")
-    ttk.Label(frame, textvariable=note, wraplength=780).pack(anchor="w", pady=(8, 0))
-    rows = {}
+    tree.grid(row=2, column=0, sticky="nsew")
 
-    def run_search():
-        text = query.get().strip()
+    scrollbars(tree, horizontal=True)
+    prompt = "Search names, IDs and archive paths."
+    note = tk.StringVar(win, value=prompt)
+    ttk.Label(frame, textvariable=note, style="Muted.TLabel", wraplength=450).grid(
+        row=4, column=0, sticky="w", pady=(10, 0))
+    pages = ttk.Frame(frame)
+    pages.grid(row=4, column=0, sticky="e", pady=(10, 0))
+    limit = 200
+    offset = 0
+    query = ""
+
+    def run_search(start=0):
+        nonlocal offset, query
+        text = entry.get().strip()
+        offset, query = (start if query == text else 0), text
         tree.delete(*tree.get_children())
-        rows.clear()
-        if not text:
-            note.set("Enter a term to search.")
+        open_button.state(["disabled"])
+        pages.grid_remove()
+        if not query:
+            note.set(prompt)
             return
         try:
-            found, total = fulltext_search(HistoryStore(), text)
-        except (OSError, ValueError, RuntimeError) as exc:
+            found, total = fulltext_search(HistoryStore(), query, limit, offset)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             note.set(f"Search unavailable • {exc}")
             return
         for row in found:
-            rows[row["run_id"]] = row
             tree.insert("", "end", iid=row["run_id"],
-                        values=(row["run_id"], row.get("case_id", ""), row.get("evidence_id", ""),
-                                row.get("case_name", ""), row.get("status", ""), row.get("archive_path", "")))
-        note.set(f"{total:,} match(es) ranked by relevance. Select a row to open it in job history.")
+                        values=(row.get("case_name"), row.get("case_id") or "—", row.get("evidence_id") or "—",
+                                row["status"].capitalize(), row.get("archive_path") or "—", row["run_id"]))
+        if total > limit or offset:
+            previous.configure(state="normal" if offset else "disabled")
+            following.configure(state="normal" if offset + len(found) < total else "disabled")
+            pages.grid()
+        if total > limit and found:
+            note.set(f"{offset + 1:,}–{offset + len(found):,} of {total:,}")
+        else:
+            note.set("1 match" if total == 1 else f"{total:,} matches")
 
-    def open_selected(_=None):
+    def open_selected(event=None):
+        if event and event.type == tk.EventType.ButtonPress and not tree.identify_row(event.y):
+            return
         selection = tree.selection()
         if not selection:
             return
         win.destroy()
         parent._open_job_history()
-        history_window = getattr(parent, "_history_window", None)
-        if history_window is not None and history_window.winfo_exists():
-            history_window.query.set(selection[0])
-            history_window.refresh()
+        parent._history_window.focus_run(selection[0])
 
-    ttk.Button(bar, text="Search", command=run_search).pack(side="left", padx=(8, 0))
+    previous = ttk.Button(pages, text="Previous", style="Quiet.TButton", command=lambda: run_search(offset-limit))
+    previous.pack(side="left")
+    following = ttk.Button(pages, text="Next", style="Quiet.TButton", command=lambda: run_search(offset+limit))
+    following.pack(side="left", padx=(6, 0))
+    pages.grid_remove()
+    ttk.Button(bar, text="Search", style="Accent.TButton", command=run_search).pack(side="left", padx=(8, 0))
+    open_button = ttk.Button(frame, text="Open in history", command=open_selected, state="disabled")
+    open_button.grid(row=0, column=0, sticky="e")
+    tree.bind("<<TreeviewSelect>>", lambda _: open_button.configure(state="normal" if tree.selection() else "disabled"))
     tree.bind("<Double-1>", open_selected)
     tree.bind("<Return>", open_selected)
     entry.focus_set()

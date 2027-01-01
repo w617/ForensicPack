@@ -203,6 +203,18 @@ def test_filter_navigation(tmp_path, monkeypatch):
         settle()
         assert ws.tree.selection() == ("demo",)
         assert ws.filters["Incomplete"].instate(["disabled"])
+
+        def unavailable(*args):
+            raise OSError("History locked")
+
+        monkeypatch.setattr("gui_components.workspace.dashboard_page", unavailable)
+        ws.filters["Failed"].invoke()
+        settle()
+        assert ws.filters["Failed"].instate(["disabled"])
+        assert ws.filters["Incomplete"].instate(["!disabled"])
+        assert ws.filters["Incomplete"].cget("text") == "Incomplete"
+        assert ws.filter_menu.entrycget(0, "label") == "All"
+        assert "History locked" in ws.detail.get("1.0", "end")
     finally:
         app.destroy()
 
@@ -462,3 +474,65 @@ def test_compact_integrity_summary_stays_in_its_panel():
         assert all(x < right for _, x in labels), labels
     finally:
         root.destroy()
+
+
+def test_sidebar_and_live_history_filter(tmp_path, monkeypatch):
+    import time
+    from gui import ForensicPackApp
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "profile"))
+    store = HistoryStore()
+    try:
+        app = ForensicPackApp()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    ws = app.workspace
+    errors = []
+    app.report_callback_exception = lambda *exc: errors.append(str(exc[1]))
+
+    def wait():
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            app.update()
+            assert not errors
+            if not ws.loading and not ws._typing:
+                return
+            time.sleep(.01)
+        pytest.fail("Dashboard did not settle")
+
+    try:
+        app.geometry("1040x640")
+        wait()
+        assert ws.empty.winfo_ismapped() and not ws.inspector.winfo_manager()
+        assert ws.empty_action.cget("text") == "Browse evidence"
+        if app.winfo_width() < 1140:
+            assert ws.rail.compact and not ws.buttons["Packaging"].cget("text")
+        collapsed = ws.rail.compact
+        ws.rail.collapse.invoke()
+        ws.show("Verification")
+        wait()
+        assert ws.rail.compact != collapsed and ws.active == "Verification"
+        with store.connect() as db:
+            db.executemany("""INSERT INTO runs (run_id, started_utc, case_name, run_dir, status)
+                          VALUES (?, '2027-01-01T00:00:00Z', ?, '', 'success')""",
+                           [(f"id{i}", f"Item {i}",) for i in range(51)])
+        ws.show("Dashboard")
+        wait()
+        assert ws.next.winfo_ismapped() and ws.next.instate(["!disabled"])
+        ws.next.invoke()
+        wait()
+        assert ws.offset == 50 and len(ws.rows) == 1
+        # Simulate keyboard focus without depending on the host's window manager.
+        monkeypatch.setattr(app, "focus_get", lambda: ws.search)
+        ws.search.insert(0, "Item 28")
+        wait()
+        assert ws.tree.selection() == ("id28",) and ws.offset == 0
+        assert not ws.footer.winfo_manager() and ws.clear.winfo_ismapped()
+        ws.clear.invoke()
+        wait()
+        assert len(ws.rows) == 50 and not ws.query.get()
+        ws.search.insert(0, "no such item")
+        ws.show("Packaging")
+        wait()
+        assert ws._typing is None and ws.active == "Packaging"
+    finally:
+        app.destroy()

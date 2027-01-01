@@ -8,13 +8,13 @@ import threading
 from pathlib import Path
 import tkinter as tk
 from gui_components.themes import theme
-from gui_components.design import FACE
+from gui_components.design import BODY, SMALL, STRONG, MONO, scrollbars
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from history import HistoryStore
 from models import CancellationToken
 from verification_center import export_records, reverify_run
-from gui_components.help_window import open_help, attach_tooltip
+from gui_components.help_window import open_help
 
 
 def open_file(path: str):
@@ -26,12 +26,40 @@ def open_file(path: str):
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
 
+def _record_text(panel, key_width):
+    text = tk.Text(panel, bg=theme.BG2, fg=theme.FG, relief="flat", highlightthickness=0,
+                   font=BODY, padx=14, pady=8, width=1, height=6, wrap="word", state="disabled",
+                   spacing1=4, tabs=(panel.tk.call("font", "measure", SMALL, key_width),))
+    text.grid(row=0, column=0, sticky="nsew")
+    scrollbars(text)
+    text.tag_configure("key", foreground=theme.FG2, font=SMALL)
+    text.tag_configure("id", font=MONO)
+    text.tag_configure("pass", foreground=theme.GREEN, font=STRONG)
+    text.tag_configure("fail", foreground=theme.RED, font=STRONG)
+    text.tag_configure("warning", foreground=theme.YELLOW, font=STRONG)
+    return text
+
+
+def _recheck(row):
+    value = row["last_check"]
+    return value.upper() if value and value.lower() in {"pass", "failed", "fail"} else value or "Not run"
+
+
+def _result_tag(value):
+    value = (value or "").lower()
+    if value.startswith("fail"):
+        return "fail"
+    if value == "pass":
+        return "pass"
+    return "warning" if value == "warning" else ""
+
+
 class HistoryWindow(tk.Toplevel):
     def __init__(self, parent, verify_temp_dir=None):
         super().__init__(parent)
         self.title("ForensicPack — Job History & Verification")
         self.configure(bg=theme.BG)
-        self.geometry("1220x740")
+        self.geometry(f"{min(1220, self.winfo_screenwidth()-24)}x{min(740, self.winfo_screenheight()-72)}")
         self.minsize(820, 480)
         self.store = HistoryStore()
         self.verify_temp_dir = verify_temp_dir
@@ -45,88 +73,143 @@ class HistoryWindow(tk.Toplevel):
         self.filter = tk.StringVar(value="All")
         self.status = tk.StringVar(value="Ready")
         self._search_timer = None
-        ttk.Label(self, text="Job history", style="Title.TLabel").pack(anchor="w", padx=14, pady=(14, 2))
-        search = ttk.Frame(self, padding=10)
-        search.pack(fill="x")
-        ttk.Label(search, text="Find a run").pack(side="left")
-        entry = ttk.Entry(search, textvariable=self.query)
-        entry.pack(side="left", fill="x", expand=True, padx=8)
-        choices = ["All", "success", "warning", "failed", "cancelled", "skipped", "running/incomplete"]
-        combo = ttk.Combobox(search, textvariable=self.filter, values=choices, state="readonly", width=20)
-        combo.pack(side="right")
-        self.query.trace_add("write", self._search_changed)
-        combo.bind("<<ComboboxSelected>>", self._search_changed)
-        columns = ("started", "case", "evidence", "item", "status", "verify", "last")
-        frame = ttk.Frame(self, padding=(10, 0))
-        frame.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(frame, style="Runs.Treeview", columns=columns, show="headings", selectmode="extended")
-        for key, label, width in zip(columns, ["Started (UTC)", "Case ID", "Evidence ID", "Item", "Original status", "Content verify", "Latest check"],
-                                     [175, 100, 100, 190, 115, 115, 100]):
-            self.tree.heading(key, text=label)
-            self.tree.column(key, width=width, minwidth=70)
-        bar = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=bar.set)
-        bar.pack(side="right", fill="y")
-        self.tree.pack(fill="both", expand=True)
-        self.tree.tag_configure("failed", foreground=theme.RED)
-        self.tree.bind("<<TreeviewSelect>>", self.show_details)
-        self.details = tk.Text(self, bg=theme.BG2, fg=theme.FG, relief="flat", padx=14, pady=10, font=(FACE, 11), height=7, wrap="word", state="disabled")
-        self.details.pack(fill="x", padx=10, pady=8)
-        self.bind("<Configure>", self.fit_details, add="+")
-        actions = ttk.Frame(self, padding=(10, 0))
-        actions.pack(fill="x")
+        self.busy = False
         self.buttons = []
-        for label, action in [("Open Log", self.open_log), ("Open Report", self.open_report),
-                              ("Reverify", self.reverify), ("Export Records", self.export),
-                              ("Import Prior Runs", self.import_previous), ("Refresh", self.refresh)]:
-            button = ttk.Button(actions, text=label, command=action,
-                                style="Accent.TButton" if label == "Reverify" else "TButton")
-            button.pack(side="left", padx=(0, 6))
-            self.buttons.append(button)
-            if label in {"Reverify", "Export Records"}:
-                info = ttk.Button(actions, text="?", style="Help.TButton", command=lambda topic=label: open_help(self, topic))
-                info.pack(side="left", padx=(0, 6))
-                attach_tooltip(info, label)
-        tools = ttk.Frame(self, padding=(10, 4))
-        tools.pack(fill="x")
-        for label, action in [("Verification Details", self.verification_details),
-                              ("Replicate Archive", self.replicate), ("Storage Benchmark", self.benchmark),
-                              ("Source Recovery", self.source_recovery)]:
-            button = ttk.Button(tools, text=label, command=action)
-            button.pack(side="left", padx=(0, 6))
-            self.buttons.append(button)
-            info = ttk.Button(tools, text="?", style="Help.TButton", command=lambda topic=label: open_help(self, topic))
-            info.pack(side="left", padx=(0, 8))
-            attach_tooltip(info, label)
-        lock_row = ttk.Frame(self, padding=(10, 2))
-        lock_row.pack(fill="x")
-        lock_button = ttk.Button(lock_row, text="Inspect File Lock", command=self.inspect_lock)
-        lock_button.pack(side="left")
-        self.buttons.append(lock_button)
-        lock_help = ttk.Button(lock_row, text="?", style="Help.TButton", command=lambda: open_help(self, "File Locks"))
-        lock_help.pack(side="left", padx=6)
-        attach_tooltip(lock_help, "File Locks")
-        self.cancel_button = ttk.Button(actions, text="Cancel Task", command=self.cancel, state="disabled")
-        self.cancel_button.pack(side="right")
-        footer = ttk.Frame(self, padding=10)
-        footer.pack(fill="x")
-        ttk.Label(footer, textvariable=self.status).pack(side="left")
-        ttk.Button(footer, text="Next", command=lambda: self.page(200)).pack(side="right")
-        ttk.Button(footer, text="Previous", command=lambda: self.page(-200)).pack(side="right", padx=6)
-        self.bind("<F1>", lambda _event: open_help(self, "Job History"))
-        help_button = ttk.Button(footer, text="Help (F1)", command=lambda: open_help(self, "Job History"))
-        help_button.pack(side="right", padx=6)
-        attach_tooltip(help_button, "Job History")
-        # Keep controls reachable when the desktop uses larger fonts or a small viewport.
-        for widget in (footer, lock_row, tools, actions, self.details):
-            widget.pack_configure(side="bottom", before=frame)
+        self._header()
+        self._records()
+        self._inspector()
+        self._footer()
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+        self.bind("<F1>", lambda _: open_help(self, "Job History"))
+        key = "<Command-f>" if self.tk.call("tk", "windowingsystem") == "aqua" else "<Control-f>"
+        self.bind(key, self._find)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         self._poll_id = self.after(100, self.poll)
 
+    def _header(self):
+        header = ttk.Frame(self)
+        header.grid(row=0, sticky="ew", padx=16, pady=(14, 10))
+        ttk.Label(header, text="Job history", style="Title.TLabel").pack(side="left")
+        self.export_button = ttk.Button(header, text="Export records…", command=self.export)
+        self.export_button.pack(side="right")
+        tools = ttk.Menubutton(header, text="Tools", takefocus=True, width=-1)
+        tools.pack(side="right", padx=8)
+        self.tools = tk.Menu(tools, tearoff=False)
+        tools.configure(menu=self.tools)
+        self.tools.add_command(label="Replicate archive…", command=self.replicate)
+        self.tools.add_command(label="Source recovery…", command=self.source_recovery)
+        self.tools.add_separator()
+        self.tools.add_command(label="Import prior runs", command=self.import_previous)
+        self.tools.add_command(label="Storage benchmark…", command=self.benchmark)
+        self.tools.add_command(label="Inspect file lock…", command=self.inspect_lock)
+
+        help_button = ttk.Menubutton(header, text="Help", takefocus=True, width=-1)
+        help_button.pack(side="right")
+        self.help_menu = tk.Menu(help_button, tearoff=False)
+        help_button.configure(menu=self.help_menu)
+        for topic in ("Job History", "Reverify", "Verification Details", "Export Records",
+                      "Replicate Archive", "Source Recovery", "Storage Benchmark", "File Locks"):
+            self.help_menu.add_command(label=topic, accelerator="F1" if topic == "Job History" else "",
+                                       command=lambda key=topic: open_help(self, key))
+
+        search = ttk.Frame(self)
+        search.grid(row=1, sticky="ew", padx=16, pady=(0, 10))
+        ttk.Label(search, text="Search", style="Muted.TLabel").pack(side="left")
+        refresh = ttk.Button(search, text="Refresh", style="Quiet.TButton", command=self.refresh)
+        refresh.pack(side="right")
+        self.entry = ttk.Entry(search, textvariable=self.query, width=10)
+        self.entry.pack(side="left", fill="x", expand=True, padx=(10, 16), ipady=2)
+        ttk.Label(search, text="Original run", style="Muted.TLabel").pack(side="left")
+        choices = ["All", "success", "warning", "failed", "cancelled", "skipped", "running/incomplete"]
+        self.combo = ttk.Combobox(search, textvariable=self.filter, values=choices, state="readonly", width=19)
+        self.combo.pack(side="left", padx=(8, 6), ipady=2)
+        self.query.trace_add("write", self._search_changed)
+        self.combo.bind("<<ComboboxSelected>>", self._search_changed)
+        self.entry.bind("<Escape>", lambda _: self.query.set(""))
+        self.entry.bind("<Return>", lambda _: self.refresh())
+        self.buttons.extend((tools, refresh, self.export_button))
+
+    def _find(self, _):
+        self.entry.focus_set()
+        self.entry.selection_range(0, "end")
+        return "break"
+
+    def _records(self):
+        frame = ttk.Frame(self)
+        frame.grid(row=2, sticky="nsew", padx=16)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        columns = (("item", "Evidence item", 140), ("case", "Case ID", 83),
+                   ("evidence", "Evidence ID", 98), ("started", "Started (UTC)", 164),
+                   ("status", "Original run", 145), ("verify", "Member hashes", 133),
+                   ("last", "Latest recheck", 123))
+        self.tree = ttk.Treeview(frame, style="Runs.Treeview", columns=[key for key, _, _ in columns],
+                                 show="headings", selectmode="extended", height=4)
+        for key, label, width in columns:
+            self.tree.heading(key, text=label, anchor="w")
+            self.tree.column(key, width=width, minwidth=width, anchor="w")
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scrollbars(self.tree, horizontal=True)
+        # At laptop widths, keep both outcomes visible. Member hashes remain in the inspector.
+        full_width = sum(width for _, _, width in columns) + 6
+        compact = tuple(key for key, _, _ in columns if key != "verify")
+
+        def fit_columns(event):
+            desired = compact if event.width < full_width else ("#all",)
+            if tuple(self.tree["displaycolumns"]) != desired:
+                self.tree.configure(displaycolumns=desired)
+
+        self.tree.bind("<Configure>", fit_columns)
+        self.tree.tag_configure("failed", foreground=theme.RED)
+        self.tree.tag_configure("warning", foreground=theme.YELLOW)
+        self.tree.bind("<<TreeviewSelect>>", self.show_details)
+        self.tree.bind("<Return>", self._inspect)
+        self.tree.bind("<Double-1>", self._inspect)
+        self.empty = ttk.Label(frame, style="Empty.TLabel", anchor="center")
+
+    def _inspect(self, event):
+        if event.type == tk.EventType.ButtonPress and not self.tree.identify_row(event.y):
+            return
+        if not self.busy and len(self.tree.selection()) == 1:
+            self.verification_details()
+
+    def _inspector(self):
+        heading = ttk.Frame(self)
+        heading.grid(row=3, sticky="ew", padx=16, pady=(9, 6))
+        self.single = []
+        for label, callback, style in (("Reverify", self.reverify, "Accent.TButton"),
+                                       ("Verification details", self.verification_details, "TButton"),
+                                       ("Open report", self.open_report, "Quiet.TButton"),
+                                       ("Open log", self.open_log, "Quiet.TButton")):
+            button = ttk.Button(heading, text=label, command=callback, style=style, width=-1)
+            button.pack(side="right", padx=(6, 0))
+            self.single.append(button)
+        self.buttons.extend(self.single)
+        self.title_label = ttk.Label(heading, style="Heading.TLabel", width=1)
+        self.title_label.pack(fill="x", expand=True, side="left")
+
+        panel = ttk.Frame(self, style="Card.TFrame")
+        panel.grid(row=4, sticky="ew", padx=16)
+        panel.columnconfigure(0, weight=1)
+        self.inspector_heading = heading
+        self.inspector_panel = panel
+        self.details = _record_text(panel, "Latest recheck      ")
+        self.bind("<Configure>", self.fit_details, add="+")
+
+    def _footer(self):
+        footer = ttk.Frame(self)
+        footer.grid(row=5, sticky="ew", padx=16, pady=(6, 8))
+        self.next = ttk.Button(footer, text="Next", style="Quiet.TButton", command=lambda: self.page(200))
+        self.previous = ttk.Button(footer, text="Previous", style="Quiet.TButton", command=lambda: self.page(-200))
+        self.buttons.extend((self.previous, self.next))
+        self.cancel_button = ttk.Button(footer, text="Cancel", command=self.cancel)
+        ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
+
     def fit_details(self, event):
         if event.widget is self:
-            height = max(2, min(7, (event.height - 480) // 32))
+            height = max(3, min(7, (event.height - 360) // 45))
             if int(self.details.cget("height")) != height:
                 self.details.configure(height=height)
 
@@ -141,40 +224,121 @@ class HistoryWindow(tk.Toplevel):
         self.refresh()
 
     def refresh(self):
-        self._search_timer = None
+        if self._search_timer:
+            self.after_cancel(self._search_timer)
+            self._search_timer = None
+        if self.busy:
+            return
         try:
             rows, total = self.store.search(self.query.get(), self.filter.get(), offset=self.offset)
             if not rows and self.offset:
                 self.offset = max(0, self.offset - 200)
                 rows, total = self.store.search(self.query.get(), self.filter.get(), offset=self.offset)
             self.rows = {r["run_id"]: r for r in rows}
+            keep = [run for run in self.tree.selection() if run in self.rows]
             self.tree.delete(*self.tree.get_children())
             for row in rows:
-                failed = (row["last_check"] or "").lower() in ("fail", "failed") or row["status"] == "failed"
-                self.tree.insert("", "end", iid=row["run_id"], tags=("failed",) if failed else (), values=(row["started_utc"][:19].replace("T", " "), row["case_id"],
-                    row["evidence_id"], row["case_name"], row["status"], row["content_verification"], row["last_check"] or "Not checked"))
-            self.status.set(f"Showing {len(rows)} of {total} runs")
+                flags = [row["status"], row["verification"], row["content_verification"], row["last_check"]]
+                failed = any((value or "").lower().startswith("fail") for value in flags)
+                tags = ("failed",) if failed else ("warning",) if "warning" in flags else ()
+                self.tree.insert("", "end", iid=row["run_id"], tags=tags, values=(
+                    row["case_name"], row["case_id"] or "—", row["evidence_id"] or "—",
+                    row["started_utc"][:19].replace("T", " "), row["status"].capitalize(),
+                    row["content_verification"] or "—", _recheck(row)))
+            if keep:
+                self.tree.selection_set(keep)
+                self.tree.focus(keep[0])
+                self.tree.see(keep[0])
+            if rows:
+                self.inspector_heading.grid()
+                self.inspector_panel.grid()
+                self.empty.place_forget()
+            else:
+                self.inspector_heading.grid_remove()
+                self.inspector_panel.grid_remove()
+                filtered = self.query.get() or self.filter.get() != "All"
+                self.empty.configure(text="No matching runs" if filtered else "No recorded runs")
+                self.empty.place(relx=.5, rely=.5, y=15, anchor="center")
+            self.previous.configure(state="normal" if self.offset else "disabled")
+            self.next.configure(state="normal" if self.offset + len(rows) < total else "disabled")
+            if total > 200:
+                self.next.pack(side="right")
+                self.previous.pack(side="right")
+                self.status.set(f"{self.offset + 1:,}–{self.offset + len(rows):,} of {total:,}")
+            else:
+                self.next.pack_forget()
+                self.previous.pack_forget()
+                self.status.set("1 run" if total == 1 else f"{total:,} runs")
+            self.show_details()
         except Exception as exc:
             messagebox.showerror("History unavailable", str(exc), parent=self)
 
+    def focus_run(self, run_id):
+        if self.busy:
+            return
+        self.filter.set("All")
+        self.query.set(run_id)
+        self.refresh()
+        if self.tree.exists(run_id):
+            self.tree.selection_set(run_id)
+            self.tree.focus(run_id)
+            self.tree.see(run_id)
+
     def selected(self):
         selected = self.tree.selection()
-        if not selected:
-            raise ValueError("Select a run first.")
+        if len(selected) != 1:
+            raise ValueError("Select one run.")
         return self.store.get(selected[0])
 
     def show_details(self, *_):
+        selection = self.tree.selection()
+        single = len(selection) == 1
+        state = "normal" if single and not self.busy else "disabled"
+        for button in self.single:
+            button.configure(state=state)
+        for i in (0, 1):
+            self.tools.entryconfigure(i, state=state)
+        self.export_button.configure(state="normal" if selection and not self.busy else "disabled")
+        text = self.details
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        if not single:
+            self.title_label.configure(text=f"{len(selection):,} selected" if selection else "Run details")
+            if selection:
+                for run in selection:
+                    row = self.rows[run]
+                    text.insert("end", row["case_name"] + "    ")
+                    text.insert("end", run + "\n", "id")
+            elif self.rows:
+                text.insert("end", "Select a run.", "key")
+        else:
+            row = self.rows[selection[0]]
+            self.title_label.configure(text=row["case_name"])
+            self._write_record(row)
+        text.configure(state="disabled")
+
+    def _write_record(self, row):
+        text = self.details
         try:
-            row = self.selected()
-            warnings = "\n".join(json.loads(row["warnings_json"]))
-            text = (f"Run: {row['run_id']}\nArchive: {row['archive_path']}\nSource: {row['source_path']}\n"
-                    f"Original verification: {row['verification']}\nRecords: {row['run_dir']}\n{warnings}")
-            self.details.configure(state="normal")
-            self.details.delete("1.0", "end")
-            self.details.insert("1.0", text)
-            self.details.configure(state="disabled")
+            warnings = json.loads(row["warnings_json"] or "[]")
+            if not isinstance(warnings, list):
+                raise ValueError
         except ValueError:
-            pass
+            warnings = ["Unreadable warnings record."]
+        for warning in warnings:
+            text.insert("end", "Warning\t", "warning")
+            text.insert("end", str(warning) + "\n")
+        text.insert("end", "At packaging\t", "key")
+        for name, value in (("Structure", row["verification"]), ("Member hashes", row["content_verification"])):
+            text.insert("end", name + "   ", "key")
+            text.insert("end", value or "—", _result_tag(value))
+            text.insert("end", "        ")
+        text.insert("end", "\nLatest recheck\t", "key")
+        text.insert("end", _recheck(row), _result_tag(row["last_check"]))
+        for name, key in (("Source", "source_path"), ("Archive", "archive_path"), ("Records", "run_dir"),
+                          ("Run ID", "run_id")):
+            text.insert("end", "\n" + name + "\t", "key")
+            text.insert("end", row[key] or "—", "id" if key == "run_id" else "")
 
     def open_log(self):
         try:
@@ -215,27 +379,53 @@ class HistoryWindow(tk.Toplevel):
             row = self.selected()
             events = self.store.events(row["run_id"])
             report = json.loads(row["result_json"] or "{}")
-            lines = [f"Run: {row['run_id']}", f"Original result: {row['verification']}",
-                     f"Member verification: {row['content_verification']}",
-                     f"Latest independent check: {events[-1]['status'] if events else 'Not checked'}", "",
-                     "Completed-phase performance:"]
-            lines.extend(f"{key}: {value}" for key, value in report.items()
-                         if key.endswith(("Seconds", "MiB/s")) or key == "Slowest Measured Phase")
-            lines.append("\nIndependent verification history:")
-            for event in events:
-                lines.append(f"{event['checked_utc']} | {event['status']} | {event['report_path']}")
-            lines.append("\nReplication reports:")
-            lines.extend(str(path) for path in sorted((Path(row["run_dir"]) / "Replication").glob("*.json")))
-            window = tk.Toplevel(self)
-            window.title("Verification & Performance Details")
-            window.geometry("840x520")
-            text = tk.Text(window, wrap="word")
-            text.pack(fill="both", expand=True)
-            text.insert("1.0", "\n".join(lines))
-            text.configure(state="disabled")
-            ttk.Button(window, text="Close", command=window.destroy).pack(pady=6)
+            if not isinstance(report, dict):
+                raise ValueError("Unreadable performance record.")
+            metrics = [(k, v) for k, v in report.items()
+                       if k.endswith(("Seconds", "MiB/s")) or k == "Slowest Measured Phase"]
+            copies = sorted((Path(row["run_dir"]) / "Replication").glob("*.json"))
         except (OSError, ValueError) as exc:
             messagebox.showerror("Verification Details", str(exc), parent=self)
+            return
+
+        window = tk.Toplevel(self)
+        window.title("Verification details")
+        window.geometry(f"{min(840, self.winfo_screenwidth()-24)}x{min(520, self.winfo_screenheight()-72)}")
+        window.bind("<Escape>", lambda _: window.destroy())
+        ttk.Label(window, text=row["case_name"], style="Title.TLabel").pack(anchor="w", padx=16, pady=12)
+        ttk.Button(window, text="Close", command=window.destroy).pack(side="bottom", anchor="e", padx=16, pady=10)
+        panel = ttk.Frame(window)
+        panel.pack(fill="both", expand=True, padx=16)
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(0, weight=1)
+        text = _record_text(panel, "Slowest Measured Phase      ")
+        text.configure(state="normal")
+        text.tag_configure("section", font=STRONG, foreground=theme.WHITE, spacing1=16, spacing3=4)
+        text.insert("end", "Run ID\t", "key")
+        text.insert("end", row["run_id"] + "\n", "id")
+        text.insert("end", "At packaging\n", "section")
+        for key, value in (("Structure", row["verification"]), ("Member hashes", row["content_verification"])):
+            text.insert("end", key + "\t", "key")
+            text.insert("end", (value or "—") + "\n", _result_tag(value))
+        text.insert("end", "Independent rechecks (UTC)\n", "section")
+        if not events:
+            text.insert("end", "Not run\n", "key")
+        for event in reversed(events):
+            when = event["checked_utc"].replace("T", " ").removesuffix("+00:00").removesuffix("Z")
+            text.insert("end", when + "\t", "key")
+            text.insert("end", event["status"].upper() + "    ", _result_tag(event["status"]))
+            text.insert("end", event["report_path"] + "\n")
+        if metrics:
+            text.insert("end", "Completed phases\n", "section")
+            for key, value in metrics:
+                text.insert("end", key + "\t", "key")
+                text.insert("end", str(value) + "\n")
+        if copies:
+            text.insert("end", "Replication reports\n", "section")
+            for path in copies:
+                text.insert("end", str(path) + "\n")
+        text.configure(state="disabled")
+        text.focus_set()
 
     def replicate(self):
         from lab_tools import replicate_run
@@ -283,12 +473,15 @@ class HistoryWindow(tk.Toplevel):
             self.start_task("Benchmarking scratch storage…", lambda token: benchmark_storage(Path(folder), mib, token=token))
 
     def start_task(self, description, action):
-        if self.worker and self.worker.is_alive():
+        if self.busy:
             return
+        self.busy = True
         self.token = CancellationToken()
         for button in self.buttons:
             button.configure(state="disabled")
-        self.cancel_button.configure(state="normal")
+        self.cancel_button.pack(side="right", padx=6)
+        self.entry.configure(state="disabled")
+        self.combo.configure(state="disabled")
         self.status.set(description)
         token = self.token
 
@@ -348,7 +541,10 @@ class HistoryWindow(tk.Toplevel):
         else:
             for button in self.buttons:
                 button.configure(state="normal")
-            self.cancel_button.configure(state="disabled")
+            self.busy = False
+            self.cancel_button.pack_forget()
+            self.entry.configure(state="normal")
+            self.combo.configure(state="readonly")
             self.refresh()
             if not self.closing:
                 if ok:

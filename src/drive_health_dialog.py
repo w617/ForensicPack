@@ -5,9 +5,9 @@ import threading
 import tkinter as tk
 from collections import Counter
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
-from gui_components.design import FACE, BODY, SMALL, STRONG
+from gui_components.design import FACE, BODY, SMALL, STRONG, scrollbars
 from gui_components.icons import glyph
 from gui_components.themes import theme
 
@@ -41,9 +41,8 @@ HISTORY = (("checked_at", "Checked (UTC)", 186), ("status", "Status", 98), ("tem
            ("media_errors", "Media errors", 115), ("power_on_hours", "Hours", 84))
 GUIDANCE = "Write blockers can hide telemetry. Unknown confirms neither drive health nor write protection."
 NEXT_STEP = {
-    "critical": "Preserve the source and review this drive before continuing.",
-    "warning": "Review these indicators before packaging.",
-    "unknown": "Confirm drive condition independently before relying on this result.",
+    "critical": "Preserve the source. Review this drive before continuing.",
+    "unknown": "Check drive health independently.",
 }
 
 
@@ -117,17 +116,6 @@ def summary(report):
     return "\n".join(lines)
 
 
-def _scroll(bar):
-    """Keep native scrollbars available only while content overflows."""
-    def update(first, last):
-        bar.set(first, last)
-        if float(first) <= 0 and float(last) >= 1:
-            bar.grid_remove()
-        else:
-            bar.grid()
-    return update
-
-
 def _table(parent, columns):
     """A native, keyboard-navigable table with scrolling at larger system font sizes."""
     frame = ttk.Frame(parent)
@@ -137,21 +125,17 @@ def _table(parent, columns):
     for key, label, width in columns:
         tree.column(key, width=width, minwidth=width, anchor="w")
         tree.heading(key, text=label, anchor="w")
-    vertical = ttk.Scrollbar(frame, command=tree.yview)
-    horizontal = ttk.Scrollbar(frame, command=tree.xview, orient="horizontal")
-    tree.configure(xscrollcommand=_scroll(horizontal), yscrollcommand=_scroll(vertical))
     tree.grid(row=0, column=0, sticky="nsew")
-    vertical.grid(row=0, column=1, sticky="ns")
-    horizontal.grid(row=1, column=0, sticky="ew")
+    scrollbars(tree, horizontal=True)
     return tree
 
 
 def _meter(parent, color):
     """A proportional rail supplements the exact count and textual severity."""
-    box = tk.Frame(parent, bg=theme.BG2, padx=14, pady=10)
+    box = tk.Frame(parent, bg=theme.BG2, padx=16, pady=12)
     label = tk.Label(box, bg=theme.BG2, fg=color, font=(FACE, 13, "bold"), anchor="w", padx=0, pady=0)
     label.pack(fill="x")
-    track = tk.Frame(box, height=4, bg=theme.BORDER)
+    track = tk.Frame(box, height=4, bg=theme.get_color("RULE"))
     track.pack(fill="x", pady=(9, 0))
     fill = tk.Frame(track, bg=color)
     return label, fill
@@ -192,7 +176,16 @@ def packaging_review(config, response):
             raise ValueError("No eligible source items found.")
         sources = drive_review.source_volumes(items, config.source_dir, config.selected_item_names is not None)
         review = drive_review.preflight(sources, config.output_dir)
-        lines = [drive_review.summary_line(row) for row in review["drives"]]
+        lines = []
+        unknown = []
+        for row in review["drives"]:
+            if row["id"].startswith("unknown:") and row["status"] == "unknown":
+                unknown.extend(row["roles"])
+            else:
+                lines.append(drive_review.summary_line(row))
+        if unknown:
+            roles = " and ".join(unknown).capitalize()
+            lines.append(f"{roles} UNKNOWN — Could not identify the local drive.")
         lines.extend(_advisories(review))
         lines.append(GUIDANCE)
         try:
@@ -226,23 +219,23 @@ class DriveHealthCenter(tk.Toplevel):
         body.pack(fill="both", expand=True)
         header = ttk.Frame(body)
         header.pack(fill="x")
-        ttk.Label(header, text="Drive Health Center", style="Title.TLabel").pack(side="left")
-        tk.Label(header, text="READ ONLY", font=(FACE, 9, "bold"), fg=theme.ACCENT,
-                 bg=theme.get_color("TINT"), padx=9, pady=4).pack(side="left", padx=12)
+        ttk.Label(header, text="Drive health", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="Read only", style="Muted.TLabel").pack(side="left", padx=12)
         self.check = ttk.Button(header, text="Check packaging paths", style="Accent.TButton",
                                 command=lambda: self.refresh(True))
         self.check.pack(side="right")
-        self.scan = ttk.Button(header, text="Refresh all drives", command=self.refresh)
+        self.scan = ttk.Button(header, text="Refresh drives", command=self.refresh)
         self.scan.pack(side="right", padx=8)
-        ttk.Label(body, text=GUIDANCE, style="Muted.TLabel").pack(anchor="w", pady=(3, 12))
-        cards = ttk.Frame(body)
-        cards.pack(fill="x")
+        cards = tk.Frame(body, bg=theme.BG2)
+        cards.pack(fill="x", pady=(14, 0))
         self.cards = {}
         self.meters = {}
         for rank, (name, color) in enumerate(zip(STATUS, (theme.RED, theme.YELLOW, theme.FG2, theme.GREEN))):
             cards.columnconfigure(rank, weight=1, uniform="count")
             self.cards[name], self.meters[name] = _meter(cards, color)
-            self.cards[name].master.grid(column=rank, row=0, sticky="ew", padx=(10 if rank else 0, 0))
+            self.cards[name].master.grid(column=rank, row=0, sticky="ew")
+            if rank:
+                tk.Frame(cards, width=1, bg=theme.BORDER).grid(column=rank, row=0, sticky="nsw", pady=12)
         self.note = tk.StringVar(self)
         ttk.Label(body, textvariable=self.note, style="Heading.TLabel", anchor="w",
                   width=1).pack(fill="x", pady=(11, 6))
@@ -275,13 +268,16 @@ class DriveHealthCenter(tk.Toplevel):
         detail.columnconfigure(0, weight=4, uniform="detail")
         detail.columnconfigure(1, weight=6, uniform="detail")
         detail.rowconfigure(1, weight=1)
-        ttk.Label(detail, text="Drive assessment", style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=8)
+        ttk.Label(detail, text="Assessment", style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=8)
+        ttk.Button(detail, text="Limitations", command=self._limits,
+                   style="Quiet.TButton").grid(row=0, column=0, sticky="e", padx=(0, 10))
         left = ttk.Frame(detail)
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
         left.rowconfigure(0, weight=1)
         left.columnconfigure(0, weight=1)
         self.details = tk.Text(left, bg=theme.BG2, fg=theme.FG, wrap="word", height=3, width=1, relief="flat",
-                               padx=16, pady=12, spacing3=4, font=BODY, state="disabled", highlightthickness=0)
+                               padx=16, pady=14, spacing3=5, font=BODY, state="disabled", highlightthickness=0,
+                               tabs=(self.tk.call("font", "measure", SMALL, "Destination     "),))
         self.details.tag_configure("heading", font=STRONG, foreground=theme.WHITE, spacing1=10)
         self.details.tag_configure("drive", font=(FACE, 13, "bold"), foreground=theme.WHITE)
         self.details.tag_configure("step", font=STRONG, spacing1=3)
@@ -289,10 +285,9 @@ class DriveHealthCenter(tk.Toplevel):
             self.details.tag_configure("status_" + name, font=(FACE, 13, "bold"), foreground=card.cget("fg"))
         self.details.tag_configure("warning", foreground=theme.YELLOW)
         self.details.tag_configure("muted", foreground=theme.FG2, font=SMALL)
-        scroll = ttk.Scrollbar(left, command=self.details.yview)
-        self.details.configure(yscrollcommand=_scroll(scroll))
-        scroll.grid(row=0, column=1, sticky="ns")
+        self.details.tag_configure("limit", foreground=theme.FG2, font=SMALL, spacing1=12)
         self.details.grid(row=0, column=0, sticky="nsew")
+        scrollbars(self.details)
 
         tabs = ttk.Notebook(detail)
         tabs.grid(row=0, column=1, rowspan=2, sticky="nsew")
@@ -307,6 +302,10 @@ class DriveHealthCenter(tk.Toplevel):
         sections.bind("<Configure>", self._fit_inventory)
         self.tree.bind("<Configure>", self._fit_inventory)
         self._reset()
+
+    def _limits(self):
+        from drive_review import SCOPE
+        messagebox.showinfo("Drive check limits", (self.report or {}).get("scope") or SCOPE, parent=self)
 
     def _fit_inventory(self, *_):
         """Keep two paths compact, and show more disks on taller inventory views."""
@@ -343,7 +342,7 @@ class DriveHealthCenter(tk.Toplevel):
         self.tree.delete(*self.tree.get_children())
         self._select()
         for name, card in self.cards.items():
-            card.configure(text=f"—   {name.title()}")
+            card.configure(text=f"—   {name.title()}", fg=theme.FG2)
             self.meters[name].place_forget()
         self.copy_text.configure(state="disabled")
         self.copy_json.configure(state="disabled")
@@ -353,7 +352,7 @@ class DriveHealthCenter(tk.Toplevel):
         if self.paths:
             self.paths = None
             self._reset()
-            self.note.set("Packaging folders changed. Check the paths again.")
+            self.note.set("Folders changed. Recheck paths.")
 
     def refresh(self, packaging=False):
         if self.pending:
@@ -363,7 +362,7 @@ class DriveHealthCenter(tk.Toplevel):
         if packaging:
             values = [var.get().strip() for var in self.fields]
             if len(values) != 2 or not all(values):
-                self.note.set("Set both folders in Packaging to check their drives, or refresh all drives.")
+                self.note.set("Set both folders in Packaging.")
                 return
             self.paths = tuple(Path(path) for path in values)
         self.note.set("Reading source and destination health…" if self.paths else "Reading local drive health…")
@@ -391,16 +390,17 @@ class DriveHealthCenter(tk.Toplevel):
         self._fit_inventory()
         counts = Counter(_status(row) for row in report["drives"])
         for name, card in self.cards.items():
-            card.configure(text=f"{counts[name]:,}   {name.title()}")
+            card.configure(text=f"{counts[name]:,}   {name.title()}",
+                           fg=self.meters[name].cget("bg") if counts[name] else theme.FG2)
             if counts[name]:
                 self.meters[name].place(relwidth=counts[name] / len(report["drives"]), relheight=1)
-        mode = "Packaging paths" if paths else "Local inventory"
+        mode = "Packaging drives" if paths else "Local drives"
         count = len(report.get("warnings", ()))
         info = f"   •   {count} alert{'s' if count != 1 else ''}" if count else ""
         if not report["drives"]:
             info += "   •   No drive data available"
         self.note.set(f"{mode}   •   {_display(report, 'checked_at')} UTC{info}")
-        self.feedback.set("Clipboard reports omit serial numbers.")
+        self.feedback.set("Copies omit serial numbers.")
         self.copy_text.configure(state="normal")
         self.copy_json.configure(state="normal")
         for index, row in enumerate(report["drives"]):
@@ -457,22 +457,21 @@ class DriveHealthCenter(tk.Toplevel):
             if not row.get("history"):
                 self.history.insert("", "end", values=("No prior readings",))
             if row.get("changes"):
-                text.insert("end", "Changes since last check\n", "heading")
+                text.insert("end", "Since last check\n", "heading")
                 for change in row["changes"]:
                     text.insert("end", change + "\n")
         if self.report:
             for warning in _advisories(self.report):
                 text.insert("end", warning + "\n", "warning")
             if self.paths:
-                text.insert("end", "Packaging paths\n", "heading")
+                text.insert("end", "Folders\n", "heading")
                 for label, path in zip(("Source", "Destination"), self.paths):
-                    text.insert("end", f"{label}   ", "muted")
+                    text.insert("end", f"{label}\t", "muted")
                     text.insert("end", f"{path}\n")
-                text.insert("end", "Folder preview only. Packaging checks source volumes again.\n", "muted")
-            text.insert("end", "Check limitations\n", "heading")
+                text.insert("end", "Packaging rechecks source volumes.\n", "muted")
             if selection and not row.get("history") and row.get("history_note"):
-                text.insert("end", row["history_note"] + "\n", "muted")
-            text.insert("end", self.report.get("scope") or GUIDANCE, "muted")
+                text.insert("end", row["history_note"] + "\n", "limit")
+            text.insert("end", GUIDANCE, "limit")
         text.yview_moveto(0)
         text.configure(state="disabled")
 

@@ -9,7 +9,7 @@ from adaptive_zip import profile
 from enterprise import evidence_health, measured_performance
 from gui_components.performance_chart import PerformanceChart
 from gui_components.themes import theme
-from gui_components.design import FACE
+from gui_components.design import FACE, scrollbars
 from lab_network import fleet
 
 
@@ -20,12 +20,10 @@ def _table(parent, columns, widths):
     for col, width in zip(columns, widths):
         tree.heading(col, text=col, anchor="w")
         tree.column(col, width=width, minwidth=65, stretch=True)
-    scroll = ttk.Scrollbar(frame, command=tree.yview)
-    scroll.pack(side="right", fill="y")
-    horizontal = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
-    horizontal.pack(side="bottom", fill="x")
-    tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
-    tree.pack(fill="both", expand=True)
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(0, weight=1)
+    tree.grid(row=0, column=0, sticky="nsew")
+    scrollbars(tree, horizontal=True)
     for label, color in (("Failed", theme.RED), ("Review", theme.YELLOW), ("Due", theme.YELLOW),
                          ("Current", theme.GREEN), ("differs", theme.RED)):
         tree.tag_configure(label, foreground=color)
@@ -70,11 +68,10 @@ def enterprise_workspace(parent, app):
     root.pack(fill="both", expand=True)
     header = ttk.Frame(root)
     header.pack(fill="x", pady=(2, 10))
-    ttk.Label(header, text="Operations center", font=(FACE, 20, "bold")).pack(side="left")
+    ttk.Label(header, text="Operations center", style="Title.TLabel").pack(side="left")
     ttk.Button(header, text="All operations", command=lambda: operations(app)).pack(side="right")
-    ttk.Label(root, text="Local evidence review  •  Storage diagnostics  •  Optional lab coordination").pack(anchor="w")
     notebook = ttk.Notebook(root)
-    notebook.pack(fill="both", expand=True, pady=12)
+    notebook.pack(fill="both", expand=True, pady=(6, 0))
 
     # Evidence health
     health = ttk.Frame(notebook, padding=14)
@@ -96,10 +93,11 @@ def enterprise_workspace(parent, app):
     cards = {}
     for i, label in enumerate(("Failed", "Review", "Unchecked", "Due", "Current")):
         totals.columnconfigure(i, weight=1)
-        card = ttk.LabelFrame(totals, text=label, padding=10)
-        card.grid(row=0, column=i, sticky="ew", padx=3)
-        value = ttk.Label(card, text="—", style="Metric.TLabel", font=(FACE, 20, "bold"))
-        value.pack(anchor="center")
+        card = ttk.Frame(totals, style="Card.TFrame", padding=(14, 10))
+        card.grid(row=0, column=i, sticky="ew")
+        value = ttk.Label(card, text="—", style="Metric.TLabel", font=(FACE, 15, "bold"))
+        value.pack(side="left")
+        ttk.Label(card, text=label, style="Empty.TLabel").pack(side="left", padx=(8, 0))
         cards[label] = value
     ttk.Label(health, textvariable=hstatus, wraplength=870).pack(anchor="w")
     htree = _table(health, ("Case", "Evidence", "Name", "Review", "Recheck (UTC)", "Completed (UTC)"),
@@ -128,14 +126,8 @@ def enterprise_workspace(parent, app):
     def history_selected():
         row = selected()
         app._open_job_history()
-        win = app._history_window
-        if row and not (win.worker and win.worker.is_alive()):
-            win.filter.set("All")
-            win.query.set(row["run_id"])
-            if win._search_timer:
-                win.after_cancel(win._search_timer)
-            win.offset = 0
-            win.refresh()
+        if row:
+            app._history_window.focus_run(row["run_id"])
 
     def render_health(data):
         records.clear()
@@ -150,8 +142,8 @@ def enterprise_workspace(parent, app):
                          values=(row["case_id"], row["evidence_id"], row["case_name"], row["review"],
                                  (row["last_checked"] or "Never")[:19].replace("T", " "),
                                  (row["finished_utc"] or "—")[:19].replace("T", " ")))
-        hstatus.set(f"{data['matches']:,} matching runs  •  Recorded outcomes only. Current does not establish "
-                    "present archive availability or signer trust.")
+        hstatus.set(f"{data['matches']:,} matching runs    •    Current reflects recorded checks only. "
+                    "Availability and signer trust are unconfirmed.")
         previous.state(["!disabled"] if data["offset"] else ["disabled"])
         following.state(["!disabled"] if data["offset"] + len(data["rows"]) < data["matches"] else ["disabled"])
 
@@ -171,7 +163,7 @@ def enterprise_workspace(parent, app):
         detail.set("Reading recorded outcomes…")
         _async(health, hstatus, lambda: evidence_health(days=threshold, category=selected_category, offset=offset),
                render_health, (refresh, previous, following, days, choice))
-    refresh = ttk.Button(bar, text="Apply / refresh", command=load_health)
+    refresh = ttk.Button(bar, text="Refresh", command=load_health)
     refresh.pack(side="left", padx=6)
     previous = ttk.Button(footer, text="Previous", command=lambda: load_health(-1))
     previous.pack(side="left")
@@ -262,22 +254,21 @@ def enterprise_workspace(parent, app):
     notebook.add(validation, text="Validation")
     ttk.Label(validation, text="Installation validation", font=(FACE, 16, "bold")).pack(anchor="w")
     ttk.Label(validation, wraplength=800, justify="left",
-              text="Run a fixed synthetic dataset in an isolated temporary profile. Check independent member "
-                   "hashes, offline recipient verification, tamper rejection and original-byte retention. "
-                   "A JSON report is retained in the local Validation folder.").pack(anchor="w", pady=15)
+              text="Test member hashes, offline verification, tamper detection and source preservation "
+                   "on synthetic files. Results are saved in Validation as JSON.").pack(anchor="w", pady=15)
     ttk.Button(validation, text="Run synthetic validation", command=lambda: operations(app, "validate-installation")).pack(anchor="w")
     ttk.Label(validation, text="Hardware, metadata fidelity and operational acceptance need separate tests.",
               wraplength=780).pack(anchor="w", pady=14)
     measured = ttk.Frame(notebook, padding=14)
     notebook.add(measured, text="Performance")
-    mstatus = tk.StringVar(measured, "Refresh to read recent per-run phase measurements.")
+    mstatus = tk.StringVar(measured)
     toolbar = ttk.Frame(measured)
     toolbar.pack(fill="x")
     status_line = ttk.Label(measured, textvariable=mstatus, wraplength=810, style="Muted.TLabel")
     status_line.pack(anchor="w", pady=6)
     chart_area = ttk.Frame(measured)
     chart_area.pack(fill="x", pady=(0, 4))
-    phase_detail = tk.StringVar(measured, "Select a run for its recorded phase timings.")
+    phase_detail = tk.StringVar(measured)
     phase_label = ttk.Label(measured, textvariable=phase_detail, wraplength=810)
     phase_label.pack(side="bottom", fill="x", pady=(3, 0))
     mtree = _table(measured, ("Case", "Status", "Format", "Slowest phase", "Create MiB/s", "Hash MiB/s", "Saved %"),
@@ -308,17 +299,19 @@ def enterprise_workspace(parent, app):
     def render_measured(data):
         mtree.delete(*mtree.get_children())
         measured_rows.clear()
-        phase_detail.set("Select a run for its recorded phase timings.")
+        phase_detail.set("")
         for row in data["rows"]:
             rid = row["run_id"]
             measured_rows[rid] = row
-            mtree.insert("", "end", iid=rid, values=(row["case_id"], row["status"], row["archive_format"],
+            mtree.insert("", "end", iid=rid, values=(row["case_id"], row["status"].capitalize(), row["archive_format"],
                 (row["slowest"] or "Unavailable").removesuffix(" Seconds"), number(row, "Archive Creation MiB/s"),
                 number(row, "Archive Hash MiB/s"), number(row, "Storage Saved Percent")))
         chart.set_rows(data["rows"])
         if not measured_rows:
             phase_detail.set("Phase timings appear after a job completes.")
-        mstatus.set(f"{len(data['rows'])} recent completed records  •  " + data["scope"])
+        count = len(measured_rows)
+        summary = "1 completed run" if count == 1 else f"{count:,} completed runs"
+        mstatus.set(f"{summary}    •    Speed varies with the source, cache and hardware.")
     def phase_selected(*_):
         row = measured_rows.get(mtree.selection()[0]) if mtree.selection() else None
         if row:

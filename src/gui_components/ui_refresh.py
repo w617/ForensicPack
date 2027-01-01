@@ -33,10 +33,10 @@ def apply_ui_refresh(app_class) -> None:
 
     def card(self, parent, title):
         title_map = {
-            "Source & Destination": "1. Evidence and destination",
-            "Basic Archive Setup": "2. Package settings",
-            "Hash Algorithms": "3. Integrity checks",
-            "Case Metadata (Optional)": "4. Case details (optional)",
+            "Source & Destination": "Paths",
+            "Basic Archive Setup": "Archive",
+            "Hash Algorithms": "Hashes",
+            "Case Metadata (Optional)": "Case details",
             "Advanced Runtime Policies": "Advanced Settings",
         }
         return original_card(self, parent, title_map.get(title, title))
@@ -72,34 +72,18 @@ def apply_ui_refresh(app_class) -> None:
 
     def build_advanced(self, parent):
         original_advanced(self, parent)
-        if hasattr(self, "_state_db_entry"):
-            row = self._state_db_entry.master
-            for child in row.winfo_children():
-                if isinstance(child, tk.Label) and str(child.cget("text")).startswith("State DB"):
-                    child.config(text="Resume DB override:")
-                elif isinstance(child, tk.Button) and child.cget("text") == "Default":
-                    child.config(text="Use App Default")
-            tk.Label(
-                parent,
-                text=f"Default resume database: {application_data_dir() / 'forensicpack_state.db'}",
-                fg=theme.FG2,
-                bg=theme.BG,
-                font=design.SMALL,
-                wraplength=430,
-                justify="left",
-            ).pack(anchor="w", padx=14, pady=(0, 8))
-
         # Move the destructive option out of the normal intake card.
         if hasattr(self, "_delete_cb"):
             try:
                 self._delete_cb.master.pack_forget()
             except tk.TclError:
                 pass
-        danger = self._card(parent, "Danger Zone")
+        danger = self._card(parent, "Source deletion")
         delete_cb = tk.Checkbutton(
             danger,
-            text="Delete source item only after successful verification",
+            text="Delete originals after successful verification",
             variable=self._delete_src_var,
+            highlightbackground=theme.BG2,
             bg=theme.BG2,
             fg=theme.RED,
             activebackground=theme.BG2,
@@ -109,17 +93,17 @@ def apply_ui_refresh(app_class) -> None:
             cursor="hand2",
         )
         delete_cb.pack(anchor="w")
-        self._help_btn(danger, "Delete Source")
+        self._field_help(danger, "Delete Source")
         self._delete_cb = delete_cb
         self._register_mutable(delete_cb)
         self._verify_disabled_widgets.append((delete_cb, "normal"))
         tk.Label(
             danger,
-            text="Leave this off for normal evidence packaging. Enabling it requires a DELETE confirmation before processing.",
+            text="Permanent. Type DELETE at review to confirm.",
             fg=theme.FG2,
             bg=theme.BG2,
             font=design.SMALL,
-            wraplength=430,
+            wraplength=300,
             justify="left",
         ).pack(anchor="w", pady=(4, 0))
 
@@ -129,35 +113,41 @@ def apply_ui_refresh(app_class) -> None:
         actions = tk.Frame(ctrl, bg=parent.cget("bg"))
         actions.pack(fill="x")
 
-        def action_button(text, command):
-            button = ttk.Button(actions, text=text, command=command, width=-1)
+        def dropdown(name):
+            button = ttk.Menubutton(actions, text=name, width=-1)
+            menu = tk.Menu(button, tearoff=False)
+            button.configure(menu=menu)
             button.pack(side="left", padx=(0, 6))
-            return button
+            return button, menu
 
-        self._open_output_btn = action_button("Open destination", self._open_output_folder)
-        self._open_metadata_btn = action_button("Metadata", self._open_metadata_folder)
-        self._open_report_btn = action_button("Last report", self._open_last_report)
-        self._history_btn = action_button("Job history", self._open_job_history)
-        more_btn = ttk.Menubutton(actions, text="More actions")
-        more_menu = tk.Menu(more_btn, tearoff=False)
+        opened, menu = dropdown("Open")
+        menu.add_command(label="Destination", command=self._open_output_folder)
+        menu.add_command(label="Metadata folder", command=self._open_metadata_folder)
+        menu.add_command(label="App data folder", command=self._open_application_data)
+        menu.add_separator()
+        menu.add_command(label="Last report", command=self._open_last_report)
+        menu.add_command(label="Last summary", command=self._show_last_completion_summary)
+        menu.add_command(label="Job history", command=self._open_job_history)
+
+        more_btn, more_menu = dropdown("Actions")
         from gui_components.case_actions import case_action
-        more_menu.add_command(label="Complete Case…", command=lambda: case_action(self))
-        more_menu.add_command(label="Verify Delivery…", command=lambda: case_action(self, verify=True))
+        more_menu.add_command(label="Complete case…", command=lambda: case_action(self))
+        more_menu.add_command(label="Verify delivery…", command=lambda: case_action(self, verify=True))
         more_menu.add_separator()
-        more_menu.add_command(label="Copy Last Report Path", command=self._copy_last_report_path)
-        more_menu.add_command(label="Show Last Summary", command=self._show_last_completion_summary)
+        more_menu.add_command(label="Copy report path", command=self._copy_last_report_path)
+        more_menu.add_command(label="Save session log…", command=self._save_log)
+        more_menu.add_command(label="Clear session log", command=self._clear_log)
         more_menu.add_separator()
-        more_menu.add_command(label="Verbose Console", command=self._open_verbose)
-        more_menu.add_command(label="Copy Diagnostic Snapshot", command=self._copy_diagnostic_snapshot)
-        more_menu.add_command(label="Run Diagnostics", command=self._run_diagnostics)
-        more_menu.add_command(label="Relaunch as Administrator", command=self._manual_uac_relaunch)
-        more_menu.add_separator()
-        more_menu.add_command(label="Clear Live Log", command=self._clear_log)
-        more_menu.add_command(label="Save Live Log", command=self._save_log)
-        more_menu.add_command(label="Reset Saved Settings", command=self._reset_saved_settings)
-        more_btn.config(menu=more_menu)
-        more_btn.pack(side="left")
+        more_menu.add_command(label="Verbose console", command=self._open_verbose)
+        more_menu.add_command(label="Copy diagnostic snapshot", command=self._copy_diagnostic_snapshot)
+        more_menu.add_command(label="Run diagnostics", command=self._run_diagnostics)
+        more_menu.add_command(label="Relaunch as administrator…", command=self._manual_uac_relaunch)
+        more_menu.add_command(label="Reset saved settings…", command=self._reset_saved_settings)
         self._more_actions_btn = more_btn
+        _, self._field_menu = dropdown("Field help")
+        self._field_sections = {}
+        self._field_help(actions, "Quick Actions", controls=[opened, more_btn])
+        self._open_output_btn = self._open_metadata_btn = self._open_report_btn = self._history_btn = opened
 
         # Preserve legacy widget attributes used by existing code/tests.
         self._copy_report_btn = more_btn
@@ -195,19 +185,18 @@ def apply_ui_refresh(app_class) -> None:
         self.minsize(1040, 640)
 
         design.defaults(self)
-        from gui_components.workspace import Workspace, app_bar
-        app_bar(self)
+        from gui_components.workspace import Workspace
         self.workspace = Workspace(self)
         package_host = self.workspace.package
         storage_bar = ttk.Frame(package_host)
-        storage_bar.pack(fill="x", padx=16, pady=(10, 0))
+        storage_bar.pack(fill="x", padx=16, pady=(18, 0))
         ttk.Label(storage_bar, text="Packaging", style="Title.TLabel").pack(side="left")
-        ttk.Button(storage_bar, text="Open data folder", command=self._open_application_data).pack(side="right")
+        self._start_btn = ttk.Button(storage_bar, text="Start Processing", style="Accent.TButton", command=self._start)
+        self._start_btn.pack(side="right")
+        self._cancel_btn = ttk.Button(storage_bar, text="Cancel all", command=self._cancel, width=-1, state="disabled")
         from drive_health_dialog import open_drive_health
-        ttk.Button(storage_bar, text="Drive Health Center",
-                   command=lambda: open_drive_health(self, packaging=True)).pack(side="right", padx=8)
-        ttk.Label(storage_bar, text="Reports and logs stay in app data.",
-                  style="Muted.TLabel", wraplength=260, justify="left").pack(side="left", padx=16)
+        health = ttk.Button(storage_bar, text="Drive Health Center", command=lambda: open_drive_health(self, packaging=True))
+        health.pack(side="right", padx=8)
 
         footer = tk.Frame(package_host, bg=theme.BG, bd=0)
         footer.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
@@ -215,6 +204,8 @@ def apply_ui_refresh(app_class) -> None:
         self._performance_panel = PerformancePanel(
             footer, lambda msg: self._ui_queue.put(("log", (f"[{self._time()}] {msg}", theme.FG2))))
         self._build_controls(footer)
+        self._field_help(storage_bar, "Drive Health Center", controls=[health])
+        self._field_help(storage_bar, "Preflight", controls=[self._start_btn])
 
         self._paned = ttk.PanedWindow(package_host, orient=tk.HORIZONTAL)
         self._paned.pack(fill="both", expand=True, padx=16, pady=(10, 4))
@@ -298,19 +289,7 @@ def apply_ui_refresh(app_class) -> None:
             if selected:
                 self._state_db_var.set(selected)
 
-        button = tk.Button(
-            parent,
-            text="Browse ...",
-            command=pick,
-            bg=theme.BG3,
-            fg=theme.ACCENT,
-            font=FONT_MAIN,
-            relief="flat",
-            activebackground=theme.ACCENT,
-            activeforeground=theme.BG,
-            cursor="hand2",
-            padx=10,
-        )
+        button = ttk.Button(parent, text="Browse…", command=pick, width=-1)
         button.pack(side="right", padx=(6, 0))
         self._register_mutable(button)
         if hasattr(self, "_verify_disabled_widgets"):

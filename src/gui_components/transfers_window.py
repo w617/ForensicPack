@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from gui_components.themes import theme
+from gui_components.design import scrollbars
 from history import HistoryStore
 from remote_storage import rclone_executable
 from transfer_profiles import list_profiles, probe_profile, remove_profile, run_profile, save_profile
@@ -125,7 +126,7 @@ def create_password_file(win, field):
 class TransferSession:
     def __init__(self):
         self.running = self.failed = False
-        self.status = "Select a verified package to send. Nothing transfers automatically."
+        self.status = ""
         self.progress = ("", 0, 0)
         self.version = 0
 
@@ -351,14 +352,12 @@ def table(parent, columns):
     for label, width in columns:
         tree.heading(label, text=label, anchor="w")
         tree.column(label, width=width, minwidth=74)
-    for tag, color in (("verified", theme.GREEN), ("review", theme.RED), ("incomplete", theme.YELLOW)):
+    for tag, color in (("review", theme.RED), ("incomplete", theme.YELLOW)):
         tree.tag_configure(tag, foreground=color)
-    vertical = ttk.Scrollbar(holder, command=tree.yview)
-    vertical.pack(side="right", fill="y")
-    horizontal = ttk.Scrollbar(holder, orient="horizontal", command=tree.xview)
-    horizontal.pack(side="bottom", fill="x")
-    tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-    tree.pack(fill="both", expand=True)
+    holder.columnconfigure(0, weight=1)
+    holder.rowconfigure(0, weight=1)
+    tree.grid(row=0, column=0, sticky="nsew")
+    scrollbars(tree, horizontal=True)
     holder.pack(fill="both", expand=True)
     return tree
 
@@ -385,7 +384,7 @@ class TransfersWindow(ttk.Frame):
         try:
             rclone_executable()
             self.available = True
-            info = "SFTP, S3, FTPS and FTP  ·  SHA-256 readback required"
+            info = "SHA-256 readback required"
         except (RuntimeError, OSError, ValueError):
             self.available = False
             info = "Transfer engine unavailable"
@@ -416,12 +415,12 @@ class TransfersWindow(ttk.Frame):
         self.check_summary = ttk.Label(details, style="Muted.TLabel", anchor="w", width=1)
         self.check_summary.pack(fill="x", pady=(3, 0))
         status = ttk.Frame(self)
-        status.pack(side="bottom", fill="x", pady=(8, 0))
+        self.status_frame = status
         self.status = ttk.Label(status, wraplength=670, anchor="w")
         self.status.pack(fill="x", pady=(0, 6))
         self.bar = ttk.Progressbar(status, mode="determinate", maximum=100)
-        self.bar.pack(fill="x")
-        panes = ttk.Panedwindow(self, orient="vertical")
+
+        self.panes = panes = ttk.Panedwindow(self, orient="vertical")
         panes.pack(fill="both", expand=True)
         packages, history = ttk.Frame(panes), ttk.Frame(panes)
         panes.add(packages, weight=1)
@@ -435,8 +434,6 @@ class TransfersWindow(ttk.Frame):
         ttk.Button(search, text="Find", width=5, command=self.search).pack(side="left")
         self.back = ttk.Button(search, text="Prev", width=5, command=lambda: self.search(-1))
         self.next = ttk.Button(search, text="Next", width=5, command=lambda: self.search(1))
-        self.back.pack(side="left", padx=4)
-        self.next.pack(side="left")
         self.send = ttk.Button(search, text="Send package", style="Accent.TButton", command=lambda: self.run("send"))
         self.send.pack(side="right")
         self.chunks = ttk.Checkbutton(search, text="64 MiB chunks", variable=self.chunked)
@@ -475,8 +472,8 @@ class TransfersWindow(ttk.Frame):
             self.history.delete(*self.history.get_children())
             for key, item in self.attempts.items():
                 self.history.insert("", "end", iid=key, tags=(item["status"],), values=(
-                    item["updated"][:19].replace("T", " "), item["remote"], item["operation"],
-                    item["status"], item["id"]))
+                    item["updated"][:19].replace("T", " "), item["remote"], item["operation"].capitalize(),
+                    item["status"].capitalize(), item["id"]))
             self.selected()
             self.search()
         except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
@@ -495,7 +492,13 @@ class TransfersWindow(ttk.Frame):
             ready = row["run_id"] in self.eligible
             self.packages.insert("", "end", iid=row["run_id"], tags=() if ready else ("review",), values=(
                 row["case_id"], row["case_name"], row["evidence_id"], row["started_utc"][:19].replace("T", " "),
-                row["last_check"] or ("At packaging" if ready else "Review")))
+                (row["last_check"] or "").capitalize() or ("At packaging" if ready else "Review")))
+        if count > 50 or self.offset:
+            self.back.pack(side="left", padx=4)
+            self.next.pack(side="left")
+        else:
+            self.back.pack_forget()
+            self.next.pack_forget()
         self.back.configure(state="normal" if self.offset else "disabled")
         self.next.configure(state="normal" if self.offset + len(rows) < count else "disabled")
         if rows:
@@ -666,6 +669,14 @@ class TransfersWindow(ttk.Frame):
                 status = phase
             else:
                 status = f"{phase}   {done / 1048576:,.1f} MiB" + (f" of {total / 1048576:,.1f} MiB" if total else "")
+        if status and not self.status_frame.winfo_manager():
+            self.status_frame.pack(side="bottom", before=self.panes, fill="x", pady=(8, 0))
+        elif not status:
+            self.status_frame.pack_forget()
+        if total and not self.bar.winfo_manager():
+            self.bar.pack(fill="x")
+        elif not total:
+            self.bar.pack_forget()
         self.status.configure(text=status, foreground=theme.RED if self.session.failed else theme.FG)
         self.bar.configure(value=min(100, 100 * done / total) if total else 0)
         self.timer = self.after(250, self.poll)

@@ -11,7 +11,9 @@ from models import CancellationToken, JobCancelled, JobSkipped
 from utils import application_data_dir
 from gui_components.themes import theme
 from gui_components.help_window import open_help
-from gui_components.evidence_browser import EvidenceBrowser
+from gui_components.evidence_browser import EvidenceBrowser, evidence_table
+from gui_components.icons import glyph
+from gui_components.design import BODY
 
 
 class IntakeWindow(tk.Toplevel):
@@ -32,103 +34,106 @@ class IntakeWindow(tk.Toplevel):
         self.phase = ""
         self.destination = tk.StringVar(value=parent._dst_var.get().strip())
         self.preset = tk.StringVar(value=PRESETS[0])
-        self.status = tk.StringVar(value="Drag files into the queue or drop a folder on Destination.")
+        self.status = tk.StringVar(self)
         self.buttons = []
         self.sizes = []
-        top = ttk.Frame(self, padding=(16, 12, 16, 10))
+        top = ttk.Frame(self, padding=(18, 14, 18, 10))
         top.pack(fill="x")
         ttk.Label(top, text="Evidence intake", style="Title.TLabel").pack(side="left")
-        ttk.Label(top, text="Original files are retained.", style="Muted.TLabel").pack(side="left", padx=14)
-        ttk.Button(top, text="Help (F1)", command=lambda: open_help(self, "Evidence Intake")).pack(side="right")
+        self.shield = glyph(self, "Verification", theme.FG2, 17)
+        ttk.Label(top, text="Originals retained", image=self.shield, compound="left",
+                  style="Muted.TLabel").pack(side="left", padx=16)
+        ttk.Button(top, text="Help (F1)", style="Quiet.TButton",
+                   command=lambda: open_help(self, "Evidence Intake")).pack(side="right")
         self.bind("<F1>", lambda _e: open_help(self, "Evidence Intake"))
 
         def action(parent, label, command, **options):
-            button = ttk.Button(parent, text=label, command=command, **options)
+            button = ttk.Button(parent, text=label, command=command, width=-1, **options)
             self.buttons.append(button)
             return button
 
-        action(top, "Load queue", self.load).pack(side="right", padx=6)
-        action(top, "Save queue", self.save).pack(side="right")
-        ttk.Separator(self).pack(fill="x", padx=16)
         body = ttk.Panedwindow(self, orient="horizontal")
         browser_panel = ttk.Frame(body)
         body.add(browser_panel, weight=2)
-        self.queue_drop_zone = ttk.Frame(body, padding=(12, 0, 0, 0))
+        self.queue_drop_zone = ttk.Frame(body, padding=(8, 0, 0, 0))
         body.add(self.queue_drop_zone, weight=3)
         header = ttk.Frame(self.queue_drop_zone)
-        header.pack(fill="x", pady=(0, 6))
+        header.pack(fill="x", pady=(0, 8))
         self.queue_title = tk.StringVar(self, "Package queue  (0)")
         ttk.Label(header, textvariable=self.queue_title, style="Heading.TLabel").pack(side="left")
-        self.drop = ttk.Label(header, text="Drop files or folders here", style="Muted.TLabel")
-        self.drop.pack(side="right")
+        action(header, "Save queue", self.save, style="Quiet.TButton").pack(side="right")
+        action(header, "Load queue", self.load, style="Quiet.TButton").pack(side="right", padx=4)
         tools = ttk.Frame(self.queue_drop_zone)
-        tools.pack(fill="x", pady=(0, 6))
-        action(tools, "Add files", self.browse_files, width=9).pack(side="left")
-        action(tools, "Add folder", self.browse_folder, width=10).pack(side="left", padx=6)
-        self.remove_button = action(tools, "Remove", self.remove, width=8)
+        tools.pack(fill="x", pady=(0, 8))
+        self.remove_button = action(tools, "Remove", self.remove, style="Quiet.TButton")
         self.remove_button.pack(side="right")
-        self.down = action(tools, "Down", lambda: self.move(1), width=6)
-        self.down.pack(side="right", padx=6)
-        self.up = action(tools, "Up", lambda: self.move(-1), width=4)
+        self.down = action(tools, "Down", lambda: self.move(1), style="Quiet.TButton")
+        self.down.pack(side="right", padx=4)
+        self.up = action(tools, "Up", lambda: self.move(-1), style="Quiet.TButton")
         self.up.pack(side="right")
+        action(tools, "Add files", self.browse_files).pack(side="left")
+        action(tools, "Add folder", self.browse_folder).pack(side="left", padx=(6, 0))
+
         options = ttk.Frame(self.queue_drop_zone)
-        options.pack(fill="x", side="bottom", pady=(6, 0))
-        ttk.Label(options, text="Preset").pack(side="left")
+        options.pack(fill="x", side="bottom", pady=(8, 0))
+        ttk.Label(options, text="Preset", style="Muted.TLabel", width=7).pack(side="left")
         self.combo = ttk.Combobox(options, textvariable=self.preset, values=PRESETS, state="readonly", width=16)
-        self.combo.pack(side="left", fill="x", expand=True, padx=8)
+        self.combo.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=2)
         self.apply_button = action(options, "Apply to selected", self.apply_preset)
         self.apply_button.pack(side="right")
+        path = ttk.Frame(self.queue_drop_zone)
+        path.pack(side="bottom", fill="x", pady=(8, 0))
         self.path_preview = tk.StringVar(self, "")
-        preview = ttk.Entry(self.queue_drop_zone, textvariable=self.path_preview, state="readonly")
-        preview.pack(fill="x", side="bottom", pady=(6, 0))
+        ttk.Label(path, text="Path", style="Muted.TLabel", width=7).pack(side="left")
+        preview = ttk.Entry(path, textvariable=self.path_preview, state="readonly")
+        preview.pack(fill="x", expand=True, ipady=2)
+        self.drop = ttk.Label(self.queue_drop_zone, text="Drop files or folders here", style="Muted.TLabel")
+        self.drop.pack(side="bottom", fill="x", pady=(6, 0))
         view = ttk.Frame(self.queue_drop_zone)
         view.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(view, style="Runs.Treeview", columns=("path", "preset", "size", "state"),
-                                 show="headings", selectmode="browse", height=6)
-        for key, label, width, minimum in [("path", "Source", 194, 115), ("preset", "Preset", 166, 120),
-                                           ("size", "Size", 112, 94), ("state", "Status", 110, 94)]:
-            anchor = "e" if key == "size" else "w"
+        self.tree = evidence_table(view, columns=("order", "path", "preset", "state", "size"),
+                                   show="headings", selectmode="browse")
+        for key, label, width, minimum in [("order", "#", 44, 40), ("path", "Item", 145, 120),
+                                           ("preset", "Preset", 152, 122), ("state", "Status", 120, 90),
+                                           ("size", "Size", 109, 96)]:
+            anchor = "e" if key == "size" else "center" if key == "order" else "w"
             self.tree.heading(key, text=label, anchor=anchor)
-            self.tree.column(key, width=width, minwidth=minimum, anchor=anchor)
-        scroll = ttk.Scrollbar(view, orient="vertical", command=self.tree.yview)
-        scroll.pack(side="right", fill="y")
-        across = ttk.Scrollbar(view, orient="horizontal", command=self.tree.xview)
-        across.pack(side="bottom", fill="x")
-        self.tree.configure(yscrollcommand=scroll.set, xscrollcommand=across.set)
-        self.tree.pack(fill="both", expand=True)
+            self.tree.column(key, width=width, minwidth=minimum, anchor=anchor, stretch=key in {"path", "preset"})
         for key, color in (("failed", theme.RED), ("success", theme.GREEN), ("warning", theme.YELLOW),
                            ("cancelled", theme.FG2), ("running", theme.ACCENT)):
             self.tree.tag_configure(key, foreground=color)
         self.tree.bind("<<TreeviewSelect>>", self.update_selection)
+        self.tree.bind("<Configure>", self.keep_selection_visible)
         self.preview = preview
         if parent._has_tkdnd and not parent._is_elevated:
             parent._register_file_drop(self.tree, self.add_paths)
 
         # Reserve the destination and review controls before giving space to the lists.
-        footer = ttk.Frame(self, padding=(16, 10, 16, 12))
+        footer = ttk.Frame(self, padding=(18, 10, 18, 14))
         footer.pack(side="bottom", fill="x")
         self.review_button = action(footer, "Review & start", self.review, style="Accent.TButton")
         self.review_button.pack(side="right")
         self.cancel_button = ttk.Button(footer, text="Cancel task", command=self.cancel, state="disabled")
-        self.cancel_button.pack(side="right", padx=6)
-        ttk.Button(footer, text="Close", command=self.close).pack(side="right")
-        ttk.Label(footer, textvariable=self.status, width=1, anchor="w").pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.close_button = ttk.Button(footer, text="Close", command=self.close, style="Quiet.TButton")
+        self.close_button.pack(side="right", padx=6)
+        self.status_label = ttk.Label(footer, textvariable=self.status, width=1, anchor="w")
+        self.status_label.pack(side="left", fill="x", expand=True, padx=(0, 10))
         from gui_components.performance_panel import PerformancePanel
         self.performance_panel = PerformancePanel(self, lambda msg: self.status.set(msg))
-        pathrow = ttk.Frame(self, padding=(16, 8, 16, 0))
+        pathrow = ttk.Frame(self, padding=(18, 10, 18, 0))
         pathrow.pack(side="bottom", fill="x")
         self.destination_drop_zone = pathrow
-        self.destination_label = ttk.Label(pathrow, text="Destination")
+        self.destination_label = ttk.Label(pathrow, text="Destination", style="Heading.TLabel")
         self.destination_label.pack(side="left")
         self.entry = ttk.Entry(pathrow, textvariable=self.destination)
-        self.entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.entry.pack(side="left", fill="x", expand=True, padx=10, ipady=2)
         if parent._has_tkdnd and not parent._is_elevated:
             parent._register_file_drop(self.entry, self.drop_destination)
         action(pathrow, "Browse", self.browse_destination).pack(side="left")
-        self.performance_toggle = ttk.Button(pathrow, text="Performance ▾", command=self.toggle_performance)
+        self.performance_toggle = ttk.Button(pathrow, text="Performance ▾", command=self.toggle_performance, style="Quiet.TButton")
         self.performance_toggle.pack(side="right", padx=(6, 0))
-        ttk.Separator(self).pack(side="bottom", fill="x", padx=16)
-        body.pack(fill="both", expand=True, padx=16, pady=10)
+        tk.Frame(self, bg=theme.BORDER, height=1).pack(side="bottom", fill="x", padx=18)
+        body.pack(fill="both", expand=True, padx=18, pady=(6, 14))
         self.footer = footer
         self.browser = EvidenceBrowser(browser_panel, self, parent._src_var.get().strip())
         self.browser.pack(fill="both", expand=True)
@@ -146,10 +151,15 @@ class IntakeWindow(tk.Toplevel):
             self.performance_panel.pack(side="bottom", after=self.footer, fill="x", padx=12, pady=4)
             self.performance_toggle.configure(text="Performance ▴")
 
+    def keep_selection_visible(self, _event):
+        # Opening the performance panel can narrow the viewport to a single row.
+        if selected := self.tree.selection():
+            self.tree.see(selected[0])
+
     def update_selection(self, *_):
         i = self.selected()
         selected = i is not None and i < len(self.items)
-        self.path_preview.set(str(self.items[i].path) if selected else "Select a queued item to view its full source path.")
+        self.path_preview.set(str(self.items[i].path) if selected else "")
         self.preview.xview_moveto(0)
         for button, allowed in ((self.remove_button, selected), (self.apply_button, selected),
                                 (self.up, selected and i > 0), (self.down, selected and i + 1 < len(self.items)),
@@ -157,7 +167,8 @@ class IntakeWindow(tk.Toplevel):
             button.configure(state="normal" if allowed and not self.busy() else "disabled")
 
     def drag_feedback(self, target, count):
-        self.drop.configure(text=f"Release to add {count} item(s)" if target == "queue"
+        label = "item" if count == 1 else "items"
+        self.drop.configure(text=f"Release to add {count} {label}" if target == "queue"
                             else "Drop files or folders here")
         self.destination_label.configure(text="Release to set destination" if target == "destination"
                                          else "Destination")
@@ -167,9 +178,14 @@ class IntakeWindow(tk.Toplevel):
 
     def refresh(self, focus=0):
         self.tree.delete(*self.tree.get_children())
+        # Longer presets must stay distinct from the adjacent status column.
+        labels = {item.preset for item in self.items}
+        width = max((self.tk.call("font", "measure", BODY, label) for label in labels), default=0)
+        self.tree.column("preset", minwidth=max(122, width + 18))
         for i, item in enumerate(self.items):
-            size = f"{self.sizes[i] / 1048576:,.1f} MiB" if i < len(self.sizes) else "Not scanned"
-            self.tree.insert("", "end", iid=str(i), values=(item.path.name or str(item.path), item.preset, size, "Ready"))
+            size = f"{self.sizes[i] / 1048576:,.1f} MiB" if i < len(self.sizes) else "—"
+            self.tree.insert("", "end", iid=str(i), values=(i + 1, item.path.name or str(item.path),
+                                                              item.preset, "Ready", size))
         self.queue_title.set(f"Package queue  ({len(self.items):,})")
         if self.items:
             iid = str(min(focus, len(self.items) - 1))
@@ -177,7 +193,7 @@ class IntakeWindow(tk.Toplevel):
             self.tree.focus(iid)
             self.tree.see(iid)
         self.update_selection()
-        self.status.set("Review the queue before packaging." if self.items else "Add files or folders to begin.")
+        self.status.set("")
 
     def add_paths(self, paths):
         if self.busy() or not paths:
@@ -231,7 +247,7 @@ class IntakeWindow(tk.Toplevel):
             if len(paths) != 1 or not stat.S_ISDIR(checked_stat(Path(paths[0])).st_mode):
                 raise ValueError("Select exactly one accessible folder for the destination.")
             self.destination.set(str(paths[0]))
-            self.status.set("Destination selected. Review & Start to validate the queue.")
+            self.status.set("Destination selected.")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Destination", str(exc), parent=self)
 
@@ -270,6 +286,12 @@ class IntakeWindow(tk.Toplevel):
         self.entry.configure(state="disabled" if phase else "normal")
         self.combo.configure(state="disabled" if phase else "readonly")
         self.cancel_button.configure(state="normal" if phase else "disabled")
+        if phase:
+            self.close_button.pack_forget()
+            self.cancel_button.pack(before=self.status_label, side="right", padx=6)
+        else:
+            self.cancel_button.pack_forget()
+            self.close_button.pack(before=self.status_label, side="right", padx=6)
         self.update_selection()
 
     def launch(self, phase, action):
@@ -293,7 +315,7 @@ class IntakeWindow(tk.Toplevel):
             return
         base = replace(self.base, output_dir=Path(self.destination.get()).resolve())
         items = list(self.items)
-        self.status.set("Scanning size and checking readable paths / output collisions…")
+        self.status.set("Checking sizes, paths and output conflicts…")
         self.launch("review", lambda token: (base, items, prepare_queue(items, base, token)))
 
     def poll(self):

@@ -847,6 +847,8 @@ def run_verify_session(
     hash_algorithms: list[str] | None = None,
     report_json: bool = False,
     report_pdf: bool = False,
+    *,
+    token: CancellationToken | None = None,
 ) -> list[JobResult]:
     verify_input = Path(verify_input)
     output_dir = Path(output_dir)
@@ -859,12 +861,32 @@ def run_verify_session(
         return []
     if callbacks.queue_cb:
         callbacks.queue_cb([path.name for path, _ in targets])
-    token = CancellationToken()
+    if token is None:
+        token = CancellationToken()
 
     def verify_item(index: int, path: Path, fmt: str) -> JobResult:
         start = _now_iso()
+        try:
+            token.raise_if_requested(index)
+            return check(index, path, fmt, start)
+        except (JobSkipped, JobCancelled) as exc:
+            status = "skipped" if isinstance(exc, JobSkipped) else "cancelled"
+            if callbacks.item_status_cb:
+                callbacks.item_status_cb(index, status)
+            token.clear_skip(index)
+            end = _now_iso()
+            return JobResult(
+                case_name=path.name, format=fmt, start_time=start, end_time=end,
+                file_count="N/A", source_size="N/A", archive_path=str(path), archive_size="N/A",
+                verify=status.upper(), status=status, warnings=["Operator interrupted verification."],
+                elapsed_seconds=(dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds(),
+                manifest_path="N/A",
+            )
+
+    def check(index: int, path: Path, fmt: str, start: str) -> JobResult:
         if callbacks.item_status_cb:
             callbacks.item_status_cb(index, "running")
+        token.raise_if_requested(index)
         base = path.with_suffix("") if path.name.lower().endswith(".7z.001") else path
         pending = lease_for(base).exists() or any(
             p.name.startswith((".fp-publish-", ".fp-transfer-", ".fp-stage-")) and p.name.endswith(".partial") for p in path.parents)
@@ -883,7 +905,9 @@ def run_verify_session(
             manifest_path="N/A",
         )
         if passed:
+            token.raise_if_requested(index)
             result.hashes = hash_file(path, algorithms, job_id=index, token=token)
+            token.raise_if_requested(index)
             source_name = path.name
             for suffix in (".7z.001", ".tar.zst", ".tar.bz2", ".tar.gz", ".zip", ".7z"):
                 if source_name.lower().endswith(suffix):
@@ -902,8 +926,11 @@ def run_verify_session(
                     result.warnings.extend(issues)
                 else:
                     result.warnings.append("Package checksum sidecar verified.")
+            if result.status == "success":
+                token.raise_if_requested(index)
         else:
             result.warnings.append("Archive structural verification failed.")
+        result.end_time = _now_iso()
         result.elapsed_seconds = (
             dt.datetime.fromisoformat(result.end_time) - dt.datetime.fromisoformat(result.start_time)
         ).total_seconds()

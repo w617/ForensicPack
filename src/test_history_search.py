@@ -71,3 +71,48 @@ def test_search_window_lists_matches(tmp_path, monkeypatch):
         assert any("1 match" in text for text in note)
     finally:
         root.destroy()
+
+def test_ranked_results_page_and_open_in_history(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    from gui_components.history_window import HistoryWindow
+    from gui_components.search_window import search_window
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    with HistoryStore().connect() as db:
+        db.executemany("""INSERT INTO runs(run_id,started_utc,case_name,run_dir,status)
+                       VALUES (?, '2027-01-01', 'Training', '', 'success')""",
+                       [(f"run{i:03}",) for i in range(201)])
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display required")
+    try:
+        root.withdraw()
+        root._history_window = history = HistoryWindow(root)
+        root._open_job_history = history.lift
+        history.filter.set("failed")
+        win = search_window(root)
+        root.update()
+        panel, = win.winfo_children()
+        bar, pages = [w for w in panel.winfo_children() if isinstance(w, ttk.Frame)]
+        entry, search = bar.winfo_children()
+        previous, following = pages.winfo_children()
+        tree = next(w for w in panel.winfo_children() if isinstance(w, ttk.Treeview))
+        button = next(w for w in panel.winfo_children() if isinstance(w, ttk.Button))
+        entry.insert(0, "Training")
+        search.invoke()
+        root.update()
+        assert len(tree.get_children()) == 200 and previous.instate(["disabled"])
+        first_page = tree.get_children()
+        following.invoke()
+        root.update()
+        last, = tree.get_children()
+        assert last not in first_page and following.instate(["disabled"])
+        tree.selection_set(last)
+        root.update()
+        button.invoke()
+        root.update()
+        assert history.filter.get() == "All" and history.tree.selection() == (last,)
+        history.close()
+    finally:
+        root.destroy()

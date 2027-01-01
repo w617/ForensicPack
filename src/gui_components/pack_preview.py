@@ -11,7 +11,7 @@ from gui_components.themes import theme
 def _folder_name(value):
     value = value.strip()
     if not value:
-        return "Choose path"
+        return "—"
     return Path(value).name or value
 
 
@@ -51,13 +51,12 @@ class RoutePreview(tk.Canvas):
             ("Mode" if verify else "Archive", "Verify" if verify else self.app._fmt_var.get()),
             ("Reports" if verify else "Destination", _folder_name(self.app._dst_var.get())),
         )
-        span = min(184, self.winfo_width() // 3)
+        span = min(210, self.winfo_width() // 3)
         center = self.winfo_width() // 2
         for x in (center - span, center):
-            self.create_line(x+29, 24, x+span-29, 24, fill=theme.BORDER, width=2, arrow="last")
+            self.create_line(x+30, 24, x+span-30, 24, fill=theme.BORDER, width=2, arrow="last")
         for i, (caption, value) in enumerate(steps):
             x = center + (i-1)*span
-            self.create_oval(x-22, 2, x+22, 46, fill=theme.get_color("TINT"), outline="")
             self.create_text(x, 52, text=caption, anchor="n", fill=theme.FG2, font=self.caption_font)
             self.create_text(x, 55 + self.caption_font.metrics("linespace"), anchor="n",
                              text=self._caption(value, span-8), fill=theme.WHITE, font=self.value_font)
@@ -66,5 +65,5 @@ class RoutePreview(tk.Canvas):
         for x, name in zip((center-span, center, center+span), names):
             key = name, theme.ACCENT
             if key not in self.icons:
-                self.icons[key] = glyph(self, name, theme.ACCENT, 24)
+                self.icons[key] = glyph(self, name, theme.ACCENT, 32)
             self.create_image(x, 24, image=self.icons[key])

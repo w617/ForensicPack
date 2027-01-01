@@ -33,7 +33,10 @@ def _integrity(c, counts, x, y, size):
         c._ring_key = size, segments
     c.create_image(x, y, image=c._ring)
     # Never round a partial result up to 100%.
-    c.create_text(x, y, text=f"{verified*100//total}%" if total else "—",
+    share = (verified*100 + total//2) // total if total else 0
+    if verified < total:
+        share = min(99, share)
+    c.create_text(x, y, text=f"{share}%" if total else "—",
                   fill=theme.WHITE, font=(FACE, 12 if size > 60 else 9, "bold"))
 
 
@@ -43,27 +46,22 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
     width, height = canvas.winfo_width(), canvas.winfo_height()
     if width < 380 or height < 40:
         return
-    if expanded and height < 140:
-        _panel(canvas, 1, 1, width-1, height-1)
-        canvas.create_text(16, 20, text="System load", anchor="w", fill=theme.WHITE, font=STRONG)
-        canvas.create_text(width-16, 20, text="Hide charts  −", anchor="e", fill=theme.ACCENT, font=SMALL)
-        _charts(canvas, width, 38, samples)
-        return
-    h = height - 88 if expanded else height
-    narrow = width < 925
-    compact = h < 96
-    pad = 14 if narrow else 20
-    step = (width+10) / 3
-    for i in range(3):
-        _panel(canvas, 1+i*step, 1, (i+1)*step-11, h-1)
+    h = height - 86 if expanded else height
+    tight = width < 930 or h < 80
+    size, pad = (48, 14) if tight else (62, 22)
+    middle = h / 2
+    _panel(canvas, 1, 1, width-1, height-1)
+    step = width / 3
+    for x in (step, step * 2):
+        canvas.create_line(x, 17, x, h-17, fill=theme.BORDER)
 
     def text(x, y, value, color=theme.FG2, face=SMALL, anchor="w", room=None, alternatives=()):
-        # Use the actual rendered width. Counts may reach millions and fonts differ by OS.
         item = canvas.create_text(x, y, text=value, fill=color, anchor=anchor, font=face)
         if room is None:
             return
-        fonts = (STRONG, SMALL) if face != SMALL else ()
-        choices = [(value, font) for font in fonts] + [(short, SMALL) for short in alternatives]
+        # Counts can reach millions. Prefer the exact values and keep filters authoritative.
+        choices = [(value, SMALL)] if face != SMALL else []
+        choices.extend((short, SMALL) for short in alternatives)
         for label, font in [*choices, ("", SMALL)]:
             box = canvas.bbox(item)
             if box[2] - box[0] <= room:
@@ -71,15 +69,9 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
             canvas.itemconfigure(item, text=label, font=font)
 
     total, good = counts.get("All", 0), counts.get("Verified", 0)
-    size = 52 if compact else 64 if narrow else 76
-    sub = 19 if compact else 24
-    face = (FACE, 14 if narrow else 17, "bold")
-    _integrity(canvas, counts, pad+size/2, h/2, size)
-    left = pad+size+pad
-    room = step-10-left-8
-    text(left, sub, "Package integrity", room=room, alternatives=("Integrity",))
-    text(left, h/2+1, f"{good:,} / {total:,} verified" if total else "No runs" if counts else "—",
-         theme.WHITE, face, room=room, alternatives=(f"{good:,} verified", "Verified share"))
+    _integrity(canvas, counts, pad+size/2, middle, size)
+    left = pad + size + (12 if tight else 18)
+    room = step - left - 9
     failed, review = counts.get("Failed", 0), counts.get("Review", 0)
     if failed:
         note, tone = f"{failed:,} failed", theme.RED
@@ -90,32 +82,37 @@ def draw_overview(canvas, counts, usage, samples, *, expanded=False):
     elif counts.get("Unchecked"):
         note, tone = f"{counts['Unchecked']:,} unchecked", theme.FG2
     else:
-        note, tone = ("All verified", theme.GREEN) if total else ("Local history", theme.FG2)
-    short = (f"{failed:,} failed", "Failed runs") if failed else ("See filters",)
-    text(left, h-sub, note, tone, SMALL, room=room, alternatives=short)
+        note, tone = "", theme.FG2
+    face = (FACE, 12 if tight else 14, "bold")
+    value = f"{good:,} / {total:,} verified" if total else "No runs" if counts else "—"
+    text(left, middle-11 if note else middle, value, theme.WHITE, face, room=room,
+         alternatives=(f"{good:,} verified", "Verified share"))
+    if note:
+        short = (f"{failed:,} failed", "Failed runs") if failed else ("See filters",)
+        text(left, middle+13, note, tone, room=room, alternatives=short)
 
-    left, right = step+pad, 2*step-10-pad
+    left, right = step+pad, 2*step-pad
     available = usage and usage.total > 0
-    text(left, sub, "App data volume")
-    if available and not narrow:
-        text(right, sub, f"{usage.total / 2**30:,.1f} GiB total", anchor="e",
-             room=right-left-canvas.tk.call("font", "measure", SMALL, "App data volume   "))
-    text(left, h/2+1, f"{usage.free / 2**30:,.1f} GiB free" if available else "Unavailable",
-         theme.WHITE, face, room=right-left)
-    _meter(canvas, left+3, right-3, h-sub, usage.free/usage.total if available else None, theme.ACCENT)
+    text(left, middle-12, f"{usage.free / 2**30:,.1f} GiB free" if available else "Unavailable",
+         theme.WHITE, STRONG, room=right-left-72)
+    text(right, middle-12, "App data", anchor="e")
+    if available:
+        _meter(canvas, left+2, right-2, middle+12, usage.free/usage.total, theme.ACCENT)
 
     left, right = 2*step+pad, width-pad
-    text(left, sub, "System load")
-    text(right, sub, "Hide charts  −" if expanded else "Charts  +", theme.ACCENT, SMALL, "e")
-    for index, (name, color) in enumerate((("CPU", theme.ACCENT), ("RAM", theme.PURPLE))):
-        current = samples[-1][index] if samples else None
-        y = h-sub if index else h/2+1
-        text(left, y, name, theme.FG, SMALL)
-        _meter(canvas, left+50, right-60, y, current/100 if current is not None else None, color)
-        text(right, y, "—" if current is None else f"{current:.0f}%", theme.WHITE, STRONG, "e")
+    for i, name in enumerate(("CPU", "RAM")):
+        current = samples[-1][i] if samples else None
+        y = middle + (12 if i else -12)
+        text(left, y, name)
+        _meter(canvas, left + 46, right-84, y, current/100 if current is not None else None,
+               theme.ACCENT if not i else theme.FG2)
+        text(right-31, y, "—" if current is None else f"{current:.0f}%", theme.WHITE, STRONG, "e")
+    dy = -3 if expanded else 3
+    canvas.create_line(right-10, middle-dy, right-5, middle+dy, right, middle-dy,
+                       fill=theme.FG2, width=2, joinstyle="round")
     if expanded:
-        _panel(canvas, 1, h+7, width-1, height-1)
-        _charts(canvas, width, h+7, samples)
+        canvas.create_line(pad, h, width-pad, h, fill=theme.get_color("RULE"))
+        _charts(canvas, width, h+4, samples)
 
 
 def _charts(canvas, width, top, samples):
@@ -142,20 +139,19 @@ def draw_checks(canvas, row):
     """Keep original outcomes distinct from the most recent recheck."""
     canvas.delete("all")
     canvas.configure(bg=theme.BG)
-    width = (canvas.winfo_width() + 12) / 3
-    height = canvas.winfo_height()
-    for i, (caption, field, hint) in enumerate((
-            ("ARCHIVE STRUCTURE", "verification", "At packaging"),
-            ("MEMBER HASHES", "content_verification", "At packaging"),
-            ("LATEST RECHECK", "last_check", "Most recent recorded event"))):
-        x = i * width
-        raw = (row.get(field) or "Not checked") if row else "Select a run"
+    width, height = canvas.winfo_width(), canvas.winfo_height()
+    if width < 100:
+        return
+    _panel(canvas, 1, 1, width-1, height-1)
+    for i, (caption, field) in enumerate((("Archive structure", "verification"),
+                                        ("Member hashes", "content_verification"),
+                                        ("Latest recheck", "last_check"))):
+        x = i * width / 3
+        raw = (row.get(field) or "Not checked") if row else "—"
         value = raw.upper()
         color = theme.GREEN if value == "PASS" else theme.RED if value.startswith("FAIL") else theme.FG2
-        canvas.create_rectangle(x, 0, x+width-12, height-1, fill=theme.BG2, outline=theme.BORDER)
-        canvas.create_rectangle(x, 0, x+4, height-1, fill=color, width=0)
-        canvas.create_text(x+18, 19, anchor="w", text=caption, fill=theme.FG2, font=(FACE, 10, "bold"))
-        canvas.create_text(x+18, 52, anchor="w", text=raw if len(raw)<19 else "See details",
-                           fill=color, font=(FACE, 15, "bold"))
-        if height >= 105:
-            canvas.create_text(x+18, 96, anchor="w", text=hint, fill=theme.FG, font=SMALL)
+        if i:
+            canvas.create_line(x, 14, x, height-14, fill=theme.BORDER)
+        canvas.create_text(x+18, height/2-11, anchor="w", text=caption, fill=theme.FG2, font=SMALL)
+        canvas.create_text(x+18, height/2+12, anchor="w", text=raw if len(raw)<19 else "See details",
+                           fill=color, font=STRONG)

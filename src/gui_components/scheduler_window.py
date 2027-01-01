@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from cli import build_parser
 from gui_components.themes import theme
+from gui_components.design import scrollbars, SMALL
 from gui_components.transfers_window import (
     FTP_WARNING, confirm_scheduled_ftp, connection_address, destination_summary, protocol_label,
 )
@@ -85,31 +86,33 @@ def summary(job):
     if "watch" in settings:
         watch, output = settings["watch"]
         policy = settings.get("protection", {})
-        lines.extend((protection_summary(policy), f"Watch folder    {watch}", f"Output folder   {output}"))
+        lines.extend((protection_summary(policy), f"Watch folder\t{watch}", f"Output folder\t{output}"))
         if policy.get("signer"):
-            lines.append(f"Signer SHA-256    {policy['signer']}")
+            lines.append(f"Signer SHA-256\t{policy['signer']}")
     if settings.get("upload_profile"):
-        lines.append(f"Destination      {settings['upload_profile']}    {settings.get('upload_remote', '')}")
+        lines.append(f"Destination\t{settings['upload_profile']}    {settings.get('upload_remote', '')}")
         if settings.get("upload_protocol") == "ftp" or settings.get("allow_plaintext_ftp"):
             lines.append("Unencrypted FTP    Login and file transfers have no transport encryption.")
         elif settings.get("upload_protocol"):
-            lines.append(f"Protocol          {settings['upload_protocol'].upper()}")
+            lines.append(f"Protocol\t{settings['upload_protocol'].upper()}")
     if "remote" in settings:
-        lines.append(f"Destination      {settings['remote']}")
+        lines.append(f"Destination\t{settings['remote']}")
     if settings.get("run"):
-        lines.append("Runs    " + ",  ".join(settings["run"]))
+        lines.append("Runs\t" + ",  ".join(settings["run"]))
     if not lines:
         lines.append(task_name(settings))
     if result.get("error"):
         lines.insert(0, str(result["error"]))
     if result.get("deliveries"):
         verified = sum(item.get("status") == "verified" for item in result["deliveries"])
-        lines.append(f"Last delivery    {verified} of {len(result['deliveries'])} verified")
+        lines.append(f"Last delivery\t{verified} of {len(result['deliveries'])} verified")
         interrupted = interrupted_delivery(result)
         if interrupted:
             lines.insert(0, f"Review transfer {interrupted['transfer_id']} in Reports. "
                             "Resuming the schedule will not retry this transfer.")
-    lines.append(f"Last update    {job['updated']}    •    {last}")
+    lines.append(f"Last update\t{job['updated']}")
+    if attention:
+        lines.append(f"Last result\t{last}")
     return (job["name"], task_name(settings), frequency(job), due, job["state"].title(),
             "Review" if attention else last.capitalize()), attention, "\n".join(lines)
 
@@ -362,12 +365,10 @@ def _table(parent, columns, widths, height=4):
     for col, size in zip(columns, widths):
         view.heading(col, text=col, anchor="w")
         view.column(col, width=size, minwidth=75, anchor="w")
-    y = ttk.Scrollbar(frame, command=view.yview)
-    y.pack(side="right", fill="y")
-    x = ttk.Scrollbar(frame, orient="horizontal", command=view.xview)
-    x.pack(side="bottom", fill="x")
-    view.configure(yscrollcommand=y.set, xscrollcommand=x.set)
-    view.pack(fill="both", expand=True)
+    frame.rowconfigure(0, weight=1)
+    frame.columnconfigure(0, weight=1)
+    view.grid(row=0, column=0, sticky="nsew")
+    scrollbars(view, horizontal=True)
     view.tag_configure("review", foreground=theme.RED)
     view.tag_configure("paused", foreground=theme.FG2)
     return view
@@ -378,10 +379,12 @@ def _text(parent, height):
     panel.pack(fill="both", expand=True)
     detail = tk.Text(panel, state="disabled", height=height, width=20, padx=12, pady=9, wrap="word",
                      bg=theme.BG2, fg=theme.FG, spacing1=3)
-    scroll = ttk.Scrollbar(panel, command=detail.yview)
-    scroll.pack(side="right", fill="y")
-    detail.configure(yscrollcommand=scroll.set)
-    detail.pack(fill="both", expand=True)
+    panel.rowconfigure(0, weight=1)
+    panel.columnconfigure(0, weight=1)
+    detail.configure(tabs=(detail.tk.call("font", "measure", SMALL, "Signer SHA-256     "),),
+                     highlightthickness=0)
+    detail.grid(row=0, column=0, sticky="nsew")
+    scrollbars(detail)
     return detail
 
 
@@ -533,7 +536,7 @@ def scheduler_workspace(parent, app):
     ttk.Button(header, text="Calendar", command=lambda: open_dialog(calendar_window(app))).pack(side="right")
     footer = ttk.Frame(root)
     footer.pack(fill="x", side="bottom", pady=(10, 0))
-    service = ttk.Label(footer, text="A runner must be active to process due jobs.", style="Muted.TLabel",
+    service = ttk.Label(footer, text="Scheduled jobs require an active runner.", style="Muted.TLabel",
                         anchor="w", width=1)
     service.pack(side="left", fill="x", expand=True)
 
@@ -592,8 +595,7 @@ def scheduler_workspace(parent, app):
         for widget, state in ((pause, "enabled"), (resume, "paused"), (report, None)):
             allowed = selected and (not state or state == selected[0]["state"])
             widget.state(["!disabled" if allowed and not busy else "disabled"])
-        message = "No schedules need review." if only_alerts.get() else (
-            "Choose Schedule packaging to watch a local folder, or use Other jobs to add checks and transfers.")
+        message = "No schedules need review." if only_alerts.get() else "No schedule selected."
         _show(detail, selected[1] if selected else message)
 
     def show_report(*_):
@@ -619,7 +621,10 @@ def scheduler_workspace(parent, app):
             table.selection_set(selected)
             table.focus(selected)
             table.see(selected)
-        info.configure(text=f"{len(listing)} schedules    •    {alerts} need review    •    All times UTC",
+        count = "1 schedule" if len(listing) == 1 else f"{len(listing):,} schedules"
+        if alerts:
+            count += f"    •    {alerts:,} for review"
+        info.configure(text=count,
                        style="Heading.TLabel" if alerts else "Muted.TLabel")
         details()
 
