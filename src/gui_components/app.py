@@ -665,6 +665,8 @@ class ForensicPackApp(tk.Tk):
                                       else "Apply a preset or select format and compression.")
         self._update_queue_placeholder()
         self._start_btn.config(text="Start Verification" if is_verify else "Start Processing")
+        if hasattr(self, "_performance_panel"):
+            self._performance_panel.set_available(not is_verify)
         pack_state = "disabled" if is_verify else "normal"
         readonly_state = "disabled" if is_verify else "readonly"
         for widget in (self._metadata_cb, self._select_items_btn, self._clear_selection_btn):

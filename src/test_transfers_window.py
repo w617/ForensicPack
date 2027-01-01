@@ -26,8 +26,12 @@ def test_inactive_connection_values_are_ignored():
     fields.update(backend="ftps", bandwidth="50", port="1990")
     options = connection_options(fields, {"port", "bandwidth"})
     assert options["port"] == 1990 and options["bandwidth"] == 50
-    with pytest.raises(ValueError, match="positive"):
-        connection_options(dict(fields, bandwidth="0"), {"bandwidth"})
+    for value in ("", "1.5", "0", "1048577"):
+        with pytest.raises(ValueError, match="positive"):
+            connection_options(dict(fields, bandwidth=value), {"bandwidth"})
+    for value in ("", "ftp", "0", "65536"):
+        with pytest.raises(ValueError, match="Custom port"):
+            connection_options(dict(fields, port=value), {"port"})
     with pytest.raises(ValueError, match="HTTPS"):
         connection_options(dict(fields, backend="s3", endpoint=""), {"endpoint"})
 

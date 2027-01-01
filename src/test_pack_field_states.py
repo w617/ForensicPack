@@ -102,6 +102,13 @@ def test_widget_states_follow_presets_controls_and_job_lock(tmp_path, monkeypatc
 
     try:
         app._apply_settings_to_controls(apply_gui_preset(GUI_SETTINGS_DEFAULTS, "Transfer 7z Split"))
+        live = app._performance_panel
+        assert live.idle_spin.instate(["disabled"])
+        live.auto_button.invoke()
+        assert live.idle_spin.instate(["!disabled"])
+        live.manual_change()
+        assert not live.auto_idle.get() and live.idle_spin.instate(["disabled"])
+        live.auto_button.invoke()
         assert state(app._split_entry) == state(app._pw_entry) == "normal"
         assert state(app._skip_existing_cb) == "disabled"
         flag("Resume").invoke()
@@ -133,17 +140,24 @@ def test_widget_states_follow_presets_controls_and_job_lock(tmp_path, monkeypatc
         assert entries and all(state(entry) == "normal" for entry in entries)
         app._set_mutable_controls_enabled(False)
         app._apply_mode_state()
+        assert live.idle_spin.instate(["!disabled"])
         assert all(state(widget) == "disabled" for widget in (*entries, app._format_cb, app._threads_spin))
         app._set_mutable_controls_enabled(True)
         assert state(app._format_cb) == "readonly"
         assert state(app._pw_entry) == state(app._hash_threads_spin) == "disabled"
         app._apply_settings_to_controls(apply_gui_preset(GUI_SETTINGS_DEFAULTS, "Verify Existing Archives"))
+        assert all(widget.instate(["disabled"]) for widget in (
+            live.selector, live.auto_button, live.awake_button, live.idle_spin,
+        ))
         assert all(state(widget) == "disabled" for widget in (
             *entries, app._metadata_cb, app._progress_interval_spin, app._skip_archive_hash_cb,
             app._state_db_entry, app._format_cb, app._level_cb, *app._verify_temp_controls,
         ))
         assert all(state(entry) == "normal" for entry in app._path_entries.values())
         app._apply_settings_to_controls(GUI_SETTINGS_DEFAULTS)
+        assert live.selector.instate(["readonly"]) and live.idle_spin.instate(["!disabled"])
+        live.auto_button.invoke()
+        assert live.idle_spin.instate(["disabled"])
         assert all(state(entry) == "disabled" for entry in entries)
         assert all(state(widget) == "normal" for widget in app._verify_temp_controls)
     finally:

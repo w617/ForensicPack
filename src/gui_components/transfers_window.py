@@ -117,9 +117,12 @@ def connection_options(values, overrides):
     """Only take editable values for the selected protocol. Rebuild locked defaults."""
     backend = values["backend"]
     options = {key: values[key].strip() for key in ("name", "backend", "destination", "credential")}
-    options["bandwidth"] = int(values["bandwidth"]) if "bandwidth" in overrides else 0
-    if "bandwidth" in overrides and options["bandwidth"] <= 0:
-        raise ValueError("Enter a positive MiB/s limit or turn off Limit speed.")
+    options["bandwidth"] = 0
+    if "bandwidth" in overrides:
+        limit = values["bandwidth"].strip()
+        if not limit.isdecimal() or len(limit) > 7 or not 1 <= int(limit) <= 1048576:
+            raise ValueError("Enter a positive whole number up to 1048576 MiB/s or turn off Limit speed.")
+        options["bandwidth"] = int(limit)
     options["retries"] = int(values["retries"])
     if backend == "s3":
         options.update(region=values["region"].strip(), aws_profile=values["aws_profile"].strip())
@@ -129,8 +132,12 @@ def connection_options(values, overrides):
                 raise ValueError("Enter a custom HTTPS endpoint or turn off Custom endpoint.")
     else:
         mode = values["tls_mode"] if backend == "ftps" else None
-        options.update(host=values["host"].strip(), user=values["user"].strip(),
-                       port=int(values["port"]) if "port" in overrides else standard_port(backend, mode))
+        options.update(host=values["host"].strip(), user=values["user"].strip(), port=standard_port(backend, mode))
+        if "port" in overrides:
+            port = values["port"].strip()
+            if not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535:
+                raise ValueError("Enter a port between 1 and 65535 or turn off Custom port.")
+            options["port"] = int(port)
         if backend == "sftp":
             options["known_hosts"] = values["known_hosts"].strip()
         if backend == "ftps":

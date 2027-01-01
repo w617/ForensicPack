@@ -30,12 +30,15 @@ class PerformancePanel(ttk.Frame):
                                      state="readonly", width=11)
         self.selector.pack(side="left", padx=6)
         self.selector.bind("<<ComboboxSelected>>", self.manual_change)
-        ttk.Checkbutton(row, text="Keep PC awake", variable=self.keep_awake,
-                        command=self.change_awake).pack(side="left", padx=6)
-        ttk.Checkbutton(row, text="Auto Turbo after", variable=self.auto_idle,
-                        command=self.change_auto).pack(side="left", padx=6)
-        ttk.Spinbox(row, from_=1, to=120, textvariable=self.idle_minutes,
-                    width=4).pack(side="left")
+        self.awake_button = ttk.Checkbutton(row, text="Keep PC awake", variable=self.keep_awake,
+                                            command=self.change_awake)
+        self.awake_button.pack(side="left", padx=6)
+        self.auto_button = ttk.Checkbutton(row, text="Auto Turbo after", variable=self.auto_idle,
+                                           command=self.change_auto)
+        self.auto_button.pack(side="left", padx=6)
+        self.idle_spin = ttk.Spinbox(row, from_=1, to=120, textvariable=self.idle_minutes,
+                                     width=4, state="disabled")
+        self.idle_spin.pack(side="left")
         ttk.Label(row, text="min idle").pack(side="left", padx=(3, 6))
         ttk.Button(row, text="?", style="Help.TButton", command=lambda: open_help(self.winfo_toplevel(), "Live Performance")).pack(side="left")
         ttk.Label(self, textvariable=self.note, wraplength=950).pack(fill="x", pady=(3, 0))
@@ -83,8 +86,20 @@ class PerformancePanel(ttk.Frame):
             except tk.TclError:
                 pass
 
+    def set_available(self, enabled):
+        """Live adjustments apply to packaging and intake, including active jobs."""
+        self.selector.configure(state="readonly" if enabled else "disabled")
+        for widget in (self.awake_button, self.auto_button):
+            widget.configure(state="normal" if enabled else "disabled")
+        self._sync_idle_field()
+
+    def _sync_idle_field(self):
+        editable = self.auto_button.instate(["!disabled"]) and self.auto_idle.get()
+        self.idle_spin.configure(state="normal" if editable else "disabled")
+
     def manual_change(self, _event=None):
         self.auto_idle.set(False)
+        self._sync_idle_field()
         self.change()
 
     def auto_mode(self):
@@ -95,6 +110,7 @@ class PerformancePanel(ttk.Frame):
         return idle_mode(windows_idle_seconds(), minutes)
 
     def change_auto(self):
+        self._sync_idle_field()
         if self.active and self.auto_idle.get():
             self.mode.set(self.auto_mode())
             self.change()
