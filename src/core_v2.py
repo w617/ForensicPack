@@ -102,6 +102,9 @@ def _result_from_resume_row(row: sqlite3.Row, config: JobConfig) -> JobResult:
 def validate_config(config: JobConfig) -> None:
     if not config.source_dir.is_dir():
         raise ValueError(f"Source directory not found: {config.source_dir}")
+    if config.protected_7z and (not config.password or not config.stream_7z or config.skip_existing
+                                or config.resume_enabled):
+        raise ValueError("Protected packaging requires a new encrypted archive and streaming verification")
     if config.stream_7z:
         if config.archive_fmt != "7z" or config.split_enabled or not config.verify_member_hashes or config.delete_source:
             raise ValueError("Streaming requires single-volume 7z, member verification and source retention")
@@ -331,7 +334,9 @@ def _process_single_item(
         callbacks.log_cb(f"  [PHASE] {item_path.name}: archive creation {elapsed:.1f}s ({source_size / elapsed / 1048576:.1f} MiB/s)", "#8b949e")
         phase_started = time.monotonic()
         combined_zip = config.archive_fmt == "ZIP" and config.verify_member_hashes
-        if not combined_zip:
+        # The in-process protected reader validates the encrypted header, structure,
+        # inventory and hashes together. Never pass its password to a subprocess.
+        if not combined_zip and not config.protected_7z:
             if not verify_archive(temp_verify_path, config.archive_fmt, callbacks, job_id=job_id, token=token,
                                   **({"password": config.password} if config.password else {})):
                 raise RuntimeError("Archive structural verification failed.")
@@ -362,6 +367,8 @@ def _process_single_item(
             if combined_zip:
                 callbacks.log_cb("  ZIP integrity and member SHA256 checks: PASSED", "#3fb950")
                 audit.record("archive_structure_verified", method="combined_zip_crc_and_sha256")
+            elif config.protected_7z:
+                audit.record("archive_structure_verified", method="encrypted_7z_header_and_member_sha256")
         else:
             result.content_verify = "SKIPPED BY POLICY"
             result.warnings.append("Archive member hash verification was disabled.")

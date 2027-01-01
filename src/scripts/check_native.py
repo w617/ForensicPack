@@ -6,7 +6,62 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+
+def check_watch(root, env, desktop, verifier, invoke):
+    """Use the packaged scheduler without registering an OS service or setting up a remote."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    root = root.resolve()
+    watch, out, state = root / "watch", root / "protected", root / "private-state"
+    case = watch / "Demo"
+    case.mkdir(parents=True)
+    out.mkdir()
+    member = case / "sensitive-name.txt"
+    marker = watch / "Demo.ready.json"
+    sample = b"Synthetic protected sample only"
+    member.write_bytes(sample)
+    marker.write_text('{"case_id":"ProtectedDemo"}')
+    old = time.time() - 180
+    for path in (member, marker, case):
+        os.utime(path, (old, old))
+    password, private, trusted = root / "demo.pass", root / "private.pem", root / "trusted.pem"
+    key = ec.generate_private_key(ec.SECP256R1())
+    private.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    trusted.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                      serialization.PublicFormat.SubjectPublicKeyInfo))
+    password.write_text(os.urandom(18).hex(), encoding="utf-8")
+    password.chmod(0o600)
+    private.chmod(0o600)
+    trusted.chmod(0o644)
+    env["FORENSICPACK_APPDATA"] = str(state)
+    invoke(desktop, "schedule", "watch", "--name", "Synthetic", "--watch", watch, out,
+           "--archive-password-file", password, "--signing-key", private, "--trusted-public-key", trusted)
+    invoke(desktop, "schedule", "tick")
+    path, = state.rglob("case-review.json")
+    receipt = json.loads(path.read_bytes())
+    archive, = out.rglob("*.7z")
+    manifest = Path(receipt["manifest"])
+    signature = Path(receipt["signature_path"])
+    key.public_key().verify(signature.read_bytes(), manifest.read_bytes(), ec.ECDSA(hashes.SHA256()))
+    if (member.read_bytes() != sample or not marker.is_file() or not receipt["protection"]["encrypted"]
+            or receipt["verification"]["signature_status"] != "verified"
+            or receipt["verification"]["content_status"] != "verified"
+            or member.name.encode("utf-16le") in archive.read_bytes() or sample in archive.read_bytes()):
+        raise RuntimeError("Protected scheduled package failed native readback")
+    if os.name == "posix":
+        # No terminal in this isolated session. Only a generated test password goes through the pipe.
+        result = subprocess.run([verifier, "--manifest", manifest, "--archive-dir", archive.parent,
+                                 "--trusted-public-key", trusted, "--signature", signature, "--ask-password"],
+                                start_new_session=True, input=password.read_bytes() + b"\n", capture_output=True,
+                                cwd=root, timeout=180, env=dict(env, FORENSICPACK_APPDATA=str(root / "offline")))
+        if result.returncode or json.loads(result.stdout)["content_status"] != "verified":
+            raise RuntimeError("Independent protected delivery verification failed")
+    print(f"{platform.system()} encrypted and signed scheduled case passed native readback")
 
 
 def check(dist):
@@ -118,6 +173,7 @@ def check(dist):
         if (root / "disconnected" / sample.name).read_bytes() != original:
             raise RuntimeError("Synthetic evidence changed")
         print(f"{system} packaged embedded and external-only round trips and damage detection passed")
+        check_watch(root, env, desktop, verifier, invoke)
 
 
 if __name__ == "__main__":

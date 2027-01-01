@@ -303,9 +303,9 @@ def operations(parent, initial="storage-catalog", first_run="", receipt=None, *,
                                   "Interval applies to custom frequency only. One run ID per line. "
                                   "Single uploads pause after one attempt. Stop all runners before acknowledging a crash.")
             if action == "watch":
-                description.configure(text="Use NAME.ready.json beside each case folder. Choose a saved destination to upload "
-                                      "verified packages or leave it blank for local packaging. First run YYYY-MM-DD HH:MM UTC. "
-                                      "Clear the first run to use a delay. Interval applies to custom frequency only.")
+                description.configure(text="Use NAME.ready.json beside each case folder. This form schedules unsigned ZIPs "
+                                      "without archive encryption. For encryption or signing use Scheduler → Schedule packaging. "
+                                      "First run YYYY-MM-DD HH:MM UTC. Clear the first run to use a delay.")
             if action == "check-in":
                 description.configure(text="Select a protected JSON lab profile. Allow scrub opts in to one "
                                       "administrator-signed integrity check per contact. Failures pause the job.")

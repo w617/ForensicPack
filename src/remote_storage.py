@@ -1,6 +1,7 @@
 """Optional rclone transfer with local SHA-256 readback against retained history."""
 import configparser
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -15,9 +16,22 @@ from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
 from resumable import _lock
-from remote_chunks import layout, process_volume
+from remote_chunks import layout, process_volume, read_if_present
 from transfer import _identity, publish_new
 from vault import parts, digest, copy, isolated_destination
+
+
+_upload_binding = ContextVar("upload_binding", default=None)
+
+
+@contextmanager
+def bind_upload(callback):
+    """Link a scheduled send and its upload history in one database transaction."""
+    token = _upload_binding.set(callback)
+    try:
+        yield
+    finally:
+        _upload_binding.reset(token)
 
 
 def rclone_executable():
@@ -157,10 +171,10 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
                 "--retries-sleep", "2s", *flags]
         if uploading:
             args.append("--ignore-existing")
-            if backend == "ftp" and not getattr(sys, "frozen", False):
-                # Some older PATH helpers treat MLSD 501 on a new transfer
-                # directory as fatal before they can create it. Use LIST there.
-                args.append("--ftp-disable-mlsd")
+        if backend == "ftp" and not getattr(sys, "frozen", False):
+            # Older PATH helpers treat MLSD 501 on a new directory as fatal.
+            # LIST also lets a pending read distinguish an absent object.
+            args.append("--ftp-disable-mlsd")
         if progress is None:
             code = subprocess.run(args, **settings, stderr=subprocess.DEVNULL).returncode
         else:
@@ -171,6 +185,10 @@ def client(config, remote, *, bandwidth=0, retries=0, progress=None, expected_pi
                 for line in process.stderr:
                     _stats(line, phase, progress)
                 code = process.wait()
+        if not uploading and code in (3, 4):
+            # rclone distinguishes missing directory/file from network errors.
+            check_pins()
+            raise FileNotFoundError(f"{protocol} remote object not found")
         if code:
             raise RuntimeError(f"{protocol} transfer failed (rclone exit {code})")
         check_pins()
@@ -187,7 +205,8 @@ def validate_transfer_id(transfer_id):
         raise ValueError("Invalid transfer ID")
 
 
-def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False, chunked=False, connection=None, progress=None):
+def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False,
+                chunked=False, connection=None, progress=None, fingerprint=None):
     sending = output is None and not check_only
     if chunked and (not sending or resume):
         raise ValueError("Choose chunk mode when creating a new upload only")
@@ -202,10 +221,12 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
     store = HistoryStore()
     lock = _lock(store.path.parent / f"upload-{transfer_id}.lock") if sending else nullcontext()
     with lock:
-        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress)
+        return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked,
+                         connection, progress, fingerprint)
 
 
-def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress):
+def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress,
+              fingerprint=None):
     row, volumes = parts(run)
     if check_only:
         validate_transfer_id(transfer_id)
@@ -217,6 +238,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
     transfer = connection if connection is not None else client(config, remote)
     record = {"id": transfer_id, "run": run, "remote": remote, "manifest": row["manifest_sha256"],
               "operation": "remote check" if check_only else "restore" if output else "send", "volumes": len(volumes)}
+    if fingerprint is not None:
+        record["fingerprint"] = fingerprint
     if getattr(transfer, "protocol", None) in ("ftp", "ftps"):
         record.update(protocol=transfer.protocol, tls_mode=transfer.tls_mode)
     sending = output is None and not check_only
@@ -228,6 +251,15 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
         sizes = layout(db, transfer_id, run, remote, row, volumes, chunked)
         if sizes:
             record.update(layout="chunks-v1", total_bytes=sum(sizes), checked_bytes=0)
+        if not sending and fingerprint is not None and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='upload_progress'").fetchone():
+            pending = db.execute("""SELECT a.details FROM upload_progress p JOIN remote_attempts a ON a.attempt=p.attempt
+                                    WHERE p.id=? AND a.status IN ('incomplete','review')""", (transfer_id,)).fetchone()
+            if pending:
+                original = json.loads(pending["details"])
+                if any(original.get(k) != record[k] for k in ("id", "run", "manifest", "remote")) or (
+                        original.get("fingerprint", fingerprint) != fingerprint):
+                    raise ValueError("Interrupted delivery requires the original profile and package.")
         if sending:
             fields = [run, remote, record["manifest"], len(volumes), transfer.pins]
             if sizes:
@@ -236,9 +268,10 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             db.execute("""CREATE TABLE IF NOT EXISTS upload_progress(
                 id TEXT PRIMARY KEY, binding TEXT, completed INTEGER, attempt TEXT)""")
             if resume:
-                previous = db.execute("""SELECT p.binding,p.completed,p.attempt,a.status FROM upload_progress p
+                previous = db.execute("""SELECT p.binding,p.completed,p.attempt,a.status,a.details FROM upload_progress p
                     JOIN remote_attempts a ON a.attempt=p.attempt WHERE p.id=?""", (transfer_id,)).fetchone()
-                if not previous or previous["binding"] != binding or previous["status"] not in ("review", "incomplete"):
+                if (not previous or previous["binding"] != binding or previous["status"] not in ("review", "incomplete")
+                        or json.loads(previous["details"]).get("fingerprint", fingerprint) != fingerprint):
                     raise ValueError("No matching interrupted upload with the original profile and trust files")
                 completed = previous["completed"]
                 if not 0 <= completed <= len(volumes):
@@ -250,6 +283,9 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             record["verified_volumes"] = 0
         db.execute("INSERT INTO remote_attempts VALUES(?,?,?,?)",
                    (attempt, utc_now(), "incomplete", json.dumps(record)))
+        callback = _upload_binding.get()
+        if sending and not resume and callback is not None:
+            callback(db, record.copy())
     try:
         with tempfile.TemporaryDirectory(dir=output.parent if output else None) as temp:
             scratch = Path(temp).absolute()
@@ -264,12 +300,15 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
                                    target, sha, scratch, upload=sending and i >= completed, restore=bool(output))
                 else:
                     key = f"{remote}/{transfer_id}/{i:06d}"
-                    if sending and i >= completed:
+                    # A deterministic full-volume key may already exist when readback was interrupted.
+                    present = resume and i == completed and read_if_present(transfer, key, target)
+                    if sending and i >= completed and not present:
                         local = scratch / "upload"
                         copy(Path(row["archive_path"]).parent / name, local, sha)
                         transfer(local, key)
                         local.unlink()
-                    transfer(key, target)
+                    if not present:
+                        transfer(key, target)
                     if digest(target) != sha:
                         raise ValueError("Remote readback mismatch")
                 if sending:

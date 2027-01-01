@@ -211,6 +211,19 @@ def capture(target):
             wait(lambda: any(isinstance(w, ttk.Treeview) and len(w.get_children()) == 2
                              for w in descendants(ws.scheduler)))
             snap("Scheduler")
+            from gui_components.scheduler_window import watch_editor
+            editor = watch_editor(app, lambda: None)
+            panel, = editor.winfo_children()
+            panel.grid_slaves(row=2, column=1)[0].insert(0, "Protected intake")
+            for row in (12, 13):
+                panel.grid_slaves(row=row, column=0)[0].invoke()
+            for row, path in ((3, source), (4, out), (12, root / "archive.pass"),
+                              (13, root / "signer.pem"), (14, root / "trusted.pem")):
+                widget = panel.grid_slaves(row=row, column=1)[0]
+                widget.setvar(str(widget.cget("textvariable")), str(path))
+            wait(editor.winfo_viewable)
+            snap("Protected-schedule", editor)
+            editor.destroy()
         finally:
             app.destroy()
 

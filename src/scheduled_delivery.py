@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from history import utc_now
-from remote_storage import validate_transfer_id
+from remote_storage import bind_upload, validate_transfer_id
 from schedule_history import checkpoint
 from watch_intake import watch_once
 
@@ -47,20 +47,31 @@ class _Delivery:
             raise ValueError("Watched package verification or record binding failed. Upload refused.")
         # The pre-send checkpoint and permanent watch claim survive process death.
         # Recovery requires explicit review, even if the remote write already succeeded.
-        item.update(status="sending")
+        item.update(status="sending", fingerprint=self.config["fingerprint"])
         with self.store.connect() as db:
             checkpoint(db, self.attempt, {"deliveries": self.deliveries})
+
+        def link(db, record):
+            if (record["run"] != run or record["manifest"] != manifest or record["remote"] != item["remote"]
+                    or record.get("fingerprint") != item["fingerprint"] or "transfer_id" in item):
+                raise ValueError("Upload does not match the scheduled package.")
+            validate_transfer_id(record["id"])
+            item["transfer_id"] = record["id"]
+            checkpoint(db, self.attempt, {"deliveries": self.deliveries})
+
         try:
-            receipt = send_profile(self.config["upload_profile"], run,
-                                   expected_fingerprint=self.config["fingerprint"],
-                                   chunked=self.config["chunked"])
+            with bind_upload(link):
+                receipt = send_profile(self.config["upload_profile"], run,
+                                       expected_fingerprint=self.config["fingerprint"],
+                                       chunked=self.config["chunked"])
         except (OSError, RuntimeError, ValueError) as exc:
             raise ValueError("Transfer interrupted or unverified. Review transfer history before resuming.") from exc
         if (not isinstance(receipt, dict) or receipt.get("status") != "verified" or receipt.get("run") != run
-                or receipt.get("manifest") != manifest or receipt.get("remote") != item["remote"]):
+                or receipt.get("manifest") != manifest or receipt.get("remote") != item["remote"]
+                or receipt.get("id") != item.get("transfer_id") or receipt.get("fingerprint") != item["fingerprint"]):
             raise ValueError("Remote readback receipt does not match the verified package")
         validate_transfer_id(receipt.get("id"))
-        item.update(status="verified", transfer_id=receipt["id"], verified_utc=utc_now())
+        item.update(status="verified", verified_utc=utc_now())
         with self.store.connect() as db:
             checkpoint(db, self.attempt, {"deliveries": self.deliveries})
 
@@ -74,6 +85,7 @@ def watch_and_send(store, config, attempt, deliveries):
     if profile["fingerprint"] != config["fingerprint"] or profile["remote"] != config["upload_remote"]:
         raise ValueError("Transfer profile changed. Review the destination and create a new schedule.")
     delivery = _Delivery(store, config, attempt, deliveries)
-    result = watch_once(*config["watch"], store=store, delivery=delivery)
+    options = {"protection": config["protection"]} if "protection" in config else {}
+    result = watch_once(*config["watch"], store=store, delivery=delivery, **options)
     result["deliveries"] = deliveries
     return result

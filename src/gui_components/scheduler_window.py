@@ -2,7 +2,9 @@
 import datetime as dt
 import json
 import queue
+import shutil
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -14,9 +16,10 @@ from operations import operations
 from schedule_calendar import calendar_window, frequency
 
 
-def _run(parent, read, callback):
+def _run(parent, read, callback, *, timeout=None):
     """Run database access and service checks off Tk. Dispose pending polls on close."""
     replies = queue.SimpleQueue()
+    deadline = time.monotonic() + timeout if timeout is not None else None
 
     def work():
         try:
@@ -29,6 +32,10 @@ def _run(parent, read, callback):
         try:
             reply = replies.get_nowait()
         except queue.Empty:
+            if deadline is not None and time.monotonic() >= deadline:
+                parent.unbind("<Destroy>", binding)
+                callback(None, "Timed out")
+                return
             timer = parent.after(60, poll)
             return
         parent.unbind("<Destroy>", binding)
@@ -55,6 +62,17 @@ def task_name(settings):
     return "Unknown job"
 
 
+def protection_summary(protection):
+    archive = "Encrypted 7z" if protection.get("password_file") else "Unencrypted ZIP"
+    manifest = "Manifest signing enabled" if protection.get("signing_key") else "Unsigned manifest"
+    return f"{archive}    •    {manifest}"
+
+
+def interrupted_delivery(result):
+    return next((item for item in result.get("deliveries", [])
+                 if item.get("status") == "review" and item.get("transfer_id")), None)
+
+
 def summary(job):
     settings = json.loads(job["settings"])
     result = json.loads(job["result"])
@@ -64,11 +82,14 @@ def summary(job):
     lines = []
     if "watch" in settings:
         watch, output = settings["watch"]
-        lines.extend((f"Watch folder    {watch}", f"Output folder   {output}"))
+        policy = settings.get("protection", {})
+        lines.extend((protection_summary(policy), f"Watch folder    {watch}", f"Output folder   {output}"))
+        if policy.get("signer"):
+            lines.append(f"Signer SHA-256    {policy['signer']}")
     if settings.get("upload_profile"):
         lines.append(f"Destination      {settings['upload_profile']}    {settings.get('upload_remote', '')}")
         if settings.get("upload_protocol") == "ftp" or settings.get("allow_plaintext_ftp"):
-            lines.append("Unencrypted FTP    Credentials and files travel in plain text.")
+            lines.append("Unencrypted FTP    Login and file transfers have no transport encryption.")
         elif settings.get("upload_protocol"):
             lines.append(f"Protocol          {settings['upload_protocol'].upper()}")
     if "remote" in settings:
@@ -82,18 +103,25 @@ def summary(job):
     if result.get("deliveries"):
         verified = sum(item.get("status") == "verified" for item in result["deliveries"])
         lines.append(f"Last delivery    {verified} of {len(result['deliveries'])} verified")
+        interrupted = interrupted_delivery(result)
+        if interrupted:
+            lines.insert(0, f"Review transfer {interrupted['transfer_id']} in Reports. "
+                            "Resuming the schedule will not retry this transfer.")
     lines.append(f"Last update    {job['updated']}    •    {last}")
     return (job["name"], task_name(settings), frequency(job), due, job["state"].title(),
             "Review" if attention else last.capitalize()), attention, "\n".join(lines)
 
 
-def watch_arguments(name, source, output, cadence, first, interval, profile=None, chunked=False):
+def watch_arguments(name, source, output, cadence, first, interval, profile=None, chunked=False, *,
+                    password_file=None, signing_key=None, trusted_public_key=None):
     if not all(value.strip() for value in (name, source, output, first)):
         raise ValueError("Enter a name, watch folder, output folder and first run in UTC.")
     if cadence not in {"daily", "weekly", "monthly", "custom"}:
         raise ValueError("Choose a frequency.")
     if chunked and not profile:
         raise ValueError("Choose a destination before enabling chunked uploads.")
+    if (signing_key is None) != (trusted_public_key is None):
+        raise ValueError("Manifest signing requires a private signing key and the trusted public key.")
     if any(not value.isprintable() or value.startswith("-") for value in (name, source, output, first) if value):
         raise ValueError("Use printable values without a leading dash.")
     args = ["schedule", "watch", "--name", name, "--watch", source, output,
@@ -106,7 +134,21 @@ def watch_arguments(name, source, output, cadence, first, interval, profile=None
         args.extend(["--upload-profile", profile["name"], "--upload-fingerprint", profile["fingerprint"]])
     if chunked:
         args.append("--chunked")
+    for path, flag, label in ((password_file, "--archive-password-file", "archive password file"),
+                              (signing_key, "--signing-key", "private signing key"),
+                              (trusted_public_key, "--trusted-public-key", "trusted public key")):
+        if path is not None:
+            if not path.strip() or not path.isprintable() or path.startswith("-"):
+                raise ValueError(f"Choose the {label} with Browse.")
+            args.extend([flag, path])
     return args
+
+
+def _output_space(path):
+    """Best-effort local estimate. The runner checks again for each new package."""
+    if path.startswith(("//", "\\\\")):
+        return None
+    return f"{shutil.disk_usage(path).free / (1024 ** 3):,.2f} GiB"
 
 
 def watch_editor(parent, refresh, first_run=""):
@@ -175,13 +217,51 @@ def watch_editor(parent, refresh, first_run=""):
     chunks = ttk.Checkbutton(panel, text="Use 64 MiB upload checkpoints", variable=chunked)
     chunks.grid(row=11, column=1, columnspan=2, sticky="w", pady=3)
     controls.append(chunks)
-    status = ttk.Label(panel, text=warning or "A running scheduler is required. Configure destinations in Transfers.",
-                       style="Muted.TLabel", wraplength=660)
-    status.grid(row=12, columnspan=3, sticky="w", pady=(4, 9))
+
+    protection = {}
+
+    def protection_field(row, key, label, title, enabled=None):
+        if enabled is None:
+            enabled = tk.BooleanVar(win)
+            switch = ttk.Checkbutton(panel, text=label, variable=enabled, command=lambda: options_changed())
+            controls.append(switch)
+        else:
+            switch = ttk.Label(panel, text=label)
+        switch.grid(row=row, column=0, sticky="w", padx=(0, 10))
+        path = tk.StringVar(win)
+        entry = ttk.Entry(panel, textvariable=path, width=38, state="disabled")
+        entry.grid(row=row, column=1, sticky="ew", pady=3)
+
+        def select():
+            selected = filedialog.askopenfilename(parent=win, title=title)
+            if selected:
+                path.set(selected)
+                entry.xview_moveto(1.0)
+
+        browse = ttk.Button(panel, text="Browse", command=select, state="disabled")
+        browse.grid(row=row, column=2, sticky="e", padx=(8, 0))
+        controls.extend((entry, browse))
+        protection[key] = (enabled, path, entry, browse)
+        return enabled
+
+    protection_field(12, "password_file", "Encrypt archive (7z)", "Select a single-line UTF-8 archive password file")
+    signing = protection_field(13, "signing_key", "Sign manifest", "Select an RSA or EC private signing key (PEM)")
+    protection_field(14, "trusted_public_key", "Trusted public key",
+                     "Select the independently trusted public key (PEM)", signing)
+    ttk.Label(panel, text="Keep password and key files outside the watch, output and app data folders.",
+              style="Muted.TLabel", wraplength=680).grid(row=15, columnspan=3, sticky="w", pady=(4, 5))
+    hint = warning or "A running scheduler is required. Configure destinations in Transfers."
+    status = ttk.Label(panel, text=hint, style="Muted.TLabel", wraplength=660)
+    status.grid(row=16, columnspan=3, sticky="w", pady=(4, 9))
 
     def options_changed(*_):
         for entry in folder_fields:
             entry.configure(state="normal" if type_paths.get() else "readonly")
+        for enabled, path, entry, browse in protection.values():
+            if not enabled.get():
+                path.set("")
+            entry.configure(state="readonly" if enabled.get() else "disabled")
+            browse.configure(state="normal" if enabled.get() else "disabled")
         destination.configure(state="readonly" if profiles else "disabled")
         every.configure(state="normal" if cadence.get() == "Custom" else "disabled")
         if destination.current() <= 0:
@@ -206,33 +286,47 @@ def watch_editor(parent, refresh, first_run=""):
     def create():
         index = destination.current()
         profile = profiles[index-1] if index > 0 else None
+        selected = {key: path.get() for key, (enabled, path, _, _) in protection.items() if enabled.get()}
         try:
             args = watch_arguments(name.get().strip(), source.get(), output.get(), cadence.get().lower(),
-                                   first.get().strip(), every.get().strip(), profile, chunked.get())
+                                   first.get().strip(), every.get().strip(), profile, chunked.get(), **selected)
         except ValueError as exc:
             status.configure(text=str(exc))
             return
         timing = f"Every {every.get()} seconds" if cadence.get() == "Custom" else cadence.get()
-        notice = (f"Enable {name.get()}?\n\n{source.get()}\nPackage into {output.get()}\n"
-                  f"{timing} starting {first.get()} UTC.\n\n")
+        notice = (f"Enable {name.get()}?\n{timing} starting {first.get()} UTC.\n\n"
+                  f"Watch folder    {source.get()}\nOutput folder    {output.get()}\n"
+                  f"Originals stay in place.\n\n{protection_summary(selected)}\n")
+        if "password_file" in selected:
+            notice += f"Password file    {selected['password_file']}\n"
+        if "signing_key" in selected:
+            notice += f"Private signing key    {selected['signing_key']}\n"
+            notice += f"Trusted public key    {selected['trusted_public_key']}\n"
         if profile:
-            notice += (f"{protocol_label(profile)}    {connection_address(profile)}\n"
+            notice += (f"\nTransport    {protocol_label(profile)}    {connection_address(profile)}\n"
                        f"Automatically upload new verified packages to {profile['remote']} "
                        "and verify by SHA-256 readback. Review interrupted deliveries before resuming.")
         else:
-            notice += "Local packaging only. No remote upload."
-        if not messagebox.askyesno("Enable schedule", notice, parent=win, default="no"):
-            return
-        if profile and not confirm_scheduled_ftp(win, profile, args):
-            return
+            notice += "\nLocal packaging only. No remote upload."
+
+        def review(space, _error):
+            prompt = notice + f"\n\nFree output space now    {space or 'Unavailable'}"
+            if not messagebox.askyesno("Enable schedule", prompt, parent=win, default="no"):
+                return done(None, hint)
+            if profile and not confirm_scheduled_ftp(win, profile, args):
+                return done(None, hint)
+            win.protocol("WM_DELETE_WINDOW", win.bell)
+            status.configure(text="Saving schedule…")
+            _run(win, lambda: schedule(build_parser().parse_args(args)), done)
+
+        target = output.get()
         for widget in controls:
             widget.configure(state="disabled")
-        win.protocol("WM_DELETE_WINDOW", win.bell)
-        status.configure(text="Saving schedule…")
-        _run(win, lambda: schedule(build_parser().parse_args(args)), done)
+        status.configure(text="Checking output space…")
+        _run(win, lambda: _output_space(target), review, timeout=2)
 
     save = ttk.Button(panel, text="Review and enable", command=create, style="Accent.TButton")
-    save.grid(row=13, column=1, columnspan=2, sticky="e")
+    save.grid(row=17, column=1, columnspan=2, sticky="e")
     controls.append(save)
     name.focus_set()
     return win
@@ -276,6 +370,24 @@ def _show(detail, text):
     detail.configure(state="disabled")
 
 
+def _matched_attempt(item, profiles, attempts):
+    """Only highlight the pinned upload. Viewing a report must never start a transfer."""
+    profile = profiles.get(item.get("profile"))
+    if not profile or not item.get("fingerprint") or item["fingerprint"] != profile.get("fingerprint"):
+        return None
+    if not item.get("remote") or item["remote"] != profile.get("remote"):
+        return None
+    for key, record in attempts.items():
+        if record.get("operation") not in ("send", "resume"):
+            continue
+        if all(item.get(origin) and item[origin] == record.get(target) for origin, target in (
+            ("transfer_id", "id"), ("run_id", "run"), ("remote", "remote"),
+            ("manifest_sha256", "manifest"), ("fingerprint", "fingerprint"),
+        )):
+            return key
+    return None
+
+
 def report_window(parent, job=None):
     from local_schedule import reports
     win = tk.Toplevel(parent)
@@ -284,16 +396,70 @@ def report_window(parent, job=None):
     panel = ttk.Frame(win, padding=14)
     panel.pack(fill="both", expand=True)
     ttk.Label(panel, text=job["name"] if job else "Scheduler alerts", style="Heading.TLabel", wraplength=740).pack(anchor="w")
-    note = ttk.Label(panel, text="Loading the latest 50 attempts…", style="Muted.TLabel")
-    note.pack(anchor="w", pady=6)
+    bar = ttk.Frame(panel)
+    bar.pack(fill="x", pady=6)
+    note = ttk.Label(bar, text="Loading the latest 50 attempts…", style="Muted.TLabel", wraplength=580)
+    note.pack(side="left")
     view = _table(panel, ("Schedule", "Started (UTC)", "Finished (UTC)", "Result"), (150, 200, 200, 100))
     detail = _text(panel, 9)
     records = {}
+    recovery = None
+
+    def open_transfer():
+        if not recovery:
+            return
+        from transfer_profiles import load_profile
+        item = recovery
+        link.configure(state="disabled")
+
+        def checked(profile, error):
+            if recovery is not item:
+                return
+            link.configure(state="normal")
+            if error or not item.get("fingerprint") or profile.get("fingerprint") != item["fingerprint"]:
+                messagebox.showwarning("Check connection",
+                                       "The original connection or its credentials could not be confirmed.", parent=win)
+                return
+            parent.workspace.show("Transfers")
+            transfers = parent.workspace.transfers
+            key = _matched_attempt(item, transfers.profiles, transfers.attempts)
+            if not key:
+                messagebox.showwarning("Check transfer history",
+                                       "No exact match in recent transfers. Review the transfer ID and manifest "
+                                       "before taking any action.", parent=win)
+                return
+            transfers.name.set(item["profile"])
+            transfers.selected()
+            transfers.history.selection_set(key)
+            transfers.history.see(key)
+            transfers.history.focus(key)
+            transfers.history.focus_set()
+            win.destroy()
+
+        _run(win, lambda: load_profile(item["profile"]), checked, timeout=5)
+
+    link = ttk.Button(bar, text="Open transfer", command=open_transfer, state="disabled")
+    if hasattr(parent, "workspace"):
+        link.pack(side="right")
+
+    def show_record(record):
+        nonlocal recovery
+        result = record.get("result", record)
+        recovery = interrupted_delivery(result)
+        link.configure(state="normal" if recovery else "disabled")
+        text = json.dumps(record, indent=2, ensure_ascii=False)
+        if recovery:
+            text = (f"Review transfer {recovery['transfer_id']}\n"
+                    "Stop all writers. Check the destination and use Verify copy in Transfers before considering "
+                    "Resume. The schedule will not retry this transfer automatically.\n\n" + text)
+        elif record.get("status") == "running" and result.get("deliveries"):
+            text = ("This attempt is marked running. If interrupted, stop all runners and writers, inspect the "
+                    "destination and acknowledge the interruption in Operations before recovery.\n\n" + text)
+        _show(detail, text)
 
     def select(*_):
         if view.selection():
-            record = records[view.selection()[0]]
-            _show(detail, json.dumps(record, indent=2, ensure_ascii=False))
+            show_record(records[view.selection()[0]])
 
     def loaded(items, error):
         if error:
@@ -305,7 +471,7 @@ def report_window(parent, job=None):
                 note.configure(text="No recorded review alerts.")
                 return
             note.configure(text="No recorded attempts. Showing the latest saved result, if available.")
-            _show(detail, json.dumps(json.loads(job["result"]), indent=2, ensure_ascii=False))
+            show_record(json.loads(job["result"]))
             return
         note.configure(text=f"{len(items)} recent attempts   •   Newest first")
         for item in items:
@@ -475,6 +641,8 @@ def scheduler_workspace(parent, app):
         prompt = f"{action.title()} {name}?"
         if action == "resume":
             prompt += " Overdue jobs can run on the next poll, including configured uploads."
+            if interrupted_delivery(json.loads(current()[0]["result"])):
+                prompt += "\n\nThis does not retry the interrupted transfer. Review it separately in Reports."
             if json.loads(current()[0]["settings"]).get("allow_plaintext_ftp"):
                 prompt += f"\n\n{FTP_WARNING}"
         if messagebox.askyesno("Confirm schedule change", prompt, default="no", parent=app):

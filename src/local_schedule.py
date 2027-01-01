@@ -10,6 +10,7 @@ from vault import digest
 from history import HistoryStore, utc_now
 from lifecycle import scrub
 import schedule_history
+import schedule_protection
 from schedule_history import reports
 from watch_intake import watch_once
 
@@ -57,6 +58,10 @@ def next_due(settings, period, after):
 def schedule(args):
     store = HistoryStore()
     action = args.action
+    protection_files = tuple(getattr(args, key, None) for key in (
+        "archive_password_file", "signing_key", "trusted_public_key"))
+    if any(protection_files) and action != "watch":
+        raise ValueError("Package encryption and signing options require a watch schedule.")
     upload = getattr(args, "upload_profile", None)
     plaintext = getattr(args, "allow_plaintext_ftp", False)
     if plaintext and not upload:
@@ -146,6 +151,8 @@ def schedule(args):
                     raise ValueError("Use --every with custom intervals only")
                 config.update(cadence=cadence, anchor_utc=due)
             period = next_due(config, args.every, due) - due
+            if any(protection_files):
+                schedule_protection.register(db, args.name, config, *protection_files)
             db.execute("INSERT INTO local_schedule VALUES(?,?,?,?,?,?,?)",
                        (args.name, json.dumps(config), period, due,
                         "enabled", utc_now(), "{}"))
@@ -181,11 +188,22 @@ def tick(store):
                               "WHERE name=? AND state='enabled' AND due<=?", (utc_now(), name, now)).rowcount:
                 continue
             attempt = schedule_history.start(db, name)
-        state = "enabled"
+        state = "paused"
         deliveries = []
         config = {}
+        protection = None
+        remote_attempt = {}
         try:
             config = json.loads(row["settings"])
+            if not isinstance(config, dict):
+                config = {}
+                raise ValueError("Invalid schedule settings. Review this schedule.")
+            with store.connect() as db:
+                protection = schedule_protection.load(db, name, config)
+            if protection:
+                protection.options()
+            else:
+                state = "enabled"
             if "lab_profile" in config:
                 from lab_network import scheduled
                 state = "paused"
@@ -199,7 +217,7 @@ def tick(store):
                 if result["status"] == "pass":
                     state = "enabled"
             elif "remote" in config:
-                from remote_storage import remote_copy
+                from remote_storage import bind_upload, remote_copy
                 state = "paused"
                 profile = Path(config["profile"])
                 if digest(profile) != config["pin"]:
@@ -210,7 +228,13 @@ def tick(store):
                     state = "enabled"
                 else:
                     options = {"chunked": True} if config.get("chunked") else {}
-                    receipt = remote_copy(config["run"][0], profile, config["remote"], **options)
+                    def record_upload(db, record):
+                        remote_attempt.update(transfer_id=record["id"], run_id=record["run"],
+                                              remote=record["remote"], manifest_sha256=record["manifest"])
+                        schedule_history.checkpoint(db, attempt, {"remote_attempt": remote_attempt})
+
+                    with bind_upload(record_upload):
+                        receipt = remote_copy(config["run"][0], profile, config["remote"], **options)
                 result = {"status": "pass", "receipt": receipt}
             elif "inbox" in config:
                 from lab_registry import collect
@@ -227,15 +251,23 @@ def tick(store):
             elif "upload_profile" in config:
                 from scheduled_delivery import watch_and_send
                 state = "paused"
-                result = watch_and_send(store, config, attempt, deliveries)
+                settings = dict(config, protection=protection) if protection else config
+                result = watch_and_send(store, settings, attempt, deliveries)
                 if result["status"] == "pass":
                     state = "enabled"
             elif "watch" in config:
-                result = watch_once(*config["watch"], store=store)
+                options = {"protection": protection} if protection else {}
+                result = watch_once(*config["watch"], store=store, **options)
+                if protection and result["status"] == "pass":
+                    state = "enabled"
             else:
                 result = scrub(config["run"], store=store)
         except (ValueError, RuntimeError, OSError, TypeError, KeyError, sqlite3.Error) as exc:
             result = {"status": "review", "error": str(exc)}
+        if protection:
+            result["protection"] = protection.summary
+        if remote_attempt:
+            result["remote_attempt"] = remote_attempt
         if deliveries:
             result["deliveries"] = deliveries
             for item in deliveries:

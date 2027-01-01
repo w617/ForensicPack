@@ -264,7 +264,8 @@ def run_profile(name, run_id, *, expected_fingerprint, operation="send", transfe
                 if item.get(field) and Path(item[field]).resolve().is_relative_to(source):
                     raise ValueError("Keep credential and trust files outside packaged sources.")
         result = remote_copy(run_id, config, item["remote"], output, transfer_id, check_only=operation == "check",
-                             resume=operation == "resume", chunked=chunked, connection=connection, progress=progress)
+                             resume=operation == "resume", chunked=chunked, connection=connection, progress=progress,
+                             fingerprint=item["fingerprint"])
     return dict(result, status="verified")
 
 

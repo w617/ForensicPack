@@ -364,6 +364,9 @@ def build_parser() -> argparse.ArgumentParser:
     timer.add_argument("--at-utc", help="First run in UTC, YYYY-MM-DD HH:MM")
     timer.add_argument("--delay", type=int, default=0, help="Seconds before first run")
     timer.add_argument("--watch", type=Path, nargs=2, metavar=("ROOT", "OUTPUT"))
+    timer.add_argument("--archive-password-file", type=Path, help="Watch only. Protect 7z data and names with an external UTF-8 password file.")
+    timer.add_argument("--signing-key", type=Path, help="Watch only. PEM private key for the detached manifest signature.")
+    timer.add_argument("--trusted-public-key", type=Path, help="Watch only. Independently trusted PEM public key to verify every signature.")
     timer.add_argument("--upload-profile", help="Send verified new watched packages to this saved profile. "
                        "Failures pause for review. No automatic resubmission.")
     timer.add_argument("--upload-fingerprint", help="Require the exact transfer profile reviewed before scheduling")

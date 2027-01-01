@@ -136,6 +136,8 @@ class JobConfig:
     recovery_binding: str | None = None
     recovery_trusted_key: Path | None = None
     recovery_signer: str | None = None
+    # Use the bundled encrypted 7z writer and hash-only reader for protected case closeout.
+    protected_7z: bool = False
 
 
 @dataclass

@@ -2,10 +2,30 @@
 import hashlib
 from threading import Lock
 
-from models import JobCancelled, JobSkipped
+from models import JobCancelled, JobSkipped, ProgressEvent
 
 
-def verify_stream(path, expected, sizes, check_name, password, token, job_id):
+def write_protected(path, records, manifest, password, token, job_id, callbacks):
+    """Write encrypted members and headers directly from the strict inventory."""
+    if not password:
+        raise ValueError("A protected archive requires a password")
+    import py7zr
+
+    total = sum(record.size for record in records)
+    done = 0
+    filters = [{"id": py7zr.FILTER_LZMA2, "preset": 5}, {"id": py7zr.FILTER_CRYPTO_AES256_SHA256}]
+    with py7zr.SevenZipFile(path, "x", filters=filters, password=password, header_encryption=True) as archive:
+        for record in records:
+            token.raise_if_requested(job_id)
+            archive.write(record.path, arcname=record.archive_rel)
+            done += record.size
+            callbacks.emit_progress(ProgressEvent(job_id, "archive", done, max(total, 1), "Encrypting evidence"))
+        if manifest is not None:
+            token.raise_if_requested(job_id)
+            archive.write(manifest, arcname=manifest.name)
+
+
+def verify_stream(path, expected, sizes, check_name, password, token, job_id, *, protected=False):
     try:
         import py7zr
         from py7zr.io import Py7zIO, WriterFactory
@@ -60,8 +80,24 @@ def verify_stream(path, expected, sizes, check_name, password, token, job_id):
     metadata_limit = 256 << 20
     try:
         token.raise_if_requested(job_id)
+        if protected:
+            if not password:
+                raise ValueError("Provide the archive password to verify this protected package")
+            # Record encryption only when header access really requires a password.
+            try:
+                with py7zr.SevenZipFile(path, mode="r"):
+                    raise ValueError("The 7z archive header was not encrypted")
+            except py7zr.exceptions.PasswordRequired:
+                pass
         with py7zr.SevenZipFile(path, mode="r", password=password,
                                max_extract_size=sum(sizes.values()) + metadata_limit) as archive:
+            if protected:
+                # A password-protected header alone says nothing about the data streams.
+                from py7zr.properties import CompressionMethod
+                folders = archive.header.main_streams.unpackinfo.folders
+                if not folders or any(not any(c["method"] == CompressionMethod.CRYPT_AES256_SHA256
+                                              for c in folder.coders) for folder in folders):
+                    raise ValueError("Every protected 7z data stream must be encrypted")
             for item in archive.files:
                 token.raise_if_requested(job_id)
                 name = item.filename

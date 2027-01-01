@@ -18,6 +18,8 @@ def begin(db, run, item, archive, config):
         run TEXT PRIMARY KEY, parent TEXT, source TEXT, output TEXT, phase TEXT, updated TEXT,
         settings TEXT, binding TEXT, protected INTEGER, dry INTEGER)""")
     settings = {k: getattr(config, k) for k in OPTIONS}
+    if config.protected_7z:
+        settings["protected_7z"] = True
     if config.password or config.signing_key_path or config.signing_certificate_path:
         settings["protection"] = profile(config.password, config.signing_key_path, config.signing_certificate_path)
     db.execute("INSERT INTO recovery_points VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -80,7 +82,8 @@ def restart(run, output, callbacks, *, accept_unbound=False, password=None, sign
         check(policy, password, signing_key, certificate, trusted)
     elif policy or any((password, signing_key, certificate, trusted)):
         raise ValueError("Unexpected recovery credentials")
-    if set(settings) != set(OPTIONS):
+    protected_7z = settings.pop("protected_7z", False)
+    if set(settings) != set(OPTIONS) or type(protected_7z) is not bool:
         raise ValueError("Invalid recovery settings")
     if "SHA256" not in settings["hash_algorithms"]:
         settings["hash_algorithms"].append("SHA256")
@@ -88,7 +91,7 @@ def restart(run, output, callbacks, *, accept_unbound=False, password=None, sign
                        delete_source=False, skip_existing=False, password=password, scan_error_mode="strict",
                        signing_key_path=signing_key, signing_certificate_path=certificate,
                        recovery_trusted_key=trusted, recovery_signer=policy["signer"] if policy else None,
-                       recovery_parent=run, recovery_binding=point["binding"], **settings)
+                       recovery_parent=run, recovery_binding=point["binding"], protected_7z=protected_7z, **settings)
     output.mkdir(mode=0o700)
     results = run_session(config, callbacks)
     if len(results) != 1:

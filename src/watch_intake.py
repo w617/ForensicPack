@@ -21,7 +21,7 @@ def _plain(path, directory):
     return info
 
 
-def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
+def watch_once(root, output, *, minimum_age=60, store=None, delivery=None, protection=None):
     """Process immediate NAME.ready.json markers beside NAME case directories.
 
     No source deletion or marker removal. A claimed source is never retried
@@ -44,7 +44,7 @@ def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
         source_name = marker.name[:-len(".ready.json")]
         if source_name in {"", ".", ".."}:
             results.append({"source": str(marker), "status": "review", "detail": "Invalid case folder name"})
-            if delivery:
+            if delivery or protection:
                 break
             continue
         source = root / source_name
@@ -74,12 +74,14 @@ def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
                     status TEXT NOT NULL, updated TEXT NOT NULL, detail TEXT NOT NULL)""")
                 existing = db.execute("SELECT status,marker_sha256 FROM watch_jobs WHERE source=?", (key,)).fetchone()
                 if existing:
-                    if delivery and existing[1] != hashlib.sha256(raw).hexdigest():
+                    if (delivery or protection) and existing[1] != hashlib.sha256(raw).hexdigest():
                         raise ValueError("Marker changed on a claimed folder. Review the previous job.")
                     results.append({"source": key, "status": "already_claimed", "previous": existing[0]})
-                    if delivery and existing[0] != "ready_for_review":
+                    if (delivery or protection) and existing[0] != "ready_for_review":
                         break
                     continue
+                if protection:
+                    protection.capacity(snapshot)
                 db.execute("INSERT INTO watch_jobs VALUES (?,?,?,?,?,?)",
                            (key, hashlib.sha256(raw).hexdigest(), str(target), "running", utc_now(), ""))
                 if delivery:
@@ -90,7 +92,15 @@ def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
             target.mkdir()
             if marker.read_bytes() != raw or snapshot != _inventory(source):
                 raise ValueError("Source changed before packaging")
-            report = complete_case(source, target, data["case_id"].strip())
+            if protection:
+                try:
+                    report = complete_case(source, target, data["case_id"].strip(), **protection.options())
+                    protection.check(report)
+                except Exception:
+                    # Archive and credential libraries can include arguments in diagnostics.
+                    raise ValueError("Protected packaging or verification failed. Inspect the local run before retrying.") from None
+            else:
+                report = complete_case(source, target, data["case_id"].strip())
             status, detail = "ready_for_review", report["receipt"]
             if delivery:
                 if marker.read_bytes() != raw or snapshot != _inventory(source):
@@ -103,7 +113,7 @@ def watch_once(root, output, *, minimum_age=60, store=None, delivery=None):
                 db.execute("UPDATE watch_jobs SET status=?,updated=?,detail=? WHERE source=?",
                            (status, utc_now(), detail, key))
         results.append({"source": key, "status": status, "detail": detail})
-        if delivery and status == "review":
+        if (delivery or protection) and status == "review":
             break  # No further uploads on a failed package, changed profile or ambiguous transfer.
     return {"results": results, "scope": "Explicit readiness marker, age and inventory checks; no source retirement",
             "status": "review" if any(r["status"] == "review" or (

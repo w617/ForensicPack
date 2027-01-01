@@ -124,6 +124,12 @@ def create_archive(
                 if (parent / name).resolve() != record.path.resolve():
                     raise ValueError(f"Inventory path mismatch: {name}")
                 names.append(name)
+            if config.protected_7z:
+                from stream_7z import write_protected
+                write_protected(temp_archive, inventory, manifest_path if config.embed_manifest_in_archive else None,
+                                config.password, token, job_id, callbacks)
+                callbacks.emit_progress(ProgressEvent(job_id, "archive", 1, 1, f"Archived {item_path.name}"))
+                return temp_archive
             threads = token.performance.child_threads() if token.performance else "on"
             args = ["a", "-t7z", f"-mx={level}", f"-mmt={threads}", "-r-", "-spd", "-scsUTF-8"]
             if config.password:
