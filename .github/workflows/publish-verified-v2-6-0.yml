@@ -1,38 +1,27 @@
-name: Publish verified ForensicPack v2.6.0
+name: Verify public ForensicPack v2.6.0 release
 on:
   push:
     branches: [dev/forensicpack-integrity]
     paths: [.github/workflows/publish-verified-v2-6-0.yml]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  publish:
-    if: github.repository == 'w617/ForensicPack' && github.event.before == '344a188de5e0c55fe8616223b84e9dd6417967cb'
+  verify:
+    if: github.repository == 'w617/ForensicPack' && github.event.before == '4c0faaa996e8b929c5262af161a3d0d18bfb4c0b'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Check target, notes and all five draft assets
+      - name: Confirm Latest, tag and asset digests
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           endpoint=repos/w617/ForensicPack
-          target=344a188de5e0c55fe8616223b84e9dd6417967cb
-          gh api "$endpoint/releases?per_page=100" | jq -e '
-            [.[] | select(.tag_name == "v2.6.0")] |
-            if length == 1 then .[0].id else error("Expected one release") end
-          ' > release-id
-          release="$endpoint/releases/$(cat release-id)"
-          gh api "$release" > draft.json
-          jq -e --arg sha "$target" '
-            .draft and (.prerelease == false) and .tag_name == "v2.6.0" and
-            .name == "ForensicPack v2.6.0" and .target_commitish == $sha and
-            (.assets | length == 5) and all(.assets[]; .state == "uploaded")
-          ' draft.json
-          gh api "$endpoint/contents/RELEASE_NOTES.md?ref=$target" --jq .content | base64 -d > expected-notes
-          jq -r '.body' draft.json | tr -d '\r' | sed '${/^[[:space:]]*$/d;}' > actual-notes
-          diff -u expected-notes actual-notes
+          gh api "$endpoint/releases/latest" > latest.json
+          jq -e '.id == 506756157 and .tag_name == "v2.6.0" and .draft == false and .prerelease == false and (.assets | length == 5) and all(.assets[]; .state == "uploaded")' latest.json
+          jq -r '.html_url, .published_at, (.assets[] | .browser_download_url)' latest.json
+          gh api "$endpoint/git/ref/tags/v2.6.0" | jq -e '.object.sha == "344a188de5e0c55fe8616223b84e9dd6417967cb"'
           cat > expected.sha256 <<'HASHES'
           2dce3dd7da7655d9d4d285d45ebd623d38b06e527643096c3ba94a18edf13460  ForensicPack-v2.6.0-windows.zip
           7aa62b98ea7054a3abeb1f2e0c43a9d0a36fc9ff4d7996a8608afea1b2733117  ForensicPack-v2.6.0-windows.zip.sha256.sig
@@ -40,14 +29,8 @@ jobs:
           bc4a8a366e858b58612957914fca2b5c35c36dc19fdbc600b45df911205d2a42  ForensicPack-v2.6.0-sbom.cdx.json
           dbc2b3d6a74b71b11c96277d50d84f21f82d6fb1155e68ff8502e80abe9d0853  ForensicPack-v2.6.0-windows.zip.sha256
           HASHES
-          jq -r '.assets[] | (.digest | sub("^sha256:";"")) + "  " + .name' draft.json | LC_ALL=C sort > actual.sha256
+          jq -r '.assets[] | (.digest | sub("^sha256:";"")) + "  " + .name' latest.json | LC_ALL=C sort > actual.sha256
           diff -u expected.sha256 actual.sha256
-          gh api "$endpoint/git/ref/heads/release/v2.6.0" | jq -e --arg sha "$target" '.object.sha == $sha'
-          gh api "$endpoint/git/matching-refs/tags/v2.6.0" | jq -e 'all(.[]; .ref != "refs/tags/v2.6.0")'
-          gh api "$endpoint/releases/latest" | jq -e '.id == 506073388 and .tag_name == "v2.5.0"'
-          gh api --method PATCH "$release" -F draft=false -F prerelease=false -f make_latest=true -f target_commitish="$target" > published.json
-          jq -e --argjson id "$(cat release-id)" '.id == $id and .draft == false and .prerelease == false and .tag_name == "v2.6.0"' published.json
-          jq -r '.html_url, .id' published.json
       - name: Verify public downloads and detached signature
         shell: bash
         run: |
@@ -57,5 +40,3 @@ jobs:
           done < expected.sha256
           sha256sum -c expected.sha256
           openssl dgst -sha256 -verify release-signing.pem -signature ForensicPack-v2.6.0-windows.zip.sha256.sig ForensicPack-v2.6.0-windows.zip.sha256
-          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 4 https://api.github.com/repos/w617/ForensicPack/releases/latest > latest.json
-          jq -e --argjson id "$(cat release-id)" '.id == $id and .tag_name == "v2.6.0" and (.assets | length == 5)' latest.json
