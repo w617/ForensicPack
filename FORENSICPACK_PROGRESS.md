@@ -1210,3 +1210,7 @@ Windows ZIP SHA-256 is `2dce3dd7da7655d9d4d285d45ebd623d38b06e527643096c3ba94a18
 - Refreshed the landing page with the native app mark, direct signed-release downloads, developer attribution and concise capability descriptions.
 - Added a desktop gallery with 12 unchanged synthetic-case screenshots from the v2.6.0 desktop review and a version-pinned documentation index. Links, pinned headings and screenshot hashes were checked.
 - No changes to the released source, native binaries, release assets or tags.
+
+Public `main` was updated at [7e789c7](https://github.com/w617/ForensicPack/commit/7e789c7695fb95385241a891dc85a3a157ef662d). The cleanup removed 1,006 obsolete generated runtime files (41.31 MB before compression) and old distribution checksums from the current tree. Commit history and releases were preserved. The GitHub About section now has a concise description, latest-release link and four relevant topics. The public README's logo and five desktop images loaded successfully in GitHub.
+
+The default branch retains its v2.4.0 application source and release workflows pending authorization to synchronize with v2.6.0. The README identifies this difference and links the current release source and development branch. No source or release changes were included in the public cleanup.
