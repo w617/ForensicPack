@@ -50,7 +50,7 @@ def set_icon(widget, name, color, size=17):
 
 
 class Sidebar(tk.Frame):
-    def __init__(self, app, actions):
+    def __init__(self, app, actions, *, settings_command):
         super().__init__(app, bg=theme.get_color("RAIL"))
         self.pack(side="left", fill="y")
         self.app = app
@@ -84,8 +84,10 @@ class Sidebar(tk.Frame):
         self.tools = tk.Frame(self, bg=bg)
         self.tools.pack(side="bottom", fill="x", pady=(3, 8))
         self.help = self._button(self.tools, app._open_help)
+        self.settings = self._button(self.tools, settings_command)
         self.mode = app._theme_btn = self._button(self.tools, app._toggle_theme)
         hint(self.help, "Help   F1")
+        hint(self.settings, "Settings")
         hint(self.mode, lambda: "Light mode" if theme.current_theme_name == "dark" else "Dark mode")
         self.meta = tk.Label(self, font=SMALL, bg=bg, fg=theme.YELLOW if app._is_elevated else theme.FG2)
         self.meta.pack(side="bottom", fill="x", padx=8)
@@ -118,7 +120,8 @@ class Sidebar(tk.Frame):
         # A manual choice is retained across page changes and window resizes.
         line = self.app.tk.call("font", "metrics", BODY, "-linespace")
         count = len(self.buttons)
-        padding = max(1, min(10, ((height - 238) // count - max(line, 18) - 4) // 2))
+        reserved = 268 if self.compact else 238
+        padding = max(1, min(10, ((height - reserved) // count - max(line, 18) - 4) // 2))
         key = self.compact, padding, height >= 720
         if key == self._last_size:
             return
@@ -135,10 +138,11 @@ class Sidebar(tk.Frame):
             button.configure(text="" if self.compact else "   " + title, anchor="center" if self.compact else "w",
                              width=36 if self.compact else self.rail_width, pady=padding,
                              height=18 + 2*padding if self.compact else 0)
-        for widget, name in ((self.help, "Help"), (self.mode, "Theme")):
+        for widget, name in ((self.help, "Help"), (self.settings, "Settings"), (self.mode, "")):
             widget.pack_forget()
-            widget.configure(text="" if self.compact else "  " + name, font=SMALL, pady=5,
-                             width=32 if self.compact else 0, height=28 if self.compact else 0)
+            icon_only = self.compact or not name
+            widget.configure(text="" if icon_only else "  " + name, font=SMALL, pady=5,
+                             width=32 if icon_only else 0, height=28 if icon_only else 0)
             widget.pack(side="top" if self.compact else "left", expand=True)
         version = self.app.title().partition(" v")[2]
         role = "Administrator" if self.app._is_elevated else "Standard user"
@@ -160,7 +164,7 @@ class Sidebar(tk.Frame):
         self.active = active
         bg = theme.get_color("RAIL")
         for button, name in ((self.mode, "sun" if theme.current_theme_name == "dark" else "moon"),
-                             (self.help, "help"), (self.collapse, "sidebar")):
+                             (self.help, "help"), (self.settings, "settings"), (self.collapse, "sidebar")):
             set_icon(button, name, theme.FG2)
             button.configure(bg=bg, fg=theme.FG2, highlightbackground=bg, activebackground=theme.BG3,
                              activeforeground=theme.WHITE)

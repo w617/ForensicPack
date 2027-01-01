@@ -120,6 +120,7 @@ def styles(root):
         s.configure(name, foreground=theme.FG, background=bg, font=SMALL, width=-1, padding=(10, 7))
         s.map(name, foreground=[("disabled", theme.FG2), ("active", theme.ACCENT)],
               background=[("disabled", bg), ("active", bg)])
+    s.configure("Link.Quiet.TButton", foreground=theme.ACCENT, padding=(4, 5))
     s.configure("Help.TButton", font=STRONG, foreground=theme.ACCENT, width=2, padding=(3, 3))
     s.map("Help.TButton", foreground=[("active", theme.WHITE)], background=[("active", theme.BORDER)])
     s.configure("TMenubutton", font=(FACE, 10, "bold"), padding=(9, 7), relief="flat",

@@ -536,3 +536,94 @@ def test_sidebar_and_live_history_filter(tmp_path, monkeypatch):
         assert ws._typing is None and ws.active == "Packaging"
     finally:
         app.destroy()
+
+
+def test_project_links_and_settings(tmp_path, monkeypatch):
+    from gui import ForensicPackApp
+    from gui_components import settings_window
+    from gui_components.themes import theme
+
+    monkeypatch.setenv("FORENSICPACK_APPDATA", str(tmp_path / "appdata"))
+    opened = []
+    monkeypatch.setattr(settings_window.webbrowser, "open_new_tab", lambda url: opened.append(url) or True)
+    try:
+        display = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display required")
+    display.destroy()
+    app = ForensicPackApp()
+    initial = theme.current_theme_name
+    try:
+        ws = app.workspace
+        app.geometry("1040x640")
+        app.update()
+        assert ws.links.credit.cget("text") == "Developed by"
+        assert ws.links.developer.cget("text") == "github.com/w617"
+        assert ws.links.repository.winfo_ismapped() and ws.rail.settings.winfo_ismapped()
+        ws.links.repository.configure(width=22)
+        ws.rail.toggle()
+        app.update()
+        assert ws.links.winfo_width() >= ws.links.winfo_reqwidth()
+        assert ws.links.repository.winfo_width() >= ws.links.repository.winfo_reqwidth()
+        ws.rail.settings.invoke()
+        app.update()
+        win = app._settings_window
+        ws.rail.settings.invoke()
+        assert win.winfo_ismapped() and app._settings_window is win
+        assert win.links.developer.cget("text") == "github.com/w617"
+        assert win.links.repository.cget("text") == "github.com/w617/ForensicPack"
+        assert win.license.cget("state") == "disabled"
+        assert win.license.get("1.0", "end").split() == win.license_text.split()[2:]
+        assert win.license_text.startswith("MIT License\n\nCopyright (c) 2026 ForensicPack contributors")
+        copied = []
+        monkeypatch.setattr(win, "clipboard_clear", copied.clear)
+        monkeypatch.setattr(win, "clipboard_append", copied.append)
+        win.copy.invoke()
+        assert copied == [win.license_text]
+        timer = win._reset_timer
+        win.copy.invoke()
+        assert timer not in app.tk.call("after", "info")
+        other = "dark" if initial == "light" else "light"
+        win.modes[other].invoke()
+        app.update()
+        assert theme.current_theme_name == win.appearance.get() == other
+        assert win.license.cget("bg") == theme.BG2
+        ws.rail.mode.invoke()
+        app.update()
+        assert theme.current_theme_name == win.appearance.get() == initial
+        assert opened == []
+        for links in (ws.links, win.links):
+            links.developer.invoke()
+            links.repository.invoke()
+        assert opened == ["https://github.com/w617", "https://github.com/w617/ForensicPack"] * 2
+        timer = win._reset_timer
+        win.destroy()
+        assert timer not in app.tk.call("after", "info")
+        monkeypatch.setattr(settings_window, "resolve_gui_asset_path", lambda _: tmp_path / "missing")
+        ws.rail.settings.invoke()
+        app.update()
+        assert app._settings_window.copy.instate(["disabled"])
+        assert "LICENSE.txt" in app._settings_window.license.get("1.0", "end")
+    finally:
+        theme.current_theme_name = initial
+        app.destroy()
+
+
+@pytest.mark.parametrize("unavailable,consent", [(False, True), (True, False)])
+def test_github_link_without_browser(monkeypatch, unavailable, consent):
+    from unittest.mock import Mock
+    from gui_components import settings_window
+
+    link = Mock()
+    launch = Mock(return_value=False, side_effect=OSError if unavailable else None)
+    monkeypatch.setattr(settings_window.webbrowser, "open_new_tab", launch)
+    ask = Mock(return_value=consent)
+    monkeypatch.setattr(settings_window.messagebox, "askyesno", ask)
+    url = "https://github.com/w617"
+    settings_window.ProjectLinks._open(link, url)
+    assert url in ask.call_args.args[1]
+    if consent:
+        link.clipboard_append.assert_called_once_with(url)
+    else:
+        link.clipboard_clear.assert_not_called()
+        link.clipboard_append.assert_not_called()

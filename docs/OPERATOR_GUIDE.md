@@ -14,6 +14,8 @@ Use **F1** on a field or open **Field help** for offline guidance. The elevated 
 
 ## Review a run
 
+The **Dashboard** links to the developer's GitHub profile and the ForensicPack repository. Both links open in your browser only when selected. Open **Settings** in the sidebar to change the theme or read and copy the MIT license offline.
+
 On **Dashboard**, press **Ctrl+F** (**Cmd+F** on macOS) to find a run. Press **Esc** to clear the search. The document search icon opens ranked full-text results. Select a run and choose **Open in history** to review its verification events. The original outcome stays visible after a failed recheck.
 
 ## Drive Health Center

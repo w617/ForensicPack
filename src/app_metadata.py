@@ -2,6 +2,8 @@ from pathlib import Path
 
 APP_NAME = "ForensicPack"
 APP_AUTHOR = "github.com/w617"
+DEVELOPER_URL = f"https://{APP_AUTHOR}"
+REPOSITORY_URL = f"{DEVELOPER_URL}/{APP_NAME}"
 _DEFAULT_VERSION = "2.5.0"
 
 try:

@@ -1171,3 +1171,10 @@ All three platforms passed packaged archive round trips, damage detection and en
 Local Linux validation used synthetic evidence only. The regression suite passed 786 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. A further 25 tests passed after the last dialog and Operations center edits. Ruff, Bandit at medium severity and higher on changed application modules, the Git whitespace check and eight installation checks passed.
 
 The native capture script produced 18 views with eight packages and one deliberately damaged archive. A separate 50,000-run history exercised search, paging, resizing and both themes. Four ZIPs created through the desktop passed independent readback. Source hashes and modification times stayed unchanged. Two additional GUI runs exercised Skip and Cancel during verification and preserved the input archive. Drive health used synthetic telemetry. Windows and macOS appearance, physical drives and write blockers still require direct review.
+
+### M3.16 — Developer credit and license (2027-01-01)
+
+- Dashboard, Settings and the README credit [github.com/w617](https://github.com/w617). The desktop has a separate [repository link](https://github.com/w617/ForensicPack). Both links open only on request and use fixed addresses. If the browser cannot start, the app offers to copy the address.
+- Sidebar Settings includes the existing appearance preference, the application version and the full MIT license. The desktop asset matches the repository license byte for byte. Copy license preserves the copyright and terms.
+
+Linux regression testing passed 790 tests with five Windows-only skips and 12 pyftpdlib deprecation warnings. All 49 focused tests passed after the last keyboard and layout changes. Ruff, Bandit at medium severity and above, installation validation and the Git whitespace check passed. The native capture produced 19 views using synthetic cases. Local checks covered compact and expanded layouts, light and dark themes, keyboard activation with a simulated browser and an exact clipboard comparison. Visual review was limited to Linux.

@@ -130,6 +130,11 @@ def capture(target):
             assert result.run_id in ws.detail.get("1.0", "end")
             wait(lambda: len(ws.samples) >= 2)
             snap("Dashboard")
+            ws.rail.settings.invoke()
+            settings = app._settings_window
+            wait(settings.winfo_viewable)
+            snap("Settings", settings)
+            settings.destroy()
             ws.tree.selection_set(damaged.run_id)
             wait(lambda: ws.selected == damaged.run_id)
             snap("Failed-recheck")

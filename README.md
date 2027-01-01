@@ -1,5 +1,7 @@
 # ForensicPack
 
+Developed by [github.com/w617](https://github.com/w617) · [MIT License](LICENSE.txt)
+
 ForensicPack creates and verifies logical evidence archives. It records source hashes, compares archive members with the inventory, and keeps reports and custody records separate from the delivery folder. Packaging, verification and recovery work offline.
 
 [Download the latest public release](https://github.com/w617/ForensicPack/releases/latest) · [Release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Build history](https://github.com/w617/ForensicPack/actions/workflows/development-portable.yml)
@@ -51,4 +53,4 @@ python src/forensicpack.py gui
 
 For command-line use, run `python src/forensicpack.py --help`. See the [developer guide](docs/DEVELOPMENT.md) for optional dependencies, offline builds, tests and Windows packaging.
 
-[Architecture](docs/ARCHITECTURE.md) · [Implementation progress](FORENSICPACK_PROGRESS.md) · [Release process](docs/RELEASE_ARTIFACT_POLICY.md) · [MIT license](LICENSE.txt)
+[Architecture](docs/ARCHITECTURE.md) · [Implementation progress](FORENSICPACK_PROGRESS.md) · [Release process](docs/RELEASE_ARTIFACT_POLICY.md)

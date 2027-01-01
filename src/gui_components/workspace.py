@@ -13,6 +13,7 @@ from gui_components.themes import theme
 from gui_components.overview import draw_overview, draw_checks
 from gui_components.icons import glyph
 from gui_components.sidebar import Sidebar, set_icon, hint
+from gui_components.settings_window import ProjectLinks, open_settings
 from gui_components.design import BODY, STRONG, SMALL, FACE, MONO, status_color
 from gui_components.case_actions import case_action
 from history import HistoryStore, utc_now
@@ -234,7 +235,7 @@ class Workspace:
             ("Scheduler", lambda: self.show("Scheduler")),
             ("Storage activity", lambda: monitor(app)),
             ("Operations center", lambda: self.show("Operations center")),
-        ])
+        ], settings_command=lambda: open_settings(app))
         self.buttons = self.rail.buttons
 
     def toggle_menu(self):
@@ -492,7 +493,8 @@ class Workspace:
             return
         top = ttk.Frame(self.body)
         top.pack(fill="x", pady=(2, 15))
-        ttk.Label(top, text=page, style="Title.TLabel").pack(side="left")
+        page_title = ttk.Label(top, text=page, style="Title.TLabel")
+        page_title.pack(side="left")
         if page == "Dashboard":
             from recovery_dialog import open_recovery
             new = ttk.Button(top, text="New package", style="Accent.TButton", command=lambda: self.show("Packaging"))
@@ -505,6 +507,18 @@ class Workspace:
             menu.add_command(label="Complete case…", command=lambda: case_action(self.app))
             menu.add_command(label="Recovery…", command=lambda: open_recovery(self))
             actions.configure(menu=menu)
+            self.links = links = ProjectLinks(top)
+            links.pack(side="left", padx=(16, 0))
+
+            def fit_credit(event):
+                # Keep both destinations readable with the sidebar pinned or larger system fonts.
+                needed = sum(w.winfo_reqwidth() for w in (page_title, links, actions, new)) + 32
+                if event.width < needed:
+                    links.pack_configure(side="bottom", before=page_title, anchor="w", padx=0)
+                else:
+                    links.pack_configure(side="left", after=actions, anchor="center", padx=(16, 0))
+
+            top.bind("<Configure>", fit_credit)
         elif page == "Verification":
             ttk.Button(top, text="Verify delivery", style="Accent.TButton",
                        command=lambda: case_action(self.app, True)).pack(side="right")

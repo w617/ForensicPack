@@ -35,3 +35,9 @@ def test_invalid_windows_version_does_not_write_files(tmp_path, invalid):
     with pytest.raises(ValueError):
         generate(source, tmp_path / "build")
     assert not (tmp_path / "build").exists()
+
+
+def test_desktop_license_matches_repository():
+    from gui_assets import resolve_gui_asset_path
+
+    assert resolve_gui_asset_path("LICENSE.txt").read_bytes() == (ROOT.parent / "LICENSE.txt").read_bytes()
