@@ -27,9 +27,10 @@ def protocol_label(profile):
 
 
 def connection_address(profile):
-    if profile.get("host"):
-        return f"{profile['host']}:{profile['port']}"
-    return profile.get("endpoint") or profile["region"]
+    if profile.get("backend") == "s3" or "host" not in profile:
+        return profile.get("endpoint") or profile["region"]
+    # A new FTP profile can reach the plaintext warning before form validation.
+    return f"{profile['host']}:{profile['port']}" if profile["host"] else "Host required"
 
 
 def confirm_ftp(parent, profile, question):

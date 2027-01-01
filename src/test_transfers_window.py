@@ -219,6 +219,14 @@ def check_record(**changes):
     return record
 
 
+def test_address_handles_unfinished_ftp_and_ignores_inactive_s3_host():
+    from gui_components.transfers_window import connection_address
+    assert connection_address(dict(backend="ftp", host="", port=21)) == "Host required"
+    profile = dict(backend="s3", region="us-east-1", host="inactive", port=21)
+    assert connection_address(profile) == "us-east-1"
+    assert connection_address(dict(profile, endpoint="https://storage.example.test")) == "https://storage.example.test"
+
+
 def test_destination_summary_keeps_cleanup_distinct():
     from gui_components.transfers_window import destination_summary
     from gui_components.themes import theme
