@@ -184,6 +184,9 @@ class GuiSettings:
 
 
 def settings_path() -> Path:
+    if os.getenv("FORENSICPACK_APPDATA", "").strip():
+        from utils import application_data_dir
+        return application_data_dir() / "gui_settings.json"
     if os.name == "nt":
         appdata = os.getenv("APPDATA")
         base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")

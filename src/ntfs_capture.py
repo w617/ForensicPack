@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from transfer import _identity, _inventory, publish_new
-from vault import digest
+from preservation import check, read_file, write_index
 
 SCHEMA = "org.forensicpack.ntfs-companion/v1"
 
@@ -122,12 +122,14 @@ def validate_name(name):
         raise ValueError("Unexpected stream syntax")
 
 
-def read_stream(reader, path, name, size, out=None):
+def read_stream(reader, path, name, size, out=None, *, cancel=None):
+    check(cancel)
     validate_name(name)
     h = hashlib.sha256()
     count = 0
     with reader.open_stream(path, name) as src:
         for block in iter(lambda: src.read(1024 * 1024), b""):
+            check(cancel)
             count += len(block)
             h.update(block)
             if out is not None:
@@ -137,7 +139,8 @@ def read_stream(reader, path, name, size, out=None):
     return h.hexdigest()
 
 
-def capture(source, output, reader_factory=WindowsReader):
+def capture(source, output, reader_factory=WindowsReader, *, cancel=None, progress=None):
+    check(cancel)
     source, output = source.absolute(), output.absolute()
     for path in (source, output.parent):
         for node in (path, *path.parents):
@@ -145,7 +148,7 @@ def capture(source, output, reader_factory=WindowsReader):
     if output.resolve().is_relative_to(source.resolve()) or output.exists() or output.is_symlink():
         raise ValueError("Choose a new destination outside the source")
     reader = reader_factory(source)
-    before = _inventory(source)
+    before = _inventory(source, cancel=cancel)
     records = []
     linked = {}
     count = 0
@@ -153,10 +156,12 @@ def capture(source, output, reader_factory=WindowsReader):
         stage = Path(tmp) / "companion"
         stage.mkdir()
         for path, ident in sorted(before.items()):
+            check(cancel)
             acl = reader.descriptor(path)
             streams = reader.streams(path)
             record = {"path": path.relative_to(source).as_posix(), "owner_group_dacl": base64.b64encode(acl).decode(),
-                      "file_sha256": digest(path) if stat.S_ISREG(ident[2]) else None, "streams": []}
+                      "file_sha256": read_file(path, cancel, expected=ident) if stat.S_ISREG(ident[2]) else None,
+                      "streams": []}
             if hasattr(reader, "timestamps"):
                 record["filetime"] = reader.timestamps(path)
             if hasattr(reader, "allocation") and stat.S_ISREG(ident[2]):
@@ -178,10 +183,10 @@ def capture(source, output, reader_factory=WindowsReader):
             for name, size in streams:
                 target = stage / f"{count:08d}.bin"
                 with target.open("xb") as out:
-                    sha = read_stream(reader, path, name, size, out)
+                    sha = read_stream(reader, path, name, size, out, cancel=cancel)
                     out.flush()
                     os.fsync(out.fileno())
-                if digest(target) != sha or read_stream(reader, path, name, size) != sha:
+                if read_file(target, cancel) != sha or read_stream(reader, path, name, size, cancel=cancel) != sha:
                     raise ValueError("Alternate stream verification failed")
                 record["streams"].append({"name": name, "size": size, "sha256": sha})
                 count += 1
@@ -197,18 +202,19 @@ def capture(source, output, reader_factory=WindowsReader):
             if "storage_attributes" in record and record["storage_attributes"] != reader.storage_attributes(path):
                 raise ValueError("File attributes changed during capture")
             records.append(record)
-        if _inventory(source) != before:
+            if progress:
+                progress("Capturing NTFS metadata", len(records), len(before))
+        if _inventory(source, cancel=cancel) != before:
             raise ValueError("Source inventory changed")
-        index = stage / "index.json"
-        index.write_text(json.dumps({"schema": SCHEMA, "root": source.name, "entries": records},
-                                    sort_keys=True), encoding="utf-8")
-        pin = digest(index)
-        verify(stage, pin)
+        pin = write_index(stage, {"schema": SCHEMA, "root": source.name, "entries": records})
+        verify(stage, pin, cancel=cancel)
+        check(cancel)
         publish_new(stage, output)
     return {"entries": len(records), "streams": count, "index_sha256": pin}
 
 
-def verified_index(folder, pin):
+def verified_index(folder, pin, *, cancel=None, progress=None):
+    check(cancel)
     _identity(folder)
     index = folder / "index.json"
     _identity(index)
@@ -222,7 +228,8 @@ def verified_index(folder, pin):
     count = 0
     seen = set()
     originals = {}
-    for record in payload["entries"]:
+    for position, record in enumerate(payload["entries"], start=1):
+        check(cancel)
         if not isinstance(record, dict) or not isinstance(record.get("streams"), list):
             raise ValueError("Invalid companion record")
         name = record["path"]
@@ -270,14 +277,17 @@ def verified_index(folder, pin):
             validate_name(stream["name"])
             streams.add(stream["name"].casefold())
             path = folder / f"{count:08d}.bin"
-            if digest(path) != stream["sha256"] or path.stat().st_size != stream["size"]:
+            if read_file(path, cancel) != stream["sha256"] or path.stat().st_size != stream["size"]:
                 raise ValueError("Companion stream mismatch")
             count += 1
+        if progress:
+            progress("Verifying NTFS metadata", position, len(payload["entries"]))
+    check(cancel)
     if "." not in seen or sum(1 for _ in folder.iterdir()) != count + 1:
         raise ValueError("Unexpected companion file")
     return payload, count
 
 
-def verify(folder, pin):
-    _, count = verified_index(folder, pin)
+def verify(folder, pin, *, cancel=None, progress=None):
+    _, count = verified_index(folder, pin, cancel=cancel, progress=progress)
     return {"streams": count, "status": "companion hashes verified"}

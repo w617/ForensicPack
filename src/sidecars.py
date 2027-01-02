@@ -164,6 +164,11 @@ def write_package_sidecars(
         "hash_algorithms": config.hash_algorithms,
         "case_metadata": config.case_metadata or {},
         "files": files_payload,
+        "directories": getattr(records, "directories", []),
+        "filesystems": getattr(records, "filesystems", {}),
+        "compatibility_findings": getattr(records, "findings", []),
+        "excluded_generated_items": config.excluded_generated_items,
+        "inventory_complete": not scan_issues,
         "scan_issues": [issue.to_dict() for issue in scan_issues],
         "audit": {
             "path": str(audit_log_path) if audit_log_path else "",

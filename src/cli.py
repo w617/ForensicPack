@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument("--resume", action="store_true")
     pack.add_argument("--dry-run", action="store_true")
     pack.add_argument("--scan-mode", default="deterministic", choices=SCAN_MODES)
-    pack.add_argument("--scan-errors", default="best-effort", choices=["strict", "best-effort"])
+    pack.add_argument("--scan-errors", default="strict", choices=["strict", "best-effort"])
     pack.add_argument("--archive-hash-mode", default="always", choices=ARCHIVE_HASH_MODES)
     pack.add_argument("--thread-strategy", default="fixed", choices=THREAD_STRATEGIES)
     pack.add_argument("--progress-interval-ms", type=int, default=200)
@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack.add_argument("--no-retain-manifests", action="store_true")
     pack.add_argument("--no-member-hash-verify", action="store_true")
     pack.add_argument("--include-generated-outputs", action="store_true")
-    pack.add_argument("--allow-output-collision", action="store_true")
+    pack.add_argument("--allow-output-collision", action="store_true", help=argparse.SUPPRESS)
     pack.add_argument("--no-preflight", action="store_true", help="Skip the space estimate only")
     from drive_review import POLICIES
     pack.add_argument("--drive-health-policy", choices=POLICIES, default="stop-on-critical",
@@ -256,6 +256,27 @@ def build_parser() -> argparse.ArgumentParser:
         v.add_argument("--cross-case", action="store_true", help="Use shared object pool")
         if operation == "vault-restore":
             v.add_argument("--output", type=Path, required=True)
+    review = sub.add_parser("fs-review", help="Review names and filesystem limits without writing to either volume")
+    review.add_argument("--source", type=Path, required=True)
+    review.add_argument("--destination", type=Path, required=True)
+    review.add_argument("--report", type=Path, help="New JSON file outside evidence")
+    capture = sub.add_parser("metadata-capture", help="Write and verify a separate filesystem metadata companion")
+    capture.add_argument("--source", type=Path, required=True)
+    capture.add_argument("--output", type=Path, required=True)
+    for operation, title in (("metadata-verify", "Verify filesystem metadata"),
+                              ("mapped-verify", "Verify mapped ZIP and original names"),
+                              ("mapped-restore", "Restore exact original names into a new directory")):
+        subcommand = sub.add_parser(operation, help=title)
+        subcommand.add_argument("--input", type=Path, required=True)
+        subcommand.add_argument("--index-sha256", required=True)
+        if operation == "mapped-restore":
+            subcommand.add_argument("--output", type=Path, required=True)
+    exceptions = sub.add_parser("exceptions-export", help="Export exception history to a new JSON or CSV file")
+    exceptions.add_argument("--output", type=Path, required=True)
+    exceptions.add_argument("--search", default="")
+    retry = sub.add_parser("retry-file", help="Retry a logged read failure in a new verified ZIP job")
+    retry.add_argument("--event-id", required=True)
+    retry.add_argument("--output", type=Path, required=True)
     ntfs = sub.add_parser("ntfs-capture", help="Windows NTFS owner, group, DACL and alternate streams")
     ntfs.add_argument("--source", type=Path, required=True)
     ntfs.add_argument("--output", type=Path, required=True)
@@ -435,6 +456,38 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     read_secret = secret_reader or prompt_secret
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command in {"fs-review", "metadata-capture", "metadata-verify", "mapped-verify",
+                         "mapped-restore", "exceptions-export", "retry-file"}:
+        import exception_log
+        import fs_compat
+        import metadata_bundle
+        import portable_export
+        import safe_retry
+        try:
+            if args.command == "fs-review":
+                data = fs_compat.scan(args.source, args.destination)
+                if args.report:
+                    fs_compat.export_report(data, args.report)
+                print(json.dumps(data, ensure_ascii=True))
+                return int(not data["complete"] or any(i["severity"] == "error" for i in data["findings"]))
+            if args.command == "metadata-capture":
+                data = metadata_bundle.capture(args.source, args.output)
+            elif args.command == "metadata-verify":
+                data = metadata_bundle.verify(args.input, args.index_sha256)
+            elif args.command == "mapped-verify":
+                data = portable_export.verify(args.input, args.index_sha256)
+            elif args.command == "mapped-restore":
+                data = portable_export.restore(args.input, args.index_sha256, args.output)
+            elif args.command == "retry-file":
+                data = {"run_id": safe_retry.retry_file(args.event_id, args.output)}
+            else:
+                data = {"export": str(exception_log.export(args.output, query=args.search))}
+            print(json.dumps(data, default=str))
+            return 0
+        except (ValueError, TypeError, OSError, RuntimeError, KeyError, sqlite3.Error) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
 
     if args.command == "transfer-engine":
         import subprocess
@@ -929,7 +982,7 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
         retain_manifests=not args.no_retain_manifests,
         verify_member_hashes=not args.no_member_hash_verify,
         exclude_generated_outputs=not args.include_generated_outputs,
-        fail_on_collision=not args.allow_output_collision,
+        fail_on_collision=True,
         preflight_space_check=not args.no_preflight,
         drive_health_policy=args.drive_health_policy,
         audit_log=not args.no_audit_log,
@@ -957,5 +1010,7 @@ def run_cli(argv: list[str] | None = None, *, secret_reader=None) -> int:
     if (args.strict_result or args.stream_7z) and (not results or any(
         r.status != "success" or r.content_verify != "PASS" or r.warnings or r.scan_issues for r in results
     )):
+        return 2
+    if not results or any(result.scan_issues for result in results):
         return 2
     return 1 if any(result.causes_nonzero_exit for result in results) else 0

@@ -115,6 +115,10 @@ def verify_archive_member_hashes(
             return False, "Embedded manifest collides with evidence", 0
         expected[name] = digest.upper()
         extras.add(name)
+    from fs_compat import analyze_names
+    for issue in analyze_names(expected, Path(".")):
+        if issue["severity"] == "error":
+            return False, f"Unsafe member name or collision: {issue['path']} ({issue['detail']})", 0
     seen = set()
     sizes = {record.archive_rel.replace(chr(92), "/"): record.size for record in records}
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
+from exception_log import attempt
 from remote_storage import client, ftp_password, rclone_executable, remote_copy, validate_transfer_id
 from vault import digest
 
@@ -251,12 +252,19 @@ def _connection(name, expected, progress):
 
 
 def probe_profile(name, expected_fingerprint):
-    with _connection(name, expected_fingerprint, None) as (_, _, connection):
+    with attempt("Test connection"), _connection(name, expected_fingerprint, None) as (_, _, connection):
         return connection.probe()
 
 
 def run_profile(name, run_id, *, expected_fingerprint, operation="send", transfer_id=None,
                 output=None, chunked=False, progress=None):
+    label = operation if operation in ("send", "check", "restore", "resume") else "request"
+    with attempt(f"Remote {label}", run_id=run_id, transfer_id=transfer_id, path=output) as event:
+        return _run_profile(name, run_id, expected_fingerprint, operation, transfer_id, output,
+                            chunked, progress, event)
+
+
+def _run_profile(name, run_id, expected_fingerprint, operation, transfer_id, output, chunked, progress, event):
     if operation not in {"send", "check", "restore", "resume"}:
         raise ValueError("Unknown transfer operation")
     if (operation == "restore") != (output is not None):
@@ -270,7 +278,7 @@ def run_profile(name, run_id, *, expected_fingerprint, operation="send", transfe
         if (run["status"] != "success" or run["content_verification"] != "PASS" or run["verification"] != "PASS"
                 or (events and events[-1]["status"].lower() != "pass")):
             raise ValueError("A successful, fully verified package with no outstanding recheck issue is required.")
-    with _connection(name, expected_fingerprint, progress) as (item, config, connection):
+    with _connection(name, expected_fingerprint, event.observe(progress) if progress else None) as (item, config, connection):
         if operation in ("send", "resume"):
             source = Path(run["source_path"]).resolve()
             for field in ("credential", "known_hosts"):
@@ -278,7 +286,7 @@ def run_profile(name, run_id, *, expected_fingerprint, operation="send", transfe
                     raise ValueError("Keep credential and trust files outside packaged sources.")
         result = remote_copy(run_id, config, item["remote"], output, transfer_id, check_only=operation == "check",
                              resume=operation == "resume", chunked=chunked, connection=connection, progress=progress,
-                             fingerprint=item["fingerprint"])
+                             fingerprint=item["fingerprint"], _event=event)
     return dict(result, status="verified")
 
 

@@ -39,11 +39,15 @@ def native_path(path):
     return path
 
 
-def _inventory(root):
+def _inventory(root, cancel=None):
     result = {}
     pending = [root]
     while pending:
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Inventory cancelled.")
         path = pending.pop()
+        if path in result:
+            raise ValueError(f"Ambiguous or duplicate inventory path: {path}")
         entry = _identity(path)
         result[path] = entry
         if stat.S_ISDIR(entry[2]):
@@ -75,6 +79,17 @@ def publish_new(stage, target):
 
 def copy_with_verification(source: Path, destination: Path, algorithms=None):
     source, destination = native_path(source), native_path(destination)
+    from exception_log import attempt
+    from utils import application_data_dir
+    app = application_data_dir().resolve()
+    if app.is_relative_to(source.resolve()) or source.resolve().is_relative_to(app):
+        raise ValueError("Keep the evidence source separate from application data.")
+    with attempt("Local transfer", path=source) as marker:
+        return _copy_checked(source, destination, algorithms, marker)
+
+
+def _copy_checked(source, destination, algorithms, marker):
+    from fs_compat import analyze_names
     _identity(source)
     for base in (source, destination):
         for node in (base, *base.parents):
@@ -90,6 +105,12 @@ def copy_with_verification(source: Path, destination: Path, algorithms=None):
         raise FileExistsError(target)
     algorithms = list(dict.fromkeys([*(algorithms or []), "SHA256"]))
     snapshot = _inventory(source)
+    names = [(Path(target.name) / path.relative_to(source)).as_posix()
+             + ("/" if stat.S_ISDIR(entry[2]) else "") for path, entry in snapshot.items()]
+    for finding in analyze_names(names, target.parent):
+        if finding["severity"] == "error":
+            raise ValueError(f"Transfer name conflict: {finding['path']!r}. {finding['detail']}")
+    marker.checkpoint("Copying files")
     target.parent.mkdir(parents=True, exist_ok=True)
     records = []
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".fp-transfer-") as tmp:
@@ -108,6 +129,7 @@ def copy_with_verification(source: Path, destination: Path, algorithms=None):
                     raise ValueError("Source identity changed")
                 while block := reader.read(4 << 20):
                     writer.write(block)
+                    marker.bytes_done += len(block)
                 writer.flush()
                 os.fsync(writer.fileno())
             if output.stat().st_size != identity[3] or hash_file(output, algorithms) != expected:
@@ -117,5 +139,9 @@ def copy_with_verification(source: Path, destination: Path, algorithms=None):
             records.append(TransferRecord(str(path), str(target / rel), identity[3], expected, True))
         if not records or snapshot != _inventory(source):
             raise ValueError("Empty or changed source inventory")
+        actual = {path.relative_to(stage).as_posix() for path in _inventory(stage)}
+        if actual != {path.relative_to(source).as_posix() for path in snapshot}:
+            raise ValueError("Destination changed the source names. Copy withheld.")
+        marker.checkpoint("Publishing verified copy")
         publish_new(stage, target)
     return records

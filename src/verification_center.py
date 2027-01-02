@@ -122,6 +122,13 @@ def reverify_run(run_id: str, *, archive_dir: Path | None = None, verify_temp_di
         details["message"] = "Reverification cancelled."
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, zipfile.BadZipFile) as exc:
         details["message"] = str(exc)
+    if status in {"failed", "cancelled", "warning"}:
+        from exception_log import record
+        if not record("Reverification", details.get("message", details.get("warning")), run_id=run_id,
+                      path=details["archive_dir"], state=status, code="REVERIFY_" + status.upper(),
+                      severity="error" if status == "failed" else "warning", private=bool(password),
+                      action="Compare the saved manifest, volume set and verification report."):
+            details["logging_warning"] = "Exception history unavailable."
     report = store.record_verification(run_id, status, details)
     return {"status": status, "report_path": str(report), **details}
 

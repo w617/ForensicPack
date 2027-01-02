@@ -26,7 +26,15 @@
 | **Storage and scheduling** | Watched folders, integrity scrubs, retention and tiering, recovery and optional lab coordination. |
 | **Offline desktop** | Light and dark themes, searchable run history, system performance and local reports. |
 
-[Direct transfer between two computers](docs/DIRECT_TRANSFER.md) is available in development builds.
+### Development build
+
+[Filesystems and exceptions](docs/FILESYSTEM_AND_EXCEPTIONS.md) · [Direct computer-to-computer transfer](docs/DIRECT_TRANSFER.md)
+
+| Check evidence names before packaging | Investigate failures and retry a file |
+| :-- | :-- |
+| [![Filesystem Compatibility Center](docs/images/filesystem-compatibility.png)](docs/FILESYSTEM_AND_EXCEPTIONS.md#filesystems) | [![Error and Exception Center](docs/images/error-and-exception.png)](docs/FILESYSTEM_AND_EXCEPTIONS.md#exceptions) |
+
+These desktop views use synthetic data. The published v2.6.0 download predates these additions.
 
 ## Workspace
 

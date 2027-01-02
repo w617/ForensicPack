@@ -33,6 +33,7 @@ class Publication:
         self.config = config
         self.run_dir = run_dir
         self.lease = lease_for(base)
+        self.preserved = base.parent / (".fp-preserved-" + run_dir.name)
         self.old = {}
         self.added = {}
         self.committed = False
@@ -53,7 +54,7 @@ class Publication:
             os.fsync(log.fileno())
 
     def start(self, staged, install):
-        self.lease.mkdir()
+        self.lease.mkdir(mode=0o700)
         self.active = True
         if self.initial != self.snapshot():
             raise ValueError("Archive changed while preparing publication")
@@ -65,6 +66,8 @@ class Publication:
             if parts != required:
                 raise ValueError("Non-contiguous staged volumes")
         if self.initial:
+            if self.preserved.exists() or self.preserved.is_symlink():
+                raise FileExistsError(f"Previous archive location occupied: {self.preserved}")
             prior = json.loads(self.latest.read_bytes())
             if (not isinstance(prior, dict) or prior.get("case_name") != self.item.name
                     or prior.get("schema") != "org.forensicpack.package-manifest/v1"
@@ -119,7 +122,12 @@ class Publication:
             for path, saved in self.old.items():
                 if identity(saved) != self.initial[path]:
                     raise ValueError("Previous volume changed during commit")
-                saved.unlink()
+            if self.old:
+                self.record("preserving", {"directory": str(self.preserved), "parts": [p.name for p in self.old]})
+                publish_new(self.lease, self.preserved)
+                self.active = False
+                self.record("preserved", {"directory": str(self.preserved)})
+                return
         else:
             for path, original in reversed(list(self.added.items())):
                 if identity(path) != original:

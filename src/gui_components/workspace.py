@@ -220,6 +220,7 @@ class Workspace:
         self.alert_check = False
         self.review_pending = False
         from drive_health_dialog import open_drive_health
+        from gui_components.review_centers import Exceptions, Filesystems, open_center
         self.package = tk.Frame(app, bg=theme.BG)
         self.body = tk.Frame(app, bg=theme.BG)
         self.page_icons = {}
@@ -231,6 +232,8 @@ class Workspace:
             ("Verification", lambda: self.show("Verification")),
             ("Chain of custody", lambda: self.show("Chain of custody")),
             ("Drive health", lambda: open_drive_health(app)),
+            ("Filesystems", lambda: open_center(app, Filesystems)),
+            ("Exceptions", lambda: open_center(app, Exceptions)),
             ("Transfers", lambda: self.show("Transfers")),
             ("Scheduler", lambda: self.show("Scheduler")),
             ("Storage activity", lambda: monitor(app)),

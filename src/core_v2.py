@@ -3,6 +3,7 @@ import shutil
 import tempfile
 from transfer import publish_new
 from publication import Publication, lease_for
+import pack_guard
 import sqlite3
 import threading
 import time
@@ -211,6 +212,8 @@ def _process_single_item(
             result.content_verify = "NOT CHECKED (STRUCTURE ONLY)"
             result.verify = "SKIPPED (Verified Existing)"
             result.status = "skipped"
+            result.warnings.append("Existing archive passed structure checks only. Source comparison skipped by policy.")
+            callbacks.log_cb(f"[SKIPPED] {item_path}: {result.warnings[0]}", "#d29922")
             if callbacks.item_status_cb:
                 callbacks.item_status_cb(job_id, "skipped")
             return result
@@ -235,6 +238,7 @@ def _process_single_item(
     audit = AuditLogger(item_audit_path, enabled=config.audit_log)
     result.audit_log_path = str(item_audit_path) if config.audit_log else ""
 
+    phase = "Inventory"
     try:
         from recovery import mark, fingerprint, committed
         publication = Publication(expected_archive, item_path, config, metadata_dir)
@@ -251,8 +255,14 @@ def _process_single_item(
             scan_mode=config.scan_mode,
             scan_error_mode=config.scan_error_mode,
         )
-        mark(history, result.run_id, "hashing")
         result.scan_issues = scan_issues
+        phase = "Filesystem compatibility"
+        destination = pack_guard.review(records, item_path, config, result, callbacks, _total_size, temp_manifest.name)
+        audit.record("compatibility_checked", volumes=getattr(records, "filesystems", {}),
+                     findings=getattr(records, "findings", []), excluded=config.excluded_generated_items)
+        pack_guard.unchanged(records, config, item_path, token, job_id)
+        phase = "Source hashing"
+        mark(history, result.run_id, "hashing")
         audit.record("inventory_completed", file_count=len(records), scan_issue_count=len(scan_issues))
 
         result.phase_seconds["inventory"] = time.monotonic() - phase_started
@@ -270,6 +280,7 @@ def _process_single_item(
             config.hash_threads,
             scan_issues,
         )
+        pack_guard.unchanged(records, config, item_path, token, job_id)
         binding = fingerprint(records, file_hashes) if not scan_issues else None
         if config.recovery_parent:
             if not binding or (config.recovery_binding and config.recovery_binding != binding):
@@ -298,17 +309,20 @@ def _process_single_item(
                 shutil.copy2(temp_manifest, retained)
                 result.manifest_path = str(retained)
             result.verify = "DRY-RUN"
-            result.status = "warning" if scan_issues else "success"
+            result.status = "warning" if scan_issues or result.warnings else "success"
+            if result.warnings:
+                result.verify = "DRY-RUN WITH WARNINGS"
             if scan_issues:
                 result.verify = "DRY-RUN WITH WARNINGS"
                 result.warnings.append(f"{len(scan_issues)} path(s) could not be fully inventoried.")
-            terminal_state = "warning" if scan_issues else "done"
+            terminal_state = "warning" if result.status == "warning" else "done"
             audit.record("dry_run_completed", status=result.status)
             return result
 
         callbacks.log_cb(f"  [PHASE] {item_path.name}: source hashing {result.phase_seconds['source_hash']:.1f}s", "#8b949e")
         phase_started = time.monotonic()
         token.raise_if_requested(job_id)
+        phase = "Archive creation"
         # A retained partial from a previous attempt must not be overwritten
         # or removed by this job. Exclusive destination access remains required.
         if temp_archive.exists() or temp_archive.is_symlink() or any(temp_archive.parent.glob(temp_archive.name + ".*")):
@@ -328,6 +342,8 @@ def _process_single_item(
             callbacks,
             temp_archive,
         )
+        pack_guard.check_volumes(temp_archive, config, destination)
+        phase = "Member verification"
         mark(history, result.run_id, "verification")
         audit.record("archive_created", temporary_archive=str(temp_verify_path))
         callbacks.emit_progress(ProgressEvent(job_id, "verify", 0, 1, f"Verifying {item_path.name}"))
@@ -378,9 +394,16 @@ def _process_single_item(
         result.phase_seconds["verify"] = time.monotonic() - phase_started
         callbacks.log_cb(f"  [PHASE] {item_path.name}: verification {result.phase_seconds['verify']:.1f}s", "#8b949e")
         token.raise_if_requested(job_id)
+        phase = "Publication"
+        if not config.delete_source:
+            pack_guard.unchanged(records, config, item_path, token, job_id)
         mark(history, result.run_id, "publication")
         publication.start(temp_archive, publish_new)
         owns_partial = False
+        if publication.old:
+            audit.record("previous_archive_preservation_planned", directory=str(publication.preserved),
+                         volumes=[p.name for p in publication.old])
+        phase = "Archive hashing"
         if state_store and session_key:
             state_store.replace_parts(session_key, item_path, split_output_parts(expected_archive, config))
         result.archive_path = str(final_verify_path)
@@ -415,6 +438,7 @@ def _process_single_item(
                 result.warnings.append(f"Source retained: {deletion_block}")
 
         audit.record("package_completed", scan_issue_count=len(scan_issues))
+        phase = "Package metadata"
         mark(history, result.run_id, "metadata")
         publication.protect_metadata()
         sidecars = write_package_sidecars(
@@ -437,7 +461,13 @@ def _process_single_item(
         if config.recovery_signer:
             from recovery_protection import verify_signature
             verify_signature(sidecars["json_manifest"], config.recovery_trusted_key, config.recovery_signer)
+        phase = "Publication"
+        if not config.delete_source:
+            pack_guard.unchanged(records, config, item_path, token, job_id)
         publication.commit()
+        if publication.old:
+            result.previous_archive_dir = str(publication.preserved)
+            callbacks.log_cb(f"[PRESERVE] Previous archive: {publication.preserved}", "#58a6ff")
         committed(history, result, sidecars)
         result.manifest_path = sidecars["text_manifest"]
         result.external_manifest_json = sidecars["json_manifest"]
@@ -450,11 +480,12 @@ def _process_single_item(
             result.verify = "PASS WITH WARNINGS"
             result.status = "warning"
         if scan_issues:
-            result.warnings.append(f"{len(scan_issues)} path(s) could not be fully inventoried; see manifest.")
+            result.verify = "PARTIAL (SCAN OMISSIONS)"
+            result.warnings.append(f"{len(scan_issues)} path(s) could not be fully inventoried. See manifest.")
 
         result.phase_seconds["finalization"] = time.monotonic() - phase_started
         if config.delete_source and deletion_block:
-            result.verify = "PASS WITH WARNINGS (SOURCE RETAINED)"
+            result.verify = "PARTIAL (SOURCE RETAINED)" if scan_issues else "PASS WITH WARNINGS (SOURCE RETAINED)"
             result.status = "warning"
             result.retirement = {"status": "blocked", "error": deletion_block}
         if config.delete_source and not deletion_block:
@@ -468,7 +499,7 @@ def _process_single_item(
                     def validate_retirement():
                         reason = source_snapshot_error(
                             item_path, [record.to_manifest_dict(file_hashes.get(record.path, {})) for record in records],
-                            token, callbacks, job_id,
+                            token, callbacks, job_id, getattr(records, "directories", None),
                         )
                         if reason:
                             return reason
@@ -477,7 +508,6 @@ def _process_single_item(
 
                     # Hold the policy write reservation through the optional retirement operation.
                     from lifecycle import retirement_guard
-                    import sqlite3
                     try:
                         with retirement_guard((config.case_metadata or {}).get("Case ID", "")) as policy_block:
                             if policy_block:
@@ -554,7 +584,10 @@ def _process_single_item(
         result.warnings.append("Job cancelled by operator.")
         audit.record("job_cancelled")
         return result
-    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+    except (OSError, RuntimeError, ValueError, EOFError, sqlite3.Error) as exc:
+        if not pack_guard.event(callbacks, phase, exc, getattr(exc, "filename", None) or item_path,
+                                result.run_id, private=bool(config.password)):
+            result.warnings.append("Exception history unavailable. Review the audit log.")
         runtime.kill_process(job_id)
         if owns_partial:
             cleanup_partial_outputs(temp_archive)
@@ -581,6 +614,7 @@ def _process_single_item(
             try:
                 publication.finish()
             except (OSError, ValueError) as exc:
+                pack_guard.event(callbacks, "Publication recovery", exc, publication.lease, result.run_id, severity="critical")
                 result.warnings.append(f"Publication recovery required at {publication.lease}: {exc}")
                 result.status = "failed"
                 result.verify = "FAILED (PUBLICATION REVIEW REQUIRED)"
@@ -589,6 +623,7 @@ def _process_single_item(
             try:
                 staging.cleanup()
             except OSError as exc:
+                pack_guard.event(callbacks, "Staging cleanup", exc, temp_archive, result.run_id)
                 result.warnings.append(f"Staging cleanup failed: {exc}")
                 if result.status == "success":
                     result.status = "warning"
@@ -597,8 +632,11 @@ def _process_single_item(
         if temp_manifest.exists():
             try:
                 temp_manifest.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                pack_guard.event(callbacks, "Manifest cleanup", exc, temp_manifest, result.run_id)
+                result.warnings.append(f"Manifest cleanup failed: {exc}")
+                if result.status == "success":
+                    result.status, result.verify, terminal_state = "warning", "PASS WITH WARNINGS", "warning"
         result.end_time = _now_iso()
         result.elapsed_seconds = time.monotonic() - monotonic_start
         try:
@@ -608,6 +646,7 @@ def _process_single_item(
                 result.status = "warning"
                 result.verify = "PASS WITH WARNINGS (HISTORY INCOMPLETE)"
                 terminal_state = "warning"
+            pack_guard.event(callbacks, "Job history", exc, item_path, result.run_id)
             result.warnings.append(f"Could not update job history: {exc}")
             callbacks.log_cb(f"  [WARN] Could not update job history: {exc}", "#d29922")
         token.clear_skip(job_id)
@@ -615,7 +654,29 @@ def _process_single_item(
             callbacks.item_status_cb(job_id, terminal_state)
 
 
-def run_session(
+def run_session(config: JobConfig, callbacks: JobCallbacks, token: CancellationToken | None = None) -> list[JobResult]:
+    try:
+        pack_guard.check_storage(config)
+    except (OSError, ValueError) as exc:
+        # Opening the history store here could itself alter a selected source.
+        exc._fp_recorded = True
+        callbacks.log_cb(f"[BLOCKED] {exc} Local history was not opened.", "#f85149")
+        raise
+    try:
+        return _run_session(config, callbacks, token)
+    except Exception as exc:
+        from drive_review import DriveHealthStop
+        if isinstance(exc, DriveHealthStop):
+            pack_guard.event(callbacks, "Drive health", exc, config.source_dir, code="DRIVE_STOP",
+                             state="blocked", severity="critical",
+                             action="Review the source and destination in Drive Health Center.")
+        else:
+            pack_guard.event(callbacks, "Packaging session", exc, getattr(exc, "filename", None) or config.source_dir,
+                             private=bool(config.password))
+        raise
+
+
+def _run_session(
     config: JobConfig, callbacks: JobCallbacks, token: CancellationToken | None = None
 ) -> list[JobResult]:
     validate_config(config)
@@ -629,10 +690,7 @@ def run_session(
     # Workers own their partial outputs. Cancellation is cooperative and child
     # runners kill/reap their own processes before job-scoped cleanup.
     items, excluded = classify_source_items(config.source_dir, config)
-    config.excluded_generated_items = [path.name for path in excluded]
-    if config.selected_item_names is not None:
-        selected = set(config.selected_item_names)
-        items = [item for item in items if item.name in selected]
+    items, excluded = pack_guard.select(items, excluded, config, callbacks)
     # Resolve the actual selected volumes before output creation, recursive
     # space estimation, resume validation, hashing or archive workers.
     from drive_review import enforce, export_report, preflight, source_volumes, summary_line
@@ -655,7 +713,7 @@ def run_session(
         if lease.exists():
             raise ValueError(f"Concurrent or interrupted publication requires review: {lease}")
     collisions = output_collisions(items, config, excluded)
-    if collisions and config.fail_on_collision:
+    if collisions:
         raise ValueError("Output collision(s) detected:\n" + "\n".join(collisions))
     session_warnings = preflight_session(items, config, log_cb=callbacks.log_cb)
     config.preflight_warnings.extend(session_warnings)
@@ -667,6 +725,7 @@ def run_session(
     for warning in session_warnings:
         callbacks.log_cb(f"  [WARN] {warning}", "#d29922")
     if not items:
+        pack_guard.event(callbacks, "Selection", "No eligible source items found.", config.source_dir)
         callbacks.log_cb("[ERROR] No eligible source items found.", "#f85149")
         return []
 
@@ -676,6 +735,7 @@ def run_session(
         try:
             state_store.upsert_discovered(session_key, item, config)
         except OSError as exc:
+            pack_guard.event(callbacks, "Discovery", exc, item)
             callbacks.log_cb(f"  [WARN] Could not persist discovery state for {item}: {exc}", "#d29922")
     if callbacks.queue_cb:
         callbacks.queue_cb([item.name for item in items])
@@ -695,9 +755,14 @@ def run_session(
                     raise
                 if reason is None:
                     results[index] = _result_from_resume_row(row, config)
+                    pack_guard.event(callbacks, "Resume", "Revalidated prior package and source.", item,
+                                     results[index].run_id, severity="info", state="verified", code="RESUMED",
+                                     action="Review the prior package manifest.")
                     if callbacks.item_status_cb:
                         callbacks.item_status_cb(index, "skipped")
                 else:
+                    pack_guard.event(callbacks, "Resume", reason, item,
+                                     severity="warning", state="rebuilding", code="REBUILD")
                     callbacks.log_cb(f"  [RESUME] Rebuilding {item.name}: {reason}", "#d29922")
     config.resume_used = bool(results)
     pending = [(index, item) for index, item in enumerate(items) if index not in results]
@@ -777,6 +842,11 @@ def run_session(
             return performance.limit("jobs", worker_count, len(pending)) if performance else worker_count
 
         for index, result in limited_results(pending, run_pending, current_limit, capacity):
+            if result.status in {"skipped", "cancelled", "warning"}:
+                pack_guard.event(callbacks, "Packaging", " | ".join(result.warnings) or result.verify,
+                                 items[index], result.run_id, severity="warning", code=result.status.upper(),
+                                 state="partial" if result.scan_issues else result.status,
+                                 action="Review the job report and original evidence before relying on this package.")
             results[index] = result
             completed += 1
             callbacks.progress_overall_cb(completed / len(items))
@@ -827,17 +897,13 @@ def _archive_format_for_path(path: Path) -> str | None:
 
 
 def _discover_verify_targets(input_path: Path) -> list[tuple[Path, str]]:
-    if input_path.is_file():
-        fmt = _archive_format_for_path(input_path)
-        return [(input_path, fmt)] if fmt else []
-    targets: list[tuple[Path, str]] = []
-    for path in sorted(input_path.rglob("*"), key=lambda value: str(value).casefold()):
-        if not path.is_file():
-            continue
-        fmt = _archive_format_for_path(path)
-        if fmt:
-            targets.append((path, fmt))
-    return targets
+    from preservation import checked_path
+    from transfer import _inventory
+    # Path.rglob can suppress unreadable subdirectories. Use checked traversal
+    # and never follow a symlink or reparse point while discovering packages.
+    entries = _inventory(checked_path(input_path))
+    return [(p, fmt) for p in sorted(entries, key=lambda value: str(value).casefold())
+            if (fmt := _archive_format_for_path(p)) and p.is_file()]
 
 
 def run_verify_session(
@@ -852,10 +918,19 @@ def run_verify_session(
 ) -> list[JobResult]:
     verify_input = Path(verify_input)
     output_dir = Path(output_dir)
+    from utils import application_data_dir
+    if application_data_dir().resolve().is_relative_to(verify_input.resolve()):
+        raise ValueError("Keep application history outside the verification source.")
+    try:
+        targets = _discover_verify_targets(verify_input)
+    except (OSError, ValueError) as exc:
+        pack_guard.event(callbacks, "Verification inventory", exc, getattr(exc, "filename", None) or verify_input)
+        raise
+    if not output_dir.exists() and output_dir.resolve().is_relative_to(verify_input.resolve()):
+        raise ValueError("Choose a reporting location outside the verification source.")
     output_dir.mkdir(parents=True, exist_ok=True)
     metadata_output_dir(output_dir).mkdir(parents=True, exist_ok=True)
     algorithms = normalize_hash_algorithms(hash_algorithms or ["SHA256"])
-    targets = _discover_verify_targets(verify_input)
     if not targets:
         callbacks.log_cb("[ERROR] No supported archives found for verification.", "#f85149")
         return []
@@ -947,7 +1022,16 @@ def run_verify_session(
         done_count = 0
         for future in as_completed(futures):
             index = futures[future]
-            ordered[index] = future.result()
+            try:
+                result = future.result()
+            except Exception as exc:
+                pack_guard.event(callbacks, "Verification", exc, targets[index][0])
+                raise
+            if result.status != "success":
+                pack_guard.event(callbacks, "Verification", " | ".join(result.warnings) or result.verify,
+                                 result.archive_path, state=result.status,
+                                 severity="error" if result.status == "failed" else "warning")
+            ordered[index] = result
             done_count += 1
             callbacks.progress_overall_cb(done_count / len(targets))
     results = [ordered[index] for index in sorted(ordered)]

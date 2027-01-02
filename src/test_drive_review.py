@@ -147,7 +147,13 @@ def test_default_stop_precedes_any_output_space_walk_resume_or_hashing(disks, in
     with pytest.raises(review.DriveHealthStop, match="CRITICAL"):
         engine.run_session(cfg, callbacks())
     assert len(calls) == 1 and cfg.drive_condition["status"] == "critical"
-    assert not dst.parent.exists() and not application_data_dir().exists()
+    assert not dst.parent.exists()
+    # Packaging stops before creating any job, state database or case folder.
+    # Only the local exception record is retained for review.
+    from exception_log import search
+    assert {p.name for p in application_data_dir().iterdir()} == {"history.db"}
+    events, count = search("DRIVE_STOP")
+    assert count == 1 and events[0]["severity"] == "critical"
     assert (src / "sample.bin").read_bytes() == b"synthetic evidence"
 
 

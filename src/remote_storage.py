@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from history import HistoryStore, utc_now
+from exception_log import attempt as track_transfer
 from resumable import _lock
 from remote_chunks import layout, process_volume, read_if_present
 from transfer import _identity, publish_new
@@ -305,7 +306,17 @@ def validate_transfer_id(transfer_id):
 
 
 def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_only=False, resume=False,
-                chunked=False, connection=None, progress=None, fingerprint=None):
+                chunked=False, connection=None, progress=None, fingerprint=None, _event=None):
+    operation = "resume" if resume else "check" if check_only else "restore" if output else "send"
+    scope = nullcontext(_event) if _event is not None else track_transfer(
+        f"Remote {operation}", run_id=run, transfer_id=transfer_id, path=output)
+    with scope as event:
+        return _remote_copy(run, config, remote, output, transfer_id, check_only, resume, chunked,
+                            connection, event.observe(progress), fingerprint, event)
+
+
+def _remote_copy(run, config, remote, output, transfer_id, check_only, resume, chunked,
+                 connection, progress, fingerprint, event):
     sending = output is None and not check_only
     if chunked and (not sending or resume):
         raise ValueError("Choose chunk mode when creating a new upload only")
@@ -317,15 +328,16 @@ def remote_copy(run, config, remote, output=None, transfer_id=None, *, check_onl
         if transfer_id is not None:
             raise ValueError("Transfer ID requires check, resume or restore")
         transfer_id = uuid.uuid4().hex
+    event.checkpoint("Validating package", transfer_id=transfer_id)
     store = HistoryStore()
     lock = _lock(store.path.parent / f"upload-{transfer_id}.lock") if sending else nullcontext()
     with lock:
         return _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked,
-                         connection, progress, fingerprint)
+                         connection, progress, fingerprint, event)
 
 
 def _transfer(run, config, remote, output, transfer_id, check_only, resume, store, chunked, connection, progress,
-              fingerprint=None):
+              fingerprint, event):
     row, volumes = parts(run)
     if check_only:
         validate_transfer_id(transfer_id)
@@ -386,6 +398,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
         if sending and not resume and callback is not None:
             callback(db, record.copy())
     try:
+        event.checkpoint("Checking transfer")
+        checked = 0
         with tempfile.TemporaryDirectory(dir=output.parent if output else None) as temp:
             scratch = Path(temp).absolute()
             stage = scratch / "verified"
@@ -410,6 +424,8 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
                         transfer(key, target)
                     if digest(target) != sha:
                         raise ValueError("Remote readback mismatch")
+                checked += sizes[i] if sizes else target.stat().st_size
+                event.bytes_done = checked
                 if sending:
                     record["verified_volumes"] = i + 1
                     with store.connect() as db:
@@ -424,6 +440,7 @@ def _transfer(run, config, remote, output, transfer_id, check_only, resume, stor
             if output:
                 publish_new(stage, output)
     except (OSError, ValueError, RuntimeError):
+        event.bytes_done = max(event.bytes_done, record.get("checked_bytes", 0))
         with store.connect() as db:
             db.execute("UPDATE remote_attempts SET status='review', updated=? WHERE attempt=?", (utc_now(), attempt))
         raise

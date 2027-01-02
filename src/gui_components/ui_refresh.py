@@ -128,6 +128,10 @@ def apply_ui_refresh(app_class) -> None:
         menu.add_command(label="Last report", command=self._open_last_report)
         menu.add_command(label="Last summary", command=self._show_last_completion_summary)
         menu.add_command(label="Job history", command=self._open_job_history)
+        from gui_components.review_centers import Exceptions, Filesystems, open_center
+        menu.add_separator()
+        menu.add_command(label="Filesystem Compatibility Center", command=lambda: open_center(self, Filesystems))
+        menu.add_command(label="Error and Exception Center", command=lambda: open_center(self, Exceptions))
 
         more_btn, more_menu = dropdown("Actions")
         from gui_components.case_actions import case_action

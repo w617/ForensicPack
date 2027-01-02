@@ -324,6 +324,9 @@ def test_long_path_zip_is_verified_and_indexed(evidence):
     assert result.status == "success"
     assert result.archive_member_count == 2
     assert HistoryStore().get(result.run_id)["status"] == "success"
+    import exception_log
+    findings, _ = exception_log.search("LONG_PATH")
+    assert any(e["path"].endswith("long-file.txt") and e["run_id"] == result.run_id for e in findings)
 
 
 @pytest.mark.skipif(os.getenv("FORENSICPACK_LARGE_TESTS") != "1", reason="Opt-in large split-archive validation")

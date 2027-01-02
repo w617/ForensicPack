@@ -1228,3 +1228,10 @@ Local synchronization checks: 786 tests passed, nine skipped and 12 pyftpdlib de
 - Local Linux regression run with isolated display: 841 passed, nine skipped, 12 pyftpdlib deprecation warnings. After the last changes, 69 focused tests passed, including both transfer dialogs. Ruff and medium/high Bandit checks on changed application modules passed.
 - Two isolated processes on Linux loopback delivered synthetic unsigned and signed ZIP, signed encrypted 7z, and a split 7z of about 115 MB. Independent verification confirmed members and the supplied signatures. Original hashes and modification times were unchanged. Decline left no files. A separate two-dialog desktop trial completed on loopback.
 - This feature is on the development branch. Physical LAN/VPN delivery, native firewall behavior and real storage qualification remain untested. Direct attempts require a fresh invitation after interruption.
+
+### M3.21 — Filesystems and exceptions (2027-01-01)
+
+- [Two desktop centers](docs/FILESYSTEM_AND_EXCEPTIONS.md) add a read-only filesystem review, short and long name inventory, explicit mapped ZIP export, metadata capture, verification, restoration and searchable exception history.
+- Default strict scans block missing selections and unsafe names. Partial scans are explicit. Previous archive generations are retained, and failed reads can become separate verified retry jobs when the file identity still matches.
+- Linux with an isolated Tk display and synthetic data passed 952 tests. Twelve tests were skipped and pyftpdlib emitted 12 deprecation warnings. All 95 focused GUI tests passed. Ruff and medium/high Bandit checks passed.
+- A Linux desktop round trip restored case variants, reserved names, an empty directory and file contents. Separate CLI checks verified the companion and restored the original names from a mapped ZIP. Real Linux xattrs were tested. The Linux checks used fixtures for NTFS streams, Windows aliases, FAT32 limits and macOS resource forks. Validate each deployment with its actual media, drivers and write blockers.

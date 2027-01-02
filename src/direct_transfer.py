@@ -13,6 +13,7 @@ from pathlib import Path
 import direct_package as package
 from direct_link import addresses, check, connect, encode, endpoint, listen
 from history import HistoryStore, utc_now
+from exception_log import attempt
 from transfer import _identity, native_path, publish_new
 from utils import application_data_dir
 from vault import check_destinations
@@ -135,12 +136,24 @@ def _directory(directory):
 
 
 def _space(root, offer):
+    from fs_compat import volume
+    destination = volume(root)
+    limit = destination.get("max_file_bytes")
+    if destination.get("read_only"):
+        raise ValueError("The receiving volume is read-only.")
+    if limit and any(file["size"] > limit for file in offer["files"]):
+        raise ValueError("A package file exceeds the destination filesystem limit. Choose another volume.")
     if shutil.disk_usage(root).free < _total(offer) + 8 * BLOCK:
         raise ValueError("Insufficient free space for the package and receipt.")
 
 
 def send(run_id, invitation, *, progress, cancel):
     """Report success only after a matching, post-publication acknowledgement."""
+    with attempt("Direct send", run_id=run_id) as event:
+        return _send(run_id, invitation, event.observe(progress), cancel, event)
+
+
+def _send(run_id, invitation, progress, cancel, event):
     check(cancel)
     package.check_eligible(run_id)
     progress("Connecting to receiver", 0, 0)
@@ -148,6 +161,7 @@ def send(run_id, invitation, *, progress, cancel):
         offer, paths = package.prepare(run_id, _reporter(link, progress), cancel)
         package.validate_offer(offer)
         transfer_id = secrets.token_hex(16)
+        event.checkpoint("Offer", transfer_id=transfer_id)
         expected = {"id": transfer_id, "sha256": _digest(offer)}
         link.put({"id": transfer_id, "offer": offer})
         progress("Waiting for recipient approval", 0, 0)
@@ -157,6 +171,7 @@ def send(run_id, invitation, *, progress, cancel):
         if response != dict(expected, state="accepted"):
             raise ValueError("Receiver did not confirm this package.")
         package.check_eligible(run_id)
+        event.checkpoint("Sending package")
         _send_files(link, offer, paths, progress, cancel)
         link.put(dict(expected, state="finished"))
         progress("Recipient verifying saved files", 0, 0)
@@ -164,6 +179,7 @@ def send(run_id, invitation, *, progress, cancel):
             raise ValueError("Receiver did not verify the expected package.")
         package.check_eligible(run_id)
         check(cancel)
+        event.checkpoint("Awaiting delivery receipt")
         try:
             link.put(dict(expected, state="publish"))
             if link.get() != dict(expected, state="published"):
@@ -180,6 +196,11 @@ def send(run_id, invitation, *, progress, cancel):
 
 def receive(address, directory, *, ready, approve, progress, cancel):
     """One private listener, one affirmative decision, one no-overwrite publication."""
+    with attempt("Direct receive", path=directory) as event:
+        return _receive(address, directory, ready, approve, event.observe(progress), cancel, event)
+
+
+def _receive(address, directory, ready, approve, progress, cancel, event):
     check(cancel)
     root = _directory(directory)
     original = _identity(root)[:2]
@@ -193,6 +214,7 @@ def receive(address, directory, *, ready, approve, progress, cancel):
         offer = request["offer"]
         package.validate_offer(offer)
         expected = {"id": transfer_id, "sha256": _digest(offer)}
+        event.checkpoint("Review incoming package", transfer_id=transfer_id, run_id=offer["run"])
         target = root / f"ForensicPack-{transfer_id}"
         if target.exists() or target.is_symlink():
             raise FileExistsError("This transfer already exists.")
@@ -209,10 +231,12 @@ def receive(address, directory, *, ready, approve, progress, cancel):
         with tempfile.TemporaryDirectory(dir=root, prefix=".fp-direct-", suffix=".partial") as staging:
             folder = Path(staging) / "payload"
             folder.mkdir(mode=0o700)
+            event.checkpoint("Receiving package")
             link.put(dict(expected, state="accepted"))
             _receive_files(link, offer, folder, progress, cancel)
             if link.get() != dict(expected, state="finished"):
                 raise ValueError("Incomplete direct transfer.")
+            event.checkpoint("Verifying copy")
             snapshot = package.verify_received(offer, folder, _reporter(link, progress), cancel)
             link.put(dict(expected, state="checked"))
             if link.get() != dict(expected, state="publish"):
@@ -227,6 +251,7 @@ def receive(address, directory, *, ready, approve, progress, cancel):
                 out.flush()
                 os.fsync(out.fileno())
             check(cancel)
+            event.checkpoint("Publishing verified copy")
             publish_new(folder, target)
         try:
             _record(receipt)

@@ -2,6 +2,7 @@ import fnmatch
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 
 from models import JobConfig
@@ -11,6 +12,7 @@ from utils import METADATA_DIR_NAME, archive_suffix, is_relative_to, metadata_ou
 _GENERATED_PATTERNS = (
     METADATA_DIR_NAME,
     ".forensicpack-retired-*",
+    ".fp-preserved-*",
     "ForensicPack_Report_*.txt",
     "ForensicPack_Report_*.csv",
     "ForensicPack_Report_*.json",
@@ -79,7 +81,9 @@ def classify_source_items(source_dir: Path, config: JobConfig) -> tuple[list[Pat
             generated_archives.add(item)
             if item.name.casefold().endswith(".7z.001"):
                 split_base = item.name[:-4]
-                generated_archives.update(source_dir.glob(f"{split_base}.*"))
+                prefix = split_base + "."
+                generated_archives.update(p for p in raw_items if p.name.startswith(prefix)
+                                          and p.name[len(prefix):].isdigit() and len(p.name[len(prefix):]) >= 3)
 
     excluded = obvious_generated | generated_archives
     processable = [item for item in raw_items if item not in excluded]
@@ -111,14 +115,6 @@ def _planned_output_paths(item: Path, config: JobConfig) -> list[Path]:
     return planned
 
 
-def _is_under_excluded_generated_path(target: Path, excluded_resolved: set[Path]) -> bool:
-    target_resolved = safe_resolve(target)
-    return any(
-        target_resolved == excluded or is_relative_to(target_resolved, excluded)
-        for excluded in excluded_resolved
-    )
-
-
 def _is_managed_metadata_path(target: Path, config: JobConfig) -> bool:
     target_resolved = safe_resolve(target)
     metadata_root = safe_resolve(metadata_output_dir(config.output_dir))
@@ -133,7 +129,7 @@ def _is_recognized_prior_archive(item: Path, target: Path, config: JobConfig) ->
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    if payload.get("schema") != "org.forensicpack.package-manifest/v1":
+    if not isinstance(payload, dict) or payload.get("schema") != "org.forensicpack.package-manifest/v1":
         return False
     if payload.get("case_name") != item.name:
         return False
@@ -152,14 +148,11 @@ def output_collisions(items: list[Path], config: JobConfig, excluded: list[Path]
     ForensicPack and are intentionally refreshed on a rerun. Archive files in
     the selected destination remain protected from accidental overwrite.
     """
-    excluded_resolved = {safe_resolve(path) for path in excluded}
     collisions: list[str] = []
     seen: set[Path] = set()
     for item in items:
         planned = _planned_output_paths(item, config)
         archive_candidates = planned[:2] if config.archive_fmt == "7z" and config.split_enabled else planned[:1]
-        if config.skip_existing and any(path.exists() for path in archive_candidates):
-            continue
         for target in planned:
             target_resolved = safe_resolve(target)
             if target_resolved in seen or not target.exists():
@@ -169,43 +162,38 @@ def output_collisions(items: list[Path], config: JobConfig, excluded: list[Path]
                 continue
             if target in archive_candidates and _is_recognized_prior_archive(item, target, config):
                 continue
-            if _is_under_excluded_generated_path(target, excluded_resolved):
-                continue
             collisions.append(
                 f"Output already exists and is not a recognized prior ForensicPack output: {target}"
             )
     return collisions
 
 
-def _walk_size(path: Path) -> int:
-    if path.is_file():
-        try:
-            return path.stat().st_size
-        except OSError:
-            return 0
+def _walk_size(path: Path, warnings: list[str]) -> int:
+    """This estimate never follows a link. The inventory controls inclusion."""
     total = 0
     stack = [path]
     while stack:
         current = stack.pop()
         try:
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    try:
-                        if entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
-                        elif entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                    except OSError:
-                        continue
-        except OSError:
-            continue
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                warnings.append(f"Space estimate excludes a link or reparse point: {current}")
+            elif stat.S_ISREG(info.st_mode):
+                total += info.st_size
+            elif stat.S_ISDIR(info.st_mode):
+                with os.scandir(current) as entries:
+                    stack.extend(Path(entry.path) for entry in entries)
+            else:
+                warnings.append(f"Space estimate excludes a special file: {current}")
+        except OSError as exc:
+            warnings.append(f"Space estimate incomplete at {current}: {exc}")
     return total
 
 
 def preflight_session(items: list[Path], config: JobConfig, log_cb=None) -> list[str]:
     warnings: list[str] = []
     needs_scratch = config.archive_fmt == "7z" and config.verify_member_hashes and not config.stream_7z and not config.dry_run
-    sizes = [_walk_size(item) for item in items] if config.preflight_space_check or needs_scratch else []
+    sizes = [_walk_size(item, warnings) for item in items] if config.preflight_space_check or needs_scratch else []
     if config.preflight_space_check:
         source_bytes = sum(sizes)
         required_bytes = int(source_bytes * 1.10) + (64 * 1024 * 1024)

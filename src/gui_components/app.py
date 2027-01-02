@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from gui_components.themes import theme
 from gui_components import design
+from gui_components.review_centers import failure_detail
 from gui_components.common import FONT_MAIN, FONT_HEAD, FONT_MONO, FONT_TITLE, ScrollableFrame, natural_text_key
 from gui_components.panels import estimate_eta_seconds, format_duration, build_paths_panel, build_archive_panel
 
@@ -57,6 +58,12 @@ from gui_state import (
     build_windows_elevation_command,
     is_permission_error,
 )
+
+
+@dataclass(frozen=True)
+class _SessionFailure:
+    message: str
+    permission: bool
 
 
 @dataclass(frozen=True)
@@ -722,8 +729,8 @@ class ForensicPackApp(tk.Tk):
         self._selected_items_var.set(f"{count:,} selected" if count else "No items selected")
 
     def _scan_source_items(self) -> list[Path]:
-        source_text = self._src_var.get().strip()
-        if not source_text:
+        source_text = self._src_var.get()
+        if not source_text.strip():
             raise ValueError("Please select a source folder first.")
         source_dir = Path(source_text)
         if not source_dir.is_dir():
@@ -733,8 +740,8 @@ class ForensicPackApp(tk.Tk):
     def _open_item_selector(self):
         try:
             items = self._scan_source_items()
-        except ValueError as exc:
-            messagebox.showerror("Source Required", str(exc))
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Source Required", failure_detail("Selection", exc, self._src_var.get()))
             return
         if not items:
             messagebox.showinfo("No Items", "No direct children were found in the source folder.")
@@ -890,25 +897,15 @@ class ForensicPackApp(tk.Tk):
     def _resolved_selected_items(self, source_dir: Path) -> list[str] | None:
         if self._selected_item_names is None:
             return None
-        names_by_lower = {item.name.lower(): item.name for item in source_dir.iterdir()}
-        resolved: list[str] = []
-        missing: list[str] = []
-        for selected in self._selected_item_names:
-            match = names_by_lower.get(selected.lower())
-            if match is None:
-                missing.append(selected)
-            else:
-                resolved.append(match)
+        names = {item.name for item in source_dir.iterdir()}
+        requested = list(self._selected_item_names)
+        missing = [name for name in requested if name not in names]
         if missing:
-            messagebox.showwarning(
-                "Selection Updated",
-                f"Some selected items were not found and will be skipped:\n- " + "\n- ".join(missing[:8]),
-            )
-        seen: set[str] = set()
-        resolved = [r for r in resolved if not (r in seen or seen.add(r))]  # type: ignore[func-returns-value]
-        self._selected_item_names = resolved if resolved else []
-        self._update_selected_items_label()
-        return resolved
+            raise ValueError(f"{len(missing)} selected name(s) missing or changed. Review the selection.\n"
+                             + "\n".join(repr(name) for name in missing[:8]))
+        if len(requested) != len(set(requested)):
+            raise ValueError("Duplicate selection. Review the source items.")
+        return requested
 
     def _build_case_panel(self, parent):
         inner = self._card(parent, "Case Metadata (Optional)")
@@ -1769,12 +1766,6 @@ class ForensicPackApp(tk.Tk):
         from core_v2 import _discover_verify_targets
         return [path for path, _ in _discover_verify_targets(input_path)]
 
-    def _selected_source_items_for_preview(self, source_dir: Path) -> list[Path]:
-        if self._selected_item_names is None:
-            return sorted(source_dir.iterdir(), key=lambda item: natural_text_key(item.name))
-        selected_lookup = {name.lower() for name in self._selected_item_names}
-        return [item for item in sorted(source_dir.iterdir(), key=lambda current: natural_text_key(current.name)) if item.name.lower() in selected_lookup]
-
     def _build_preflight_report(self, config: JobConfig) -> tuple[list[tuple[str, str]], list[str], bool]:
         """Describe the pending job without creating an output folder or testing writes."""
         from utils import resolve_state_db_path
@@ -1807,7 +1798,18 @@ class ForensicPackApp(tk.Tk):
             issues.append("Source folder missing.")
             hard_block = True
         else:
-            items = self._selected_source_items_for_preview(config.source_dir)
+            from engine import classify_source_items
+            items, excluded = classify_source_items(config.source_dir, config)
+            if excluded:
+                issues.append("Automatic exclusions detected. Choose a separate destination or select items explicitly.")
+                fields.append(("Excluded names", ", ".join(repr(item.name) for item in excluded)))
+                hard_block = True
+            if config.selected_item_names is not None:
+                selected = set(config.selected_item_names)
+                items = [item for item in items if item.name in selected]
+                if len(items) != len(config.selected_item_names):
+                    issues.append("Selected names changed. Review the selection.")
+                    hard_block = True
             if not items:
                 issues.append("No source items selected.")
                 hard_block = True
@@ -1815,8 +1817,8 @@ class ForensicPackApp(tk.Tk):
             files = len(items) - folders
             fields.append(("Top-level items", f"{folders:,} folder{'s' if folders != 1 else ''}   ·   "
                            f"{files:,} file{'s' if files != 1 else ''}"))
-            if config.selected_item_names is not None:
-                fields.append(("Selection", ", ".join(config.selected_item_names)))
+            fields.append(("Selection" if config.selected_item_names is not None else "Included names",
+                           ", ".join(repr(item.name) for item in items)))
             if config.delete_source and any(not os.access(item, os.W_OK) for item in items):
                 issues.append("Permissions may prevent source deletion.")
         fields.extend([
@@ -1845,7 +1847,27 @@ class ForensicPackApp(tk.Tk):
         return fields, issues, hard_block
 
     def _confirm_preflight(self, config: JobConfig) -> bool:
-        fields, issues, hard_block = self._build_preflight_report(config)
+        # Never open local history to report a storage overlap. Even saving
+        # GUI settings could otherwise modify the selected evidence.
+        from pack_guard import check_storage
+        try:
+            check_storage(config)
+            settings = settings_path().resolve()
+            source = config.source_dir.resolve()
+            if settings.is_relative_to(source):
+                relative = settings.relative_to(source)
+                if (not relative.parts or not config.selected_item_names
+                        or os.path.normcase(relative.parts[0]) in
+                        {os.path.normcase(name) for name in config.selected_item_names}):
+                    raise ValueError("Keep GUI settings outside the evidence selection.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror("Storage check failed", str(exc), parent=self)
+            return False
+        try:
+            fields, issues, hard_block = self._build_preflight_report(config)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Preflight failed", failure_detail("Preflight", exc, config.source_dir), parent=self)
+            return False
         verify = self._current_run_mode() == "verify"
         checking = not verify and not hard_block
         dialog = tk.Toplevel(self)
@@ -2004,8 +2026,8 @@ class ForensicPackApp(tk.Tk):
             messagebox.showerror("Source Unavailable", str(exc))
             return
         selected = [name for name in names if name in available]
-        if not selected:
-            messagebox.showwarning("Missing Sources", "None of the failed or cancelled source items remain available.")
+        if len(selected) != len(names):
+            messagebox.showwarning("Missing Sources", "Some source names changed or disappeared. Review the selection.")
             return
         self._selected_item_names = selected
         self._update_selected_items_label()
@@ -2017,10 +2039,18 @@ class ForensicPackApp(tk.Tk):
         dialog.destroy()
         messagebox.showinfo(
             "Retry Selection Ready",
-            f"Selected {len(selected)} failed or cancelled item(s); {len(names) - len(selected)} missing. "
+            f"Selected {len(selected)} failed or cancelled item(s). "
             "Source deletion and skip-existing are disabled. Review your settings and click Start Processing. "
             "Existing archives may trigger collision checks; use a new destination to preserve prior archive bytes.",
         )
+
+    def _session_outcome(self):
+        states = {row["state"] for row in self._queue_rows}
+        if states & {"error", "failed"}:
+            return "Session failed"
+        if "cancelled" in states:
+            return "Session cancelled"
+        return "Session complete" if states == {"done"} else "Session needs review"
 
     def _show_completion_summary_dialog(self) -> None:
         if self._completion_win is not None and self._completion_win.winfo_exists():
@@ -2034,7 +2064,7 @@ class ForensicPackApp(tk.Tk):
         dialog.minsize(640, 420)
         self._completion_win = dialog
 
-        tk.Label(dialog, text="Session complete", fg=theme.WHITE, bg=theme.BG2, font=FONT_HEAD).pack(anchor="w", padx=14, pady=(12, 8))
+        tk.Label(dialog, text=self._session_outcome(), fg=theme.WHITE, bg=theme.BG2, font=FONT_HEAD).pack(anchor="w", padx=14, pady=(12, 8))
         if self._last_completion_summary:
             tk.Label(dialog, text=self._last_completion_summary, fg=theme.FG, bg=theme.BG2, font=FONT_MAIN, justify="left", wraplength=720).pack(anchor="w", padx=14, pady=(0, 8))
         text = tk.Text(dialog, bg=theme.BG, fg=theme.FG, font=FONT_MONO, wrap="word", relief="flat", highlightthickness=1, highlightbackground=theme.BORDER, height=16)
@@ -2172,8 +2202,6 @@ class ForensicPackApp(tk.Tk):
                 self._verbose_text.see("end")
             elif kind == "report_path":
                 self._last_report_path = str(payload)
-            elif kind == "permission_error":
-                self._prompt_uac_relaunch(payload)
             elif kind == "done":
                 self._done(payload)
         self._update_runtime_stats()
@@ -2362,11 +2390,15 @@ class ForensicPackApp(tk.Tk):
     ) -> JobConfig:
         fields = self._pack_fields(algorithms)
         pack = self._current_run_mode() == "pack"
+        source = Path(self._src_var.get())
+        output = Path(self._dst_var.get())
         temp = self._verify_temp_var.get().strip() if fields.verification_temp else ""
         db = self._state_db_var.get().strip() if pack else ""
         return JobConfig(
-            source_dir=Path(self._src_var.get().strip()),
-            output_dir=Path(self._dst_var.get().strip()),
+            source_dir=source,
+            output_dir=output,
+            scan_error_mode="strict",
+            exclude_generated_outputs=selected_item_names is None and source.resolve() == output.resolve(),
             archive_fmt=self._fmt_var.get(),
             compress_level_label=self._level_var.get(),
             split_enabled=fields.split_size,
@@ -2494,7 +2526,10 @@ class ForensicPackApp(tk.Tk):
         if not self._src_var.get().strip() or not self._dst_var.get().strip():
             messagebox.showerror("Missing Paths", "Please select both input and output/report folders.")
             return
-        source_dir = Path(self._src_var.get().strip())
+        if any(path != path.strip() for path in (self._src_var.get(), self._dst_var.get())):
+            messagebox.showerror("Ambiguous path", "Choose paths without leading or trailing spaces.", parent=self)
+            return
+        source_dir = Path(self._src_var.get())
         mode = self._current_run_mode()
         if mode == "pack" and not source_dir.is_dir():
             messagebox.showerror("Invalid Source", f"Source folder not found:\n{source_dir}")
@@ -2508,11 +2543,19 @@ class ForensicPackApp(tk.Tk):
         if mode == "pack" and self._use_metadata_var.get():
             case_metadata = {key: value.get() for key, value in self._meta_vars.items()}
 
-        selected_item_names = self._resolved_selected_items(source_dir) if mode == "pack" else None
+        try:
+            selected_item_names = self._resolved_selected_items(source_dir) if mode == "pack" else None
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Selection changed", failure_detail("Selection", exc, source_dir), parent=self)
+            return
         if selected_item_names is not None and not selected_item_names:
             messagebox.showerror("No Items Selected", "No selected items are currently available in source.")
             return
-        config = self._build_config(algorithms, case_metadata, selected_item_names)
+        try:
+            config = self._build_config(algorithms, case_metadata, selected_item_names)
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror("Invalid configuration", failure_detail("Preflight", exc, source_dir), parent=self)
+            return
         if not self._confirm_preflight(config):
             return
         self._save_current_settings()
@@ -2555,14 +2598,13 @@ class ForensicPackApp(tk.Tk):
                 else:
                     run_session(config, self._callbacks(), self._token)
             except DriveHealthStop as exc:
-                stopped = str(exc)
+                stopped = failure_detail("Drive health", exc, config.source_dir)
                 self._ui_queue.put(("log", (f"[{self._time()}] [DRIVE STOP] {stopped}", theme.RED)))
             except Exception as exc:
-                if is_permission_error(exc):
-                    self._ui_queue.put(("permission_error", str(exc)))
-                    self._ui_queue.put(("log", (f"[{self._time()}] [PERMISSION] {exc}", theme.YELLOW)))
-                else:
-                    self._ui_queue.put(("log", (f"[{self._time()}] [FATAL] {exc}", theme.RED)))
+                phase = "Verification" if mode == "verify" else "Packaging"
+                stopped = _SessionFailure(failure_detail(phase, exc, config.source_dir), is_permission_error(exc))
+                code = "PERMISSION" if stopped.permission else "FATAL"
+                self._ui_queue.put(("log", (f"[{self._time()}] [{code}] {stopped.message}", theme.RED)))
             finally:
                 self._ui_queue.put(("done", stopped))
 
@@ -2578,6 +2620,17 @@ class ForensicPackApp(tk.Tk):
         self._disable_all_skip_buttons()
         self._current_phase = "complete"
         self._run_started_at = None
+        if isinstance(stopped, _SessionFailure):
+            self._current_phase = "failed"
+            self._status_var.set("Failed • Review exceptions")
+            self._queue_message.configure(text="Session failed.", fg=theme.RED)
+            self._run_hint_lbl.configure(text="Open Exceptions for details.")
+            self._last_pack_paths = None
+            if stopped.permission:
+                self._prompt_uac_relaunch(stopped.message)
+            else:
+                messagebox.showerror("Session failed", stopped.message, parent=self)
+            return
         if stopped:
             self._current_phase = "stopped"
             self._status_var.set("Stopped • Drive health")
@@ -2589,24 +2642,27 @@ class ForensicPackApp(tk.Tk):
         if self._last_report_path:
             self._last_output_dir = self._dst_var.get().strip()
         self._update_completion_summary_state()
-        self._status_var.set("Ready")
+        outcome = self._session_outcome()
+        self._current_phase = outcome.removeprefix("Session ")
+        self._status_var.set("Ready" if outcome == "Session complete" else outcome)
         self._notify_completion()
         self._show_completion_summary_dialog()
 
     def _notify_completion(self):
         """Sends a Windows toast notification on completion."""
+        if sys.platform != "win32":
+            return
         try:
-            total = len(self._queue_rows)
-            failed = sum(1 for r in self._queue_rows if r["state"] == "error")
-            warnings = sum(1 for r in self._queue_rows if r["state"] == "warning")
-            msg = f"Processed {total} items. ({failed} failures, {warnings} warnings)"
+            counts = summarize_completion([str(row["state"]) for row in self._queue_rows])
+            msg = (f"{counts['success']} passed, {counts['warning']} warnings, {counts['failed']} failed, "
+                   f"{counts['skipped']} skipped, {counts['cancelled']} cancelled.")
             # Use powershell for 0-dependency toast notification
             ps_cmd = (
                 f'[void][reflection.assembly]::LoadWithPartialName("System.Windows.Forms");'
                 f'$t = New-Object System.Windows.Forms.NotifyIcon;'
                 f'$t.Icon = [System.Drawing.SystemIcons]::Information;'
                 f'$t.Visible = $true;'
-                f'$t.ShowBalloonTip(5000, "ForensicPack Complete", "{msg}", [System.Windows.Forms.ToolTipIcon]::Info);'
+                f'$t.ShowBalloonTip(5000, "ForensicPack · {self._session_outcome()}", "{msg}", [System.Windows.Forms.ToolTipIcon]::Info);'
                 f'Sleep 5;$t.Dispose()'
             )
             subprocess.Popen(["powershell", "-Command", ps_cmd], creationflags=subprocess.CREATE_NO_WINDOW)
@@ -2637,6 +2693,11 @@ class ForensicPackApp(tk.Tk):
         self._status_var.set("Cancelling")
 
     def on_close(self):
+        review = getattr(self, "_review_center", None)
+        if review and review.winfo_exists() and review.worker:
+            review.lift()
+            messagebox.showinfo("Action in progress", "Finish the active action before closing.", parent=review)
+            return
         if getattr(self, "transfer_session", None) and self.transfer_session.running:
             messagebox.showinfo("Transfer in progress", "Wait for the transfer and readback to finish before closing.", parent=self)
             return

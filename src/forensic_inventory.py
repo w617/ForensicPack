@@ -1,4 +1,6 @@
 import datetime as dt
+import json
+import fs_compat
 import os
 import stat as stat_module
 import threading
@@ -8,6 +10,24 @@ from typing import Literal
 
 from hashing import hash_file
 from models import CancellationToken, FileRecord, JobCallbacks, ProgressEvent, ScanErrorMode, ScanIssue
+
+
+class Inventory(list):
+    """Track directories and stat identities separately from regular archive members."""
+
+    def __init__(self):
+        super().__init__()
+        self.directories = []
+        self.identities = {}
+        self.filesystems = {}
+        self.findings = []
+
+    def remember(self, path, st):
+        if path in self.identities:
+            raise ValueError(f"Duplicate filesystem path: {path}")
+        self.identities[path] = (
+            st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        )
 
 
 def utc_ts(value: float | None) -> str:
@@ -47,8 +67,9 @@ def _record(path: Path, manifest_rel: str, archive_rel: str, st: os.stat_result)
     names, status = _extended_attributes(path)
     return FileRecord(
         path=path,
-        manifest_rel=manifest_rel.replace("\\", "/"),
-        archive_rel=archive_rel.replace("\\", "/"),
+        manifest_rel=manifest_rel,
+        archive_rel=archive_rel,
+        name_info=fs_compat.aliases(path),
         size=st.st_size,
         created_utc=created,
         modified_utc=utc_ts(st.st_mtime),
@@ -74,7 +95,7 @@ def build_forensic_inventory(
     scan_error_mode: ScanErrorMode = "best-effort",
 ) -> tuple[list[FileRecord], int, list[ScanIssue]]:
     callbacks.emit_progress(ProgressEvent(job_id, "scan", 0, 1, f"Scanning {item_path.name}"))
-    records: list[FileRecord] = []
+    records = Inventory()
     issues: list[ScanIssue] = []
     total_size = 0
 
@@ -89,7 +110,9 @@ def build_forensic_inventory(
         issues.append(issue)
         callbacks.log_cb(f"  [WARN] {operation} failed for {path}: {exc}", "#d29922")
         if scan_error_mode == "strict":
-            raise RuntimeError(f"Strict scan failed during {operation} for {path}: {exc}") from exc
+            error = RuntimeError(f"Strict scan failed during {operation} for {path}: {exc}")
+            error._fp_path = path
+            raise error from exc
 
     def add_file(path: Path, manifest_rel: str, archive_rel: str) -> None:
         nonlocal total_size
@@ -98,7 +121,10 @@ def build_forensic_inventory(
             if path.is_symlink():
                 raise OSError("Symbolic links/reparse targets are not followed during evidence packaging.")
             st = path.stat(follow_symlinks=False)
+            if not stat_module.S_ISREG(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                raise OSError("Expected a regular file")
             record = _record(path, manifest_rel, archive_rel, st)
+            records.remember(path, st)
         except OSError as exc:
             capture_issue(path, "read metadata", exc)
             return
@@ -116,6 +142,13 @@ def build_forensic_inventory(
         def scan_dir(current_dir: Path, relative_dir: str) -> None:
             token.raise_if_requested(job_id)
             try:
+                st = current_dir.lstat()
+                if not stat_module.S_ISDIR(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                    raise OSError("Expected a regular directory")
+                records.remember(current_dir, st)
+                name = f"{root_name}/{relative_dir}/" if relative_dir else root_name + "/"
+                records.directories.append(dict(archive_path=name, name_info=fs_compat.aliases(current_dir),
+                                                device=st.st_dev, inode=st.st_ino, modified_ns=st.st_mtime_ns))
                 with os.scandir(current_dir) as iterator:
                     entries = list(iterator)
             except OSError as exc:
@@ -128,7 +161,7 @@ def build_forensic_inventory(
             for entry in entries:
                 token.raise_if_requested(job_id)
                 path = Path(entry.path)
-                relative = os.path.join(relative_dir, entry.name) if relative_dir else entry.name
+                relative = f"{relative_dir}/{entry.name}" if relative_dir else entry.name
                 try:
                     if entry.is_symlink() or getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:
                         raise OSError("Symbolic links/reparse targets are not followed during evidence packaging.")
@@ -175,13 +208,16 @@ def hash_inventory(
                 ProgressEvent(job_id, "manifest", min(done, total_bytes), total_bytes, f"Hashing {item_path.name}")
             )
 
-        return record.path, hash_file(
-            record.path,
-            algorithms,
-            job_id=job_id,
-            token=token,
-            progress_cb=progress,
-        )
+        try:
+            return record.path, hash_file(
+                record.path, algorithms, job_id=job_id, token=token, progress_cb=progress,
+            )
+        except OSError as exc:
+            exc._fp_path = record.path
+            original = getattr(records, "identities", {}).get(record.path)
+            if original and original[1]:
+                exc._fp_retry_identity = json.dumps(original)
+            raise
 
     from performance import limited_results
 
@@ -228,8 +264,12 @@ def write_forensic_manifest(
                 if value:
                     handle.write(f"{key}: {value}\n")
         handle.write("=" * 100 + "\n")
+        for directory in getattr(records, "directories", ()):
+            handle.write(f"Directory (inventory): {directory['archive_path']}\n")
+            handle.write(f"Names: {json.dumps(directory['name_info'], ensure_ascii=True)}\n")
         for record in records:
             token.raise_if_requested(job_id)
+            handle.write(f"Names: {json.dumps(record.name_info, ensure_ascii=True)}\n")
             hashes = file_hashes.get(record.path, {})
             handle.write(f"Path: {record.manifest_rel}\n")
             handle.write(f"Archive Path: {record.archive_rel}\n")

@@ -99,7 +99,7 @@ def test_selected_item_names_filters_session_items(sample_source: Path, tmp_path
     assert [result.case_name for result in results] == ["caseA"]
 
 
-def test_selected_item_names_missing_returns_no_results(sample_source: Path, tmp_path: Path):
+def test_selected_item_names_missing_blocks_session(sample_source: Path, tmp_path: Path):
     output = tmp_path / "output"
     config = JobConfig(
         source_dir=sample_source,
@@ -115,8 +115,9 @@ def test_selected_item_names_missing_returns_no_results(sample_source: Path, tmp
         threads=1,
         selected_item_names=["missing-item"],
     )
-    results = run_session(config, _callbacks(), CancellationToken())
-    assert results == []
+    with pytest.raises(ValueError, match="Selected evidence missing"):
+        run_session(config, _callbacks(), CancellationToken())
+    assert not output.exists()
 
 
 def test_password_rejected_for_zip(sample_source: Path, tmp_path: Path):
@@ -1012,12 +1013,13 @@ def test_symlink_to_file_omitted_with_warning(sample_source: Path, tmp_path: Pat
         delete_source=False,
         skip_existing=False,
         threads=1,
+        scan_error_mode="best-effort",
         selected_item_names=["case_sym"],
     )
     results = run_session(config, _callbacks(), CancellationToken())
     assert len(results) == 1
     assert results[0].status == "warning"
-    assert results[0].verify == "PASS WITH WARNINGS"
+    assert results[0].verify == "PARTIAL (SCAN OMISSIONS)"
     assert any(Path(issue.path).name == link.name for issue in results[0].scan_issues)
     assert link.is_symlink()
     with zipfile.ZipFile(results[0].archive_path) as archive:
@@ -1051,12 +1053,13 @@ def test_broken_symlink_does_not_crash_session(sample_source: Path, tmp_path: Pa
         delete_source=False,
         skip_existing=False,
         threads=1,
+        scan_error_mode="best-effort",
         selected_item_names=["case_broken_sym"],
     )
     results = run_session(config, _callbacks(), CancellationToken())
     assert len(results) == 1
     assert results[0].status == "warning"
-    assert results[0].verify == "PASS WITH WARNINGS"
+    assert results[0].verify == "PARTIAL (SCAN OMISSIONS)"
     assert any(Path(issue.path).name == link.name for issue in results[0].scan_issues)
     assert link.is_symlink()
     with zipfile.ZipFile(results[0].archive_path) as archive:

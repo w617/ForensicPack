@@ -11,7 +11,7 @@ from utils import expected_archive_path, safe_resolve, split_entry_path, split_o
 
 def source_snapshot_error(
     item_path: Path, expected_files: list[dict], token: CancellationToken,
-    callbacks: JobCallbacks, job_id: int,
+    callbacks: JobCallbacks, job_id: int, expected_directories=None,
 ) -> str | None:
     """Compare a fresh inventory and SHA-256 readback with the packaged source."""
     if not expected_files:
@@ -19,11 +19,16 @@ def source_snapshot_error(
     records, _, issues = build_forensic_inventory(item_path, job_id, token, callbacks)
     if issues:
         return "The source cannot be completely inventoried."
+    if expected_directories is not None and sorted(expected_directories, key=lambda d: d["archive_path"]) != sorted(
+            records.directories, key=lambda d: d["archive_path"]):
+        return "The source directory inventory changed."
     expected = {entry["archive_path"]: entry for entry in expected_files}
     if len(expected) != len(expected_files) or set(expected) != {record.archive_rel for record in records}:
         return "The source file inventory changed."
     for record in records:
         entry = expected[record.archive_rel]
+        if entry.get("name_info", record.name_info) != record.name_info:
+            return f"Source filename metadata changed: {record.archive_rel}"
         digest = entry.get("hashes", {}).get("SHA256")
         if not digest:
             return f"Missing source SHA256: {record.archive_rel}"
@@ -72,6 +77,6 @@ def resume_validation_error(
             actual = hash_file(part, ["SHA256"], job_id=job_id, token=token)["SHA256"]
             if actual.upper() != expected_parts[part.name].upper():
                 return f"Archive SHA256 mismatch: {part.name}"
-        return source_snapshot_error(item_path, manifest["files"], token, callbacks, job_id)
+        return source_snapshot_error(item_path, manifest["files"], token, callbacks, job_id, manifest.get("directories"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return f"Saved package could not be revalidated: {exc}"

@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import stat
-import unicodedata
 
 from history import HistoryStore
 from transfer import _identity, native_path
@@ -252,10 +251,9 @@ def verify_received(offer, directory, progress, cancel):
     expected = {item["name"]: item["sha256"] for item in files if item["name"] not in _LIMITS}
     if expected != {k: v.lower() for k, v in data["archive_parts"].items()}:
         raise ValueError("Received archive set differs from its manifest.")
-    # macOS may enumerate names in decomposed Unicode form.
-    actual = [unicodedata.normalize("NFC", entry.name) for entry in root.iterdir()]
-    if sorted(actual) != sorted(unicodedata.normalize("NFC", path.name) for path in paths):
-        raise ValueError("Unexpected files in the received package.")
+    # A normalization-equivalent spelling still changes the sender's recorded name.
+    if sorted(entry.name for entry in root.iterdir()) != sorted(path.name for path in paths):
+        raise ValueError("Unexpected files or changed names in the received package.")
     if any(identities[path] != _regular(path) for path in paths):
         raise ValueError("Package changed after verification.")
     _cancelled(cancel)

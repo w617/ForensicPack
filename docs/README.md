@@ -2,7 +2,9 @@
 
 [ForensicPack](../README.md) · [Latest release](https://github.com/w617/ForensicPack/releases/latest) · [Desktop gallery](SCREENSHOTS.md)
 
-The links below are pinned to v2.6.0 so the instructions match the published release.
+**Development branch** · [Filesystems and exceptions](FILESYSTEM_AND_EXCEPTIONS.md) · [Direct transfers](DIRECT_TRANSFER.md)
+
+The release guides below are pinned to v2.6.0 so the instructions match the published release.
 
 ## Use ForensicPack
 

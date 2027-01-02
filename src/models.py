@@ -55,6 +55,7 @@ class FileRecord:
     alternate_data_streams: tuple[str, ...] = ()
     extended_attribute_names: tuple[str, ...] = ()
     xattr_status: str = "unknown"
+    name_info: dict = field(default_factory=dict, hash=False)
 
     def to_manifest_dict(self, hashes: dict[str, str] | None = None) -> dict[str, object]:
         return {
@@ -74,6 +75,7 @@ class FileRecord:
             "hardlink_count": self.hardlink_count,
             "extended_attribute_names": list(self.extended_attribute_names),
             "xattr_status": self.xattr_status,
+            "name_info": self.name_info,
             "ads_status": "not enumerated",
             "alternate_data_streams": list(self.alternate_data_streams),
             "hashes": hashes or {},
@@ -115,7 +117,7 @@ class JobConfig:
     embed_manifest_in_archive: bool = True
     retain_manifests: bool = True
     verify_member_hashes: bool = True
-    scan_error_mode: ScanErrorMode = "best-effort"
+    scan_error_mode: ScanErrorMode = "strict"
     exclude_generated_outputs: bool = True
     fail_on_collision: bool = True
     preflight_space_check: bool = True
@@ -139,6 +141,7 @@ class JobConfig:
     # Use the bundled encrypted 7z writer and hash-only reader for protected case closeout.
     protected_7z: bool = False
     drive_health_policy: str = "stop-on-critical"
+    retry_identity: str = field(default="", repr=False)
     drive_condition: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
 
@@ -167,6 +170,7 @@ class JobResult:
     archive_member_count: int = 0
     scan_issues: list[ScanIssue] = field(default_factory=list)
     phase_seconds: dict[str, float] = field(default_factory=dict)
+    previous_archive_dir: str = ""
     retirement: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -194,6 +198,7 @@ class JobResult:
             "File Count": self.file_count,
             "Source Size": self.source_size,
             "Archive Path": self.archive_path,
+            "Previous archive directory": self.previous_archive_dir,
             "Archive Size": self.archive_size,
             "Verify": self.verify,
             "Content Verify": self.content_verify,
