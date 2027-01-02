@@ -271,7 +271,14 @@ def test_7z_engine_calls_real_runner_without_recursion(evidence, monkeypatch):
             target.write_bytes(b"synthetic archive")
         return Process()
 
-    monkeypatch.setattr(archivers.subprocess, "Popen", popen)
+    # Scope the fake to the archive runner. Volume discovery can run diskutil
+    # in the same session and needs the system subprocess implementation.
+    from types import SimpleNamespace
+    import process_runner
+    monkeypatch.setattr(process_runner, "subprocess", SimpleNamespace(
+        Popen=popen, PIPE=archivers.subprocess.PIPE, DEVNULL=archivers.subprocess.DEVNULL,
+        STDOUT=archivers.subprocess.STDOUT, TimeoutExpired=archivers.subprocess.TimeoutExpired,
+    ))
     original_runner = archivers._run_7zip
     result = run(source, output, archive_fmt="7z", password="secret", verify_member_hashes=False)
     assert result.status == "warning"
